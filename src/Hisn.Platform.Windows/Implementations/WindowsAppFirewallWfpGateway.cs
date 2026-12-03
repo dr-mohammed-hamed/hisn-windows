@@ -19,6 +19,7 @@ public sealed class WindowsAppFirewallWfpGateway : ISafeAppFirewallWfpGateway, I
     private const uint ErrorAccessDenied = 5;
     private const uint FwpESublayerNotFound = 0x80320007;
     private const uint FwpEAlreadyExists = 0x80320009;
+    private const uint FwpEInUse = 0x8032000A;
 
     private const uint FwpmProviderFlagPersistent = 0x00000001;
     private const uint FwpmSublayerFlagPersistent = 0x00000001;
@@ -190,7 +191,7 @@ public sealed class WindowsAppFirewallWfpGateway : ISafeAppFirewallWfpGateway, I
                     DeleteAllAppFirewallFilters(engineHandle, cancellationToken);
 
                     var subErr = PInvoke.FwpmSubLayerDeleteByKey0(engineHandle, WindowsWfpGateway.AppFirewallSubLayerKey);
-                    if (subErr is not ErrorSuccess and not FwpESublayerNotFound)
+                    if (subErr is not ErrorSuccess and not FwpESublayerNotFound and not FwpEInUse)
                     {
                         throw new WfpNativeException("FwpmSubLayerDeleteByKey0", subErr);
                     }
@@ -307,7 +308,7 @@ public sealed class WindowsAppFirewallWfpGateway : ISafeAppFirewallWfpGateway, I
             blockedPaths,
             blockNewAppsByDefault,
             Environment.ProcessPath,
-            File.Exists);
+            CanResolveWfpAppId);
 
         await _wfpLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -325,7 +326,7 @@ public sealed class WindowsAppFirewallWfpGateway : ISafeAppFirewallWfpGateway, I
                         .Select(f => f.Name)
                         .ToHashSet(StringComparer.Ordinal);
 
-                    return expectedNames.All(activeNames.Contains);
+                    return DoFilterSetsMatch(activeNames, expectedNames);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -396,6 +397,36 @@ public sealed class WindowsAppFirewallWfpGateway : ISafeAppFirewallWfpGateway, I
 
     internal static bool IsAppFirewallSubLayerFilter(Guid subLayerKey)
         => subLayerKey == WindowsWfpGateway.AppFirewallSubLayerKey;
+
+    internal static bool DoFilterSetsMatch(HashSet<string> activeNames, IEnumerable<string> expectedNames)
+    {
+        ArgumentNullException.ThrowIfNull(activeNames);
+        ArgumentNullException.ThrowIfNull(expectedNames);
+        return activeNames.SetEquals(expectedNames.ToHashSet(StringComparer.Ordinal));
+    }
+
+    private static unsafe bool CanResolveWfpAppId(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return false;
+        }
+
+        FWP_BYTE_BLOB* appId = null;
+        try
+        {
+            var err = PInvoke.FwpmGetAppIdFromFileName0(path, out appId);
+            return err == ErrorSuccess && appId is not null;
+        }
+        finally
+        {
+            if (appId is not null)
+            {
+                void* ptr = appId;
+                PInvoke.FwpmFreeMemory0(&ptr);
+            }
+        }
+    }
 
     private static void AppendAppFilterNames(
         List<string> names,

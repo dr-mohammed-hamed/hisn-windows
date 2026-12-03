@@ -20,6 +20,7 @@ public sealed class WindowsWfpGateway : ISafeWfpGateway, IDisposable
     private const uint FwpEProviderNotFound = 0x80320005;
     private const uint FwpESublayerNotFound = 0x80320007;
     private const uint FwpEAlreadyExists = 0x80320009;
+    private const uint FwpEInUse = 0x8032000A;
 
     private const uint FwpmProviderFlagPersistent = 0x00000001;
     private const uint FwpmSublayerFlagPersistent = 0x00000001;
@@ -238,13 +239,13 @@ public sealed class WindowsWfpGateway : ISafeWfpGateway, IDisposable
                     }
 
                     var appFwSubErr = PInvoke.FwpmSubLayerDeleteByKey0(engineHandle, AppFirewallSubLayerKey);
-                    if (appFwSubErr is not ErrorSuccess and not FwpESublayerNotFound)
+                    if (appFwSubErr is not ErrorSuccess and not FwpESublayerNotFound and not FwpEInUse)
                     {
                         throw new WfpNativeException("FwpmSubLayerDeleteByKey0", appFwSubErr);
                     }
 
                     var provErr = PInvoke.FwpmProviderDeleteByKey0(engineHandle, ProviderKey);
-                    if (provErr is not ErrorSuccess and not FwpEProviderNotFound)
+                    if (provErr is not ErrorSuccess and not FwpEProviderNotFound and not FwpEInUse)
                     {
                         throw new WfpNativeException("FwpmProviderDeleteByKey0", provErr);
                     }

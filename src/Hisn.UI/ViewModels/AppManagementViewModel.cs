@@ -213,13 +213,18 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     public async Task SaveBlockNewAppsAsync(CancellationToken cancellationToken = default)
     {
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        var previousValue = _loadedPolicy?.EffectiveAppFirewall.BlockNewAppsByDefault ?? !BlockNewAppsByDefault;
         try
         {
-            await PersistPolicyAsync(cancellationToken).ConfigureAwait(true);
+            var saved = await PersistPolicyAsync(cancellationToken).ConfigureAwait(true);
+            if (!saved)
+            {
+                BlockNewAppsByDefault = previousValue;
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Cancelled
+            BlockNewAppsByDefault = previousValue;
         }
         finally
         {
@@ -316,8 +321,20 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
 
             var existingIndex = _allApps.FindIndex(a =>
                 string.Equals(a.NormalizedPath, response.App.NormalizedPath, StringComparison.OrdinalIgnoreCase));
+            var previousRow = existingIndex >= 0 ? _allApps[existingIndex] : null;
 
-            var row = new AppRowViewModel(response.App, _localizationService, isManuallyAdded: true);
+            var pinnedPublisher = response.App.IsAllowed &&
+                response.App.SignatureStatus == AppSignatureStatus.ValidSigned &&
+                !string.IsNullOrWhiteSpace(response.App.PublisherName)
+                    ? response.App.PublisherName
+                    : previousRow?.PinnedPublisher;
+
+            var row = new AppRowViewModel(
+                response.App,
+                _localizationService,
+                pinnedPublisher: pinnedPublisher,
+                isManuallyAdded: true);
+
             if (existingIndex >= 0)
             {
                 _allApps[existingIndex] = row;
@@ -325,6 +342,22 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             else
             {
                 _allApps.Insert(0, row);
+            }
+
+            var saved = await PersistPolicyAsync(cancellationToken).ConfigureAwait(true);
+            if (!saved)
+            {
+                if (previousRow is not null)
+                {
+                    _allApps[existingIndex] = previousRow;
+                }
+                else
+                {
+                    _allApps.Remove(row);
+                }
+
+                ApplyFilter();
+                return false;
             }
 
             ApplyFilter();
@@ -375,6 +408,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             if (app.IsImmutable || string.IsNullOrWhiteSpace(app.NormalizedPath))
             {
                 continue;
+            }
+
+            if (app.IsAllowed &&
+                string.IsNullOrWhiteSpace(app.PinnedPublisher) &&
+                app.SignatureStatus == AppSignatureStatus.ValidSigned &&
+                !string.IsNullOrWhiteSpace(app.PublisherName))
+            {
+                app.PinnedPublisher = app.PublisherName;
             }
 
             var shouldPersist =

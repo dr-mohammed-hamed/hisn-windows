@@ -186,10 +186,92 @@ public sealed class AppManagementViewModelTests
 
         await viewModel.ToggleAppAsync(row, desiredAllowed: true);
         Assert.True(row.IsAllowed);
-        var policy = Assert.Single(ipcClient.UpdatedPolicies);
+        Assert.Equal(2, ipcClient.UpdatedPolicies.Count);
+        var policy = ipcClient.UpdatedPolicies[^1];
         var rule = Assert.Single(policy.EffectiveAppFirewall.Rules);
         Assert.Equal(@"D:\Apps\CustomApp.exe", rule.NormalizedPath);
         Assert.Equal("Acme Corp", rule.PinnedPublisher);
+    }
+
+    [Fact]
+    public async Task SaveBlockNewAppsAsync_WhenPersistFails_RevertsToggleValue()
+    {
+        var ipcClient = new FakeAppIpcClient([]) { FailPolicyUpdate = true };
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        await viewModel.LoadAppsAsync();
+        Assert.False(viewModel.BlockNewAppsByDefault);
+
+        viewModel.BlockNewAppsByDefault = true;
+        await viewModel.SaveBlockNewAppsAsync();
+
+        Assert.False(viewModel.BlockNewAppsByDefault);
+        Assert.Single(ipcClient.UpdatedPolicies);
+    }
+
+    [Fact]
+    public async Task AddManualAppAsync_PersistsAddedAppToPolicy()
+    {
+        var ipcClient = new FakeAppIpcClient([])
+        {
+            InspectedApp = new ManagedAppItemDto(
+                @"D:\Apps\SignedTool.exe",
+                "SignedTool",
+                AppTrustTier.UserManaged,
+                IsAllowed: true,
+                IsRunning: false,
+                SignatureStatus: AppSignatureStatus.ValidSigned,
+                PublisherName: "Trusted Vendor",
+                WarningReasonKey: null)
+        };
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        var added = await viewModel.AddManualAppAsync(@"D:\Apps\SignedTool.exe");
+
+        Assert.True(added);
+        var row = Assert.Single(viewModel.FilteredApps);
+        Assert.Equal("Trusted Vendor", row.PinnedPublisher);
+        var policy = Assert.Single(ipcClient.UpdatedPolicies);
+        var rule = Assert.Single(policy.EffectiveAppFirewall.Rules);
+        Assert.Equal(@"D:\Apps\SignedTool.exe", rule.NormalizedPath);
+        Assert.True(rule.IsAllowed);
+        Assert.Equal("Trusted Vendor", rule.PinnedPublisher);
+    }
+
+    [Fact]
+    public async Task SaveBlockNewAppsAsync_PinsPublisherForExistingSignedAllowedApps()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(
+                @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                "Google Chrome",
+                AppTrustTier.UserManaged,
+                IsAllowed: true,
+                IsRunning: true,
+                SignatureStatus: AppSignatureStatus.ValidSigned,
+                PublisherName: "Google LLC",
+                WarningReasonKey: null),
+            new ManagedAppItemDto(
+                @"C:\Tools\unsigned.exe",
+                "Unsigned Tool",
+                AppTrustTier.UserManaged,
+                IsAllowed: true,
+                IsRunning: false,
+                SignatureStatus: AppSignatureStatus.Unsigned,
+                PublisherName: null,
+                WarningReasonKey: null)
+        ]);
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        await viewModel.LoadAppsAsync();
+        viewModel.BlockNewAppsByDefault = true;
+        await viewModel.SaveBlockNewAppsAsync();
+
+        var policy = Assert.Single(ipcClient.UpdatedPolicies);
+        Assert.True(policy.EffectiveAppFirewall.BlockNewAppsByDefault);
+        var chromeRule = Assert.Single(policy.EffectiveAppFirewall.Rules, r => r.NormalizedPath.EndsWith("chrome.exe", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("Google LLC", chromeRule.PinnedPublisher);
     }
 
     private sealed class FakeAppIpcClient(IReadOnlyList<ManagedAppItemDto> initialApps) : IIpcClient
@@ -197,6 +279,7 @@ public sealed class AppManagementViewModelTests
         public List<DevicePolicyBundle> UpdatedPolicies { get; } = [];
         public ManagedAppItemDto? InspectedApp { get; init; }
         public bool ReturnNullSnapshot { get; init; }
+        public bool FailPolicyUpdate { get; init; }
 
         public Task<bool> PingServiceAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(true);
@@ -219,7 +302,9 @@ public sealed class AppManagementViewModelTests
             CancellationToken cancellationToken = default)
         {
             UpdatedPolicies.Add(policy);
-            return Task.FromResult<IReadOnlyList<ShieldResult>>([ShieldResult.Ok("AppFirewall")]);
+            return Task.FromResult<IReadOnlyList<ShieldResult>>(FailPolicyUpdate
+                ? [ShieldResult.Fail("AppFirewall", "Simulated failure")]
+                : [ShieldResult.Ok("AppFirewall")]);
         }
 
         public Task<IReadOnlyList<ShieldResult>> RequestEmergencyRollbackAsync(

@@ -10,6 +10,8 @@ namespace Hisn.Platform.Windows.Implementations;
 
 public sealed class WindowsAppSignatureVerifier : ISafeAppSignatureVerifier
 {
+    private const int MaxCacheEntries = 2048;
+
     private readonly record struct SignatureCacheKey(
         string NormalizedUpperPath,
         long LastWriteTimeUtcTicks,
@@ -50,6 +52,10 @@ public sealed class WindowsAppSignatureVerifier : ISafeAppSignatureVerifier
         }
 
         var verified = VerifyUncached(normalizedPath);
+        if (_cache.Count >= MaxCacheEntries)
+        {
+            _cache.Clear();
+        }
         _cache.TryAdd(cacheKey, verified);
         return verified;
     }
@@ -142,129 +148,143 @@ public sealed class WindowsAppSignatureVerifier : ISafeAppSignatureVerifier
                 FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete);
 
-            Span<byte> hashBuffer = stackalloc byte[64];
-            uint hashLength = (uint)hashBuffer.Length;
-
-            fixed (byte* pHash = hashBuffer)
+            var addRef = false;
+            try
             {
-                if (!WinTrustNative.CryptCATAdminCalcHashFromFileHandle2(
-                    hCatAdmin,
-                    fileHandle.DangerousGetHandle(),
-                    ref hashLength,
-                    pHash,
-                    0) || hashLength == 0)
+                fileHandle.DangerousAddRef(ref addRef);
+                var rawFileHandle = fileHandle.DangerousGetHandle();
+
+                Span<byte> hashBuffer = stackalloc byte[64];
+                uint hashLength = (uint)hashBuffer.Length;
+
+                fixed (byte* pHash = hashBuffer)
                 {
-                    return new AppSignatureInfo(
-                        AppSignatureStatus.Unsigned,
-                        null,
-                        null,
-                        "Executable has no Authenticode signature.");
-                }
-
-                nint prevCatInfo = 0;
-                hCatInfo = WinTrustNative.CryptCATAdminEnumCatalogFromHash(
-                    hCatAdmin,
-                    pHash,
-                    hashLength,
-                    0,
-                    ref prevCatInfo);
-
-                if (hCatInfo == 0)
-                {
-                    return new AppSignatureInfo(
-                        AppSignatureStatus.Unsigned,
-                        null,
-                        null,
-                        "Executable has no Authenticode signature.");
-                }
-
-                var catInfo = new WinTrustNative.CatalogInfo
-                {
-                    CbStruct = (uint)Marshal.SizeOf<WinTrustNative.CatalogInfo>()
-                };
-
-                if (!WinTrustNative.CryptCATCatalogInfoFromContext(hCatInfo, ref catInfo, 0))
-                {
-                    return new AppSignatureInfo(
-                        AppSignatureStatus.Unsigned,
-                        null,
-                        null,
-                        "Executable has no Authenticode signature.");
-                }
-
-                var memberTag = Convert.ToHexString(hashBuffer[..(int)hashLength]);
-                var actionId = WinTrustNative.ActionGenericVerifyV2;
-
-                fixed (char* pMemberTag = memberTag)
-                fixed (char* pFilePath = normalizedPath)
-                {
-                    var wvtCatalogInfo = new WinTrustNative.WinTrustCatalogInfo
+                    if (!WinTrustNative.CryptCATAdminCalcHashFromFileHandle2(
+                        hCatAdmin,
+                        rawFileHandle,
+                        ref hashLength,
+                        pHash,
+                        0) || hashLength == 0)
                     {
-                        CbStruct = (uint)Marshal.SizeOf<WinTrustNative.WinTrustCatalogInfo>(),
-                        DwCatalogVersion = 0,
-                        PcwszCatalogFilePath = catInfo.WszCatalogFile,
-                        PcwszMemberTag = pMemberTag,
-                        PcwszMemberFilePath = pFilePath,
-                        HMemberFile = fileHandle.DangerousGetHandle(),
-                        PbCalculatedFileHash = pHash,
-                        CbCalculatedFileHash = hashLength,
-                        PcCatalogContext = 0,
-                        HCatAdmin = hCatAdmin
-                    };
-
-                    var trustData = new WinTrustNative.WinTrustData
-                    {
-                        CbStruct = (uint)Marshal.SizeOf<WinTrustNative.WinTrustData>(),
-                        PPolicyCallbackData = 0,
-                        PSIPClientData = 0,
-                        DwUIChoice = WinTrustNative.WtdUiNone,
-                        FdwRevocationChecks = WinTrustNative.WtdRevokeNone,
-                        DwUnionChoice = WinTrustNative.WtdChoiceCatalog,
-                        Union = new WinTrustNative.WinTrustUnion { PCatalog = &wvtCatalogInfo },
-                        DwStateAction = WinTrustNative.WtdStateActionVerify,
-                        HWVTStateData = 0,
-                        PwszURLReference = null,
-                        DwProvFlags = WinTrustNative.WtdCacheOnlyUrlRetrieval,
-                        DwUIContext = 0,
-                        PSignatureSettings = 0
-                    };
-
-                    try
-                    {
-                        var status = WinTrustNative.WinVerifyTrust(0, &actionId, &trustData);
-                        if (status == WinTrustNative.ErrorSuccess)
-                        {
-                            var (publisherName, thumbprint) = ExtractSignerDetails(trustData.HWVTStateData);
-                            return new AppSignatureInfo(
-                                AppSignatureStatus.ValidSigned,
-                                publisherName,
-                                thumbprint,
-                                null);
-                        }
-
-                        if (status == WinTrustNative.TrustENoSignature)
-                        {
-                            return new AppSignatureInfo(
-                                AppSignatureStatus.Unsigned,
-                                null,
-                                null,
-                                "Executable has no Authenticode signature.");
-                        }
-
                         return new AppSignatureInfo(
-                            AppSignatureStatus.InvalidOrTampered,
+                            AppSignatureStatus.Unsigned,
                             null,
                             null,
-                            $"Catalog WinVerifyTrust failed with HRESULT 0x{status:X8}.");
+                            "Executable has no Authenticode signature.");
                     }
-                    finally
+
+                    nint prevCatInfo = 0;
+                    hCatInfo = WinTrustNative.CryptCATAdminEnumCatalogFromHash(
+                        hCatAdmin,
+                        pHash,
+                        hashLength,
+                        0,
+                        ref prevCatInfo);
+
+                    if (hCatInfo == 0)
                     {
-                        if (trustData.HWVTStateData != 0)
+                        return new AppSignatureInfo(
+                            AppSignatureStatus.Unsigned,
+                            null,
+                            null,
+                            "Executable has no Authenticode signature.");
+                    }
+
+                    var catInfo = new WinTrustNative.CatalogInfo
+                    {
+                        CbStruct = (uint)Marshal.SizeOf<WinTrustNative.CatalogInfo>()
+                    };
+
+                    if (!WinTrustNative.CryptCATCatalogInfoFromContext(hCatInfo, ref catInfo, 0))
+                    {
+                        return new AppSignatureInfo(
+                            AppSignatureStatus.Unsigned,
+                            null,
+                            null,
+                            "Executable has no Authenticode signature.");
+                    }
+
+                    var memberTag = Convert.ToHexString(hashBuffer[..(int)hashLength]);
+                    var actionId = WinTrustNative.ActionGenericVerifyV2;
+
+                    fixed (char* pMemberTag = memberTag)
+                    fixed (char* pFilePath = normalizedPath)
+                    {
+                        var wvtCatalogInfo = new WinTrustNative.WinTrustCatalogInfo
                         {
-                            trustData.DwStateAction = WinTrustNative.WtdStateActionClose;
-                            _ = WinTrustNative.WinVerifyTrust(0, &actionId, &trustData);
+                            CbStruct = (uint)Marshal.SizeOf<WinTrustNative.WinTrustCatalogInfo>(),
+                            DwCatalogVersion = 0,
+                            PcwszCatalogFilePath = catInfo.WszCatalogFile,
+                            PcwszMemberTag = pMemberTag,
+                            PcwszMemberFilePath = pFilePath,
+                            HMemberFile = rawFileHandle,
+                            PbCalculatedFileHash = pHash,
+                            CbCalculatedFileHash = hashLength,
+                            PcCatalogContext = 0,
+                            HCatAdmin = hCatAdmin
+                        };
+
+                        var trustData = new WinTrustNative.WinTrustData
+                        {
+                            CbStruct = (uint)Marshal.SizeOf<WinTrustNative.WinTrustData>(),
+                            PPolicyCallbackData = 0,
+                            PSIPClientData = 0,
+                            DwUIChoice = WinTrustNative.WtdUiNone,
+                            FdwRevocationChecks = WinTrustNative.WtdRevokeNone,
+                            DwUnionChoice = WinTrustNative.WtdChoiceCatalog,
+                            Union = new WinTrustNative.WinTrustUnion { PCatalog = &wvtCatalogInfo },
+                            DwStateAction = WinTrustNative.WtdStateActionVerify,
+                            HWVTStateData = 0,
+                            PwszURLReference = null,
+                            DwProvFlags = WinTrustNative.WtdCacheOnlyUrlRetrieval,
+                            DwUIContext = 0,
+                            PSignatureSettings = 0
+                        };
+
+                        try
+                        {
+                            var status = WinTrustNative.WinVerifyTrust(0, &actionId, &trustData);
+                            if (status == WinTrustNative.ErrorSuccess)
+                            {
+                                var (publisherName, thumbprint) = ExtractSignerDetails(trustData.HWVTStateData);
+                                return new AppSignatureInfo(
+                                    AppSignatureStatus.ValidSigned,
+                                    publisherName,
+                                    thumbprint,
+                                    null);
+                            }
+
+                            if (status == WinTrustNative.TrustENoSignature)
+                            {
+                                return new AppSignatureInfo(
+                                    AppSignatureStatus.Unsigned,
+                                    null,
+                                    null,
+                                    "Executable has no Authenticode signature.");
+                            }
+
+                            return new AppSignatureInfo(
+                                AppSignatureStatus.InvalidOrTampered,
+                                null,
+                                null,
+                                $"Catalog WinVerifyTrust failed with HRESULT 0x{status:X8}.");
+                        }
+                        finally
+                        {
+                            if (trustData.HWVTStateData != 0)
+                            {
+                                trustData.DwStateAction = WinTrustNative.WtdStateActionClose;
+                                _ = WinTrustNative.WinVerifyTrust(0, &actionId, &trustData);
+                            }
                         }
                     }
+                }
+            }
+            finally
+            {
+                if (addRef)
+                {
+                    fileHandle.DangerousRelease();
                 }
             }
         }

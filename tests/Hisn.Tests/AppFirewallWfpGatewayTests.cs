@@ -180,4 +180,29 @@ public sealed class AppFirewallWfpGatewayTests
         Assert.DoesNotContain(@"Hisn AppFW Permit Allowed C:\Missing\gone.exe (V4 Out)", names);
         Assert.DoesNotContain(@"Hisn AppFW Block C:\Missing\also_gone.exe (V4 Out)", names);
     }
+
+    [Fact]
+    public void DoFilterSetsMatch_DetectsMissingOrUnexpectedExtraFilters()
+    {
+        var expected = new[]
+        {
+            "Hisn AppFW Permit Loopback V4 Out",
+            "Hisn AppFW Permit Loopback V4 In"
+        };
+
+        var exact = new HashSet<string>(expected, StringComparer.Ordinal);
+        Assert.True(WindowsAppFirewallWfpGateway.DoFilterSetsMatch(exact, expected));
+
+        var withExtra = new HashSet<string>(expected, StringComparer.Ordinal)
+        {
+            "Hisn AppFW Block C:\\Tools\\stale.exe (V4 Out)"
+        };
+        Assert.False(WindowsAppFirewallWfpGateway.DoFilterSetsMatch(withExtra, expected));
+
+        var missingOne = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Hisn AppFW Permit Loopback V4 Out"
+        };
+        Assert.False(WindowsAppFirewallWfpGateway.DoFilterSetsMatch(missingOne, expected));
+    }
 }
