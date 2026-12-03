@@ -2,7 +2,18 @@
 
 # Hisn for Windows («حِصْن»)
 
+[![Status: Public Beta](https://img.shields.io/badge/Status-Public%20Beta-orange.svg)](#current-status-public-beta)
+[![Build and Test](https://github.com/dr-mohammed-hamed/hisn-windows/actions/workflows/ci.yml/badge.svg)](https://github.com/dr-mohammed-hamed/hisn-windows/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 **Hisn for Windows** is an open-source, tamper-resistant **family safety**, **un-bypassable DNS filtering**, **forensic auditing**, and **behavioral self-control** system for Windows 10 and Windows 11. Engineered with the defensive rigor of *Hisn Android* and tailored specifically for the Windows NT security model, it is built on **.NET 10 LTS** and **WPF-UI**.
+
+> [!NOTE]
+> ### Current Status: Public Beta
+> **Hisn for Windows is currently in active Public Beta.**
+> - **Implemented (Phases 0–2):** Clean Architecture foundation, Session 0 Service & Watchdog, Named Pipe IPC, System Adapter DNS locking, WFP Port 53/DoH/DoT restrictions, Browser Enterprise Policies, Local DNS Proxy, Guardian Lock, SNTP Trusted Time, SQLite WAL persistence, and deterministic Teardown.
+> - **In Progress / Roadmap (Phases 3–5):** Curfew & Waqfa 2.0 screen-pause overlays, cross-platform Cloud Sync & silent OTA updates, and On-Device AI Vision Guard.
+> - Please test exclusively in **Windows Sandbox** or a VM and report issues via [GitHub Issues](https://github.com/dr-mohammed-hamed/hisn-windows/issues).
 
 ---
 

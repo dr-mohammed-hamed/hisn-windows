@@ -2,7 +2,18 @@
 
 # حِصْن للويندوز (Hisn for Windows)
 
+[![Status: Public Beta](https://img.shields.io/badge/Status-Public%20Beta-orange.svg)](#الحالة-الحالية-نسخة-تجريبية-public-beta)
+[![Build and Test](https://github.com/dr-mohammed-hamed/hisn-windows/actions/workflows/ci.yml/badge.svg)](https://github.com/dr-mohammed-hamed/hisn-windows/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 **حِصْن للويندوز** هو نظام مفتوح المصدر ومحصّن ضد العبث لـ **الأمان الأسري**، و**فلترة الـ DNS غير القابلة للتجاوز**، و**التدقيق الجنائي للأحداث**، و**ضبط النفس السلوكي** على نظامي Windows 10 وWindows 11. صُمّم المشروع بنفس الصرامة المعمارية والعقلية الدفاعية لـ *حِصْن للأندرويد*، وطُوّر خصيصاً ليتوافق مع معمارية الأمان في نواة Windows NT باستخدام **.NET 10 LTS** و**WPF-UI**.
+
+> [!NOTE]
+> ### الحالة الحالية: نسخة تجريبية (Public Beta)
+> **المشروع حالياً في مرحلة البيتا العامة النشطة (Public Beta):**
+> - **تم تنفيذه (المراحل 0–2):** المعمارية النظيفة، خدمة الجلسة 0 والمراقب (`Hisn.Service` & `Hisn.Watchdog`)، اتصال Named Pipe، قفل DNS المحولات، قواعد WFP لحجب Port 53/DoH/DoT، سياسات المتصفحات المؤسسية، خادم DNS المحلي، قفل الوصي (`GuardianLock`)، التوقيت الموثوق SNTP، قاعدة بيانات SQLite WAL، ونظام الاسترداد الحتمي.
+> - **قيد التطوير / خارطة الطريق (المراحل 3–5):** جدولة الحظر و«وقفة 2.0»، المزامنة السحابية والتحديثات الصامتة، ودرع الرؤية بالذكاء الاصطناعي المحلي على الجهاز.
+> - يُرجى التجربة حصراً داخل **Windows Sandbox** أو آلة افتراضية والإبلاغ عن أي ملاحظات عبر [GitHub Issues](https://github.com/dr-mohammed-hamed/hisn-windows/issues).
 
 ---
 
