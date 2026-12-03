@@ -119,4 +119,31 @@ public sealed class AppSignatureAndDiscoveryTests
         var inspected = gateway.InspectExecutableFile(@"c:\program files\contoso\app.exe");
         Assert.Equal(expected, inspected);
     }
+
+    [Theory]
+    [InlineData("S-1-5-21-3623811015-3361044348-30300820-1001", true)]
+    [InlineData("S-1-5-18", false)]
+    [InlineData("S-1-5-19", false)]
+    [InlineData("S-1-5-20", false)]
+    [InlineData(".DEFAULT", false)]
+    [InlineData("S-1-5-21-3623811015-3361044348-30300820-1001_Classes", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsInteractiveUserSid_FiltersSystemAndClassesSidsCorrectly(string? sidName, bool expected)
+    {
+        var actual = WindowsInstalledAppsDiscoveryGateway.IsInteractiveUserSid(sidName);
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task WindowsInstalledAppsDiscoveryGateway_DiscoverAppsAsync_HandlesStandardPermissionsWithoutThrowing()
+    {
+        var signatureVerifier = new StubAppSignatureVerifier();
+        var gateway = new WindowsInstalledAppsDiscoveryGateway(signatureVerifier);
+
+        var discovered = await gateway.DiscoverAppsAsync();
+
+        Assert.NotNull(discovered);
+        Assert.NotEmpty(discovered);
+    }
 }

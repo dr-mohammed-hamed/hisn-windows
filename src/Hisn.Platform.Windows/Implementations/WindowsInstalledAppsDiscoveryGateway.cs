@@ -14,23 +14,30 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
     ];
 
-    private static readonly (string RawPath, string DisplayName)[] CommonBrowserPaths =
+    private static readonly (string RawPath, string DisplayName)[] CommonSystemBrowserPaths =
     [
         (@"%ProgramFiles%\Google\Chrome\Application\chrome.exe", "Google Chrome"),
         (@"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe", "Google Chrome"),
-        (@"%LocalAppData%\Google\Chrome\Application\chrome.exe", "Google Chrome"),
         (@"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe", "Microsoft Edge"),
         (@"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe", "Microsoft Edge"),
         (@"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe", "Brave Browser"),
-        (@"%LocalAppData%\BraveSoftware\Brave-Browser\Application\brave.exe", "Brave Browser"),
         (@"%ProgramFiles%\Mozilla Firefox\firefox.exe", "Mozilla Firefox"),
         (@"%ProgramFiles(x86)%\Mozilla Firefox\firefox.exe", "Mozilla Firefox"),
-        (@"%LocalAppData%\Programs\Opera\opera.exe", "Opera"),
         (@"%ProgramFiles%\Opera\opera.exe", "Opera"),
-        (@"%LocalAppData%\Vivaldi\Application\vivaldi.exe", "Vivaldi"),
         (@"%ProgramFiles%\Vivaldi\Application\vivaldi.exe", "Vivaldi"),
         (@"%ProgramFiles%\LibreWolf\librewolf.exe", "LibreWolf"),
         (@"%ProgramFiles%\Waterfox\waterfox.exe", "Waterfox")
+    ];
+
+    private static readonly (string RelativePath, string DisplayName)[] CommonUserLocalAppDataApps =
+    [
+        (@"Google\Chrome\Application\chrome.exe", "Google Chrome"),
+        (@"BraveSoftware\Brave-Browser\Application\brave.exe", "Brave Browser"),
+        (@"Programs\Opera\opera.exe", "Opera"),
+        (@"Programs\Opera GX\opera.exe", "Opera GX"),
+        (@"Vivaldi\Application\vivaldi.exe", "Vivaldi"),
+        (@"Microsoft\Edge\Application\msedge.exe", "Microsoft Edge"),
+        (@"Programs\Microsoft VS Code\Code.exe", "Visual Studio Code")
     ];
 
     private readonly ISafeAppSignatureVerifier _signatureVerifier;
@@ -116,9 +123,10 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         // 3. Running processes
         CollectRunningProcesses(discovered, cancellationToken);
 
-        // 4. Installed apps from Uninstall registry keys + common browsers
+        // 4. Installed apps from Uninstall registry keys (HKLM, loaded user hives, HKCU fallback) + common browsers
         CollectFromRegistryHive(Registry.LocalMachine, UninstallRegistrySubKeys, discovered, cancellationToken);
-        CollectFromRegistryHive(Registry.CurrentUser, [@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"], discovered, cancellationToken);
+        CollectFromLoadedUserHives(discovered, cancellationToken);
+        CollectFromRegistryHive(Registry.CurrentUser, UninstallRegistrySubKeys, discovered, cancellationToken);
         CollectCommonBrowsers(discovered, cancellationToken);
 
         var results = new List<DiscoveredAppInfo>(discovered.Count);
@@ -257,11 +265,111 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         }
     }
 
+    internal static bool IsInteractiveUserSid(string? sidName)
+    {
+        return !string.IsNullOrWhiteSpace(sidName)
+            && sidName.StartsWith("S-1-5-21-", StringComparison.OrdinalIgnoreCase)
+            && !sidName.EndsWith("_Classes", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void CollectFromLoadedUserHives(
+        Dictionary<string, DiscoveredEntry> discovered,
+        CancellationToken cancellationToken)
+    {
+        string[] sidNames;
+        try
+        {
+            sidNames = Registry.Users.GetSubKeyNames();
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return;
+        }
+
+        foreach (var sidName in sidNames)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsInteractiveUserSid(sidName))
+            {
+                continue;
+            }
+
+            using var userHive = SafeOpenSubKey(Registry.Users, sidName);
+            if (userHive is null)
+            {
+                continue;
+            }
+
+            CollectFromRegistryHive(userHive, UninstallRegistrySubKeys, discovered, cancellationToken);
+        }
+    }
+
+    private static List<string> ResolveUserLocalAppDataPaths()
+    {
+        var paths = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        using var profileListKey = SafeOpenSubKey(
+            Registry.LocalMachine,
+            @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList");
+
+        if (profileListKey is not null)
+        {
+            string[] sidNames;
+            try
+            {
+                sidNames = profileListKey.GetSubKeyNames();
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+            {
+                sidNames = [];
+            }
+
+            foreach (var sidName in sidNames)
+            {
+                if (!IsInteractiveUserSid(sidName))
+                {
+                    continue;
+                }
+
+                using var profileKey = SafeOpenSubKey(profileListKey, sidName);
+                if (profileKey?.GetValue("ProfileImagePath") is not string rawProfilePath
+                    || string.IsNullOrWhiteSpace(rawProfilePath))
+                {
+                    continue;
+                }
+
+                var expandedProfile = Environment.ExpandEnvironmentVariables(rawProfilePath.Trim());
+                var localAppData = AppFirewallDefaults.ExpandAndNormalizePath(
+                    Path.Combine(expandedProfile, "AppData", "Local"));
+
+                if (!string.IsNullOrEmpty(localAppData)
+                    && Directory.Exists(localAppData)
+                    && seen.Add(localAppData))
+                {
+                    paths.Add(localAppData);
+                }
+            }
+        }
+
+        var currentLocalAppData = AppFirewallDefaults.ExpandAndNormalizePath(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+        if (!string.IsNullOrEmpty(currentLocalAppData)
+            && Directory.Exists(currentLocalAppData)
+            && seen.Add(currentLocalAppData))
+        {
+            paths.Add(currentLocalAppData);
+        }
+
+        return paths;
+    }
+
     private static void CollectCommonBrowsers(
         Dictionary<string, DiscoveredEntry> discovered,
         CancellationToken cancellationToken)
     {
-        foreach (var (rawPath, displayName) in CommonBrowserPaths)
+        foreach (var (rawPath, displayName) in CommonSystemBrowserPaths)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var normalized = AppFirewallDefaults.ExpandAndNormalizePath(rawPath);
@@ -277,6 +385,29 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
                 AppTrustTier.UserManaged,
                 isRunning: false,
                 warningReasonKey: null);
+        }
+
+        foreach (var localAppData in ResolveUserLocalAppDataPaths())
+        {
+            foreach (var (relativePath, displayName) in CommonUserLocalAppDataApps)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var normalized = AppFirewallDefaults.ExpandAndNormalizePath(
+                    Path.Combine(localAppData, relativePath));
+
+                if (string.IsNullOrEmpty(normalized) || !File.Exists(normalized))
+                {
+                    continue;
+                }
+
+                AddOrMerge(
+                    discovered,
+                    normalized,
+                    displayName,
+                    AppTrustTier.UserManaged,
+                    isRunning: false,
+                    warningReasonKey: null);
+            }
         }
     }
 
