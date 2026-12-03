@@ -93,6 +93,14 @@ public sealed class SelfControlViewModelTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new DiagnosticsExportResultDto(false, null, "Not implemented"));
 
+        public Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<GetManagedAppsResponseDto?>(null);
+
+        public Task<InspectAppFileResponseDto> InspectAppFileAsync(
+            string filePath,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new InspectAppFileResponseDto(false, null, "Not implemented"));
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

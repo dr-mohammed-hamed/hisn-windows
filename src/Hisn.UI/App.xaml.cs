@@ -40,6 +40,7 @@ public partial class App : Application, IDisposable
                 services.AddSingleton<MainViewModel>();
                 services.AddSingleton<HomeViewModel>();
                 services.AddSingleton<SelfControlViewModel>();
+                services.AddSingleton<AppManagementViewModel>();
                 services.AddSingleton<AccountabilityViewModel>();
                 services.AddSingleton<SettingsViewModel>();
 
@@ -47,6 +48,7 @@ public partial class App : Application, IDisposable
                 services.AddSingleton<MainWindow>();
                 services.AddTransient<HomePage>();
                 services.AddTransient<SelfControlPage>();
+                services.AddTransient<AppManagementPage>();
                 services.AddTransient<AccountabilityPage>();
                 services.AddTransient<SettingsPage>();
             })

@@ -67,6 +67,9 @@ public static class Program
                         services.AddSingleton<ISafeIpcPipeFactory, StubIpcPipeFactory>();
                         services.AddSingleton<ISafeServiceControlGateway, StubServiceControlGateway>();
                         services.AddSingleton<ISafeProcessGuardGateway, StubProcessGuardGateway>();
+                        services.AddSingleton<ISafeAppFirewallWfpGateway, StubAppFirewallWfpGateway>();
+                        services.AddSingleton<ISafeAppSignatureVerifier, StubAppSignatureVerifier>();
+                        services.AddSingleton<ISafeInstalledAppsDiscoveryGateway, StubInstalledAppsDiscoveryGateway>();
                     }
                     else
                     {
@@ -78,6 +81,9 @@ public static class Program
                         services.AddSingleton<ISafeIpcPipeFactory, WindowsIpcPipeFactory>();
                         services.AddSingleton<ISafeServiceControlGateway, WindowsServiceControlGateway>();
                         services.AddSingleton<ISafeProcessGuardGateway, WindowsProcessGuardGateway>();
+                        services.AddSingleton<ISafeAppFirewallWfpGateway, WindowsAppFirewallWfpGateway>();
+                        services.AddSingleton<ISafeAppSignatureVerifier, WindowsAppSignatureVerifier>();
+                        services.AddSingleton<ISafeInstalledAppsDiscoveryGateway, WindowsInstalledAppsDiscoveryGateway>();
                     }
 
                     services.AddSingleton<IWindowsTeardownManager, SafeWindowsTeardownManager>();
@@ -94,6 +100,8 @@ public static class Program
                     services.AddSingleton<IProtectionShield, DnsProtectionShield>();
                     services.AddSingleton<ProcessGuardShield>();
                     services.AddSingleton<IProtectionShield>(sp => sp.GetRequiredService<ProcessGuardShield>());
+                    services.AddSingleton<AppFirewallShield>();
+                    services.AddSingleton<IProtectionShield>(sp => sp.GetRequiredService<AppFirewallShield>());
                     services.AddSingleton<ProtectionEngine>();
                     services.AddSingleton<GuardianLockService>();
                     services.AddSingleton<DiagnosticsBundleExporter>();

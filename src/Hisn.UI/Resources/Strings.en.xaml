@@ -9,6 +9,7 @@
   <!-- Navigation -->
   <sys:String x:Key="NavHome">Home</sys:String>
   <sys:String x:Key="NavSelfControl">Filtering &amp; Shields</sys:String>
+  <sys:String x:Key="NavApps">App Management</sys:String>
   <sys:String x:Key="NavAccountability">Accountability</sys:String>
   <sys:String x:Key="NavSettings">Settings</sys:String>
 
@@ -67,6 +68,31 @@
   <sys:String x:Key="ShieldStateError">Error</sys:String>
   <sys:String x:Key="ShieldStateDisabled">Disabled</sys:String>
 
+  <!-- App Management Page -->
+  <sys:String x:Key="AppsPageTitle">App Management</sys:String>
+  <sys:String x:Key="AppsMasterBlockToggleTitle">Block internet for any new app</sys:String>
+  <sys:String x:Key="AppsMasterBlockToggleSubtitle">When enabled, any newly installed browser or app is automatically blocked from the internet until explicitly allowed.</sys:String>
+  <sys:String x:Key="AppsSearchPlaceholder">Search by app name or path...</sys:String>
+  <sys:String x:Key="AppsFilterAll">All</sys:String>
+  <sys:String x:Key="AppsFilterAllowed">Allowed</sys:String>
+  <sys:String x:Key="AppsFilterBlocked">Blocked</sys:String>
+  <sys:String x:Key="AppsFilterSystem">System</sys:String>
+  <sys:String x:Key="AppsBtnAddExe">Add App (.exe)</sys:String>
+  <sys:String x:Key="AppsBtnRefresh">Refresh</sys:String>
+  <sys:String x:Key="AppsStatusAllowed">Internet Allowed</sys:String>
+  <sys:String x:Key="AppsStatusBlocked">Internet Blocked</sys:String>
+  <sys:String x:Key="AppsBadgeImmutable">System Protected</sys:String>
+  <sys:String x:Key="AppsBadgeDefaultWarning">System Important</sys:String>
+  <sys:String x:Key="AppsBadgeSignedFormat">Signed: {0}</sys:String>
+  <sys:String x:Key="AppsBadgeUnsigned">Unsigned</sys:String>
+  <sys:String x:Key="AppsWarnDialogTitle">Warning: Important App or Service</sys:String>
+  <sys:String x:Key="AppsWarnDialogBodyFormat">Blocking internet for "{0}" may cause Windows or update issues. Continue blocking it?</sys:String>
+  <sys:String x:Key="AppsWarnDialogConfirm">Yes, Block Internet</sys:String>
+  <sys:String x:Key="AppsWarnDialogCancel">Cancel</sys:String>
+  <sys:String x:Key="AppsEmptyState">No apps match the current search or filter.</sys:String>
+  <sys:String x:Key="AppsInspectFailed">Failed to inspect application file.</sys:String>
+  <sys:String x:Key="AppsSaveSuccess">App firewall rules updated.</sys:String>
+
   <!-- Accountability Page -->
   <sys:String x:Key="AccountabilityTitle">Accountability Partner</sys:String>
   <sys:String x:Key="PartnerStatusLabel">Phone Pairing Status (Hisn Android):</sys:String>
@@ -110,4 +136,5 @@
   <sys:String x:Key="TrayOpen">Open Hisn</sys:String>
   <sys:String x:Key="TrayExit">Exit</sys:String>
   <sys:String x:Key="TrayTooltip">Hisn — Active Shield</sys:String>
+  <sys:String x:Key="AppsFileDialogFilter">Executable Files (*.exe)|*.exe</sys:String>
 </ResourceDictionary>

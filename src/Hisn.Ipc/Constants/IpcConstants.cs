@@ -17,4 +17,6 @@ public static class IpcConstants
     public const string CommandSetGuardianLock = "SetGuardianLock";
     public const string CommandRequestUnlockToken = "RequestUnlockToken";
     public const string CommandExportDiagnostics = "ExportDiagnostics";
+    public const string CommandGetManagedApps = "GetManagedApps";
+    public const string CommandInspectAppFile = "InspectAppFile";
 }

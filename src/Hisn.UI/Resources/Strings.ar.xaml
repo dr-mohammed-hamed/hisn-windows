@@ -9,6 +9,7 @@
   <!-- Navigation -->
   <sys:String x:Key="NavHome">الحصن</sys:String>
   <sys:String x:Key="NavSelfControl">الفلترة والدروع</sys:String>
+  <sys:String x:Key="NavApps">إدارة التطبيقات</sys:String>
   <sys:String x:Key="NavAccountability">رفيق الدرب</sys:String>
   <sys:String x:Key="NavSettings">الإعدادات</sys:String>
 
@@ -67,6 +68,31 @@
   <sys:String x:Key="ShieldStateError">خطأ</sys:String>
   <sys:String x:Key="ShieldStateDisabled">معطّل</sys:String>
 
+  <!-- App Management Page -->
+  <sys:String x:Key="AppsPageTitle">إدارة التطبيقات</sys:String>
+  <sys:String x:Key="AppsMasterBlockToggleTitle">حظر النت عن أي تطبيق جديد</sys:String>
+  <sys:String x:Key="AppsMasterBlockToggleSubtitle">عند التفعيل، يُقطع الإنترنت تلقائياً عن أي متصفح أو تطبيق جديد يُثبّت حتى تسمح له صراحةً.</sys:String>
+  <sys:String x:Key="AppsSearchPlaceholder">ابحث باسم التطبيق أو المسار...</sys:String>
+  <sys:String x:Key="AppsFilterAll">الكل</sys:String>
+  <sys:String x:Key="AppsFilterAllowed">مسموح</sys:String>
+  <sys:String x:Key="AppsFilterBlocked">محظور</sys:String>
+  <sys:String x:Key="AppsFilterSystem">النظام</sys:String>
+  <sys:String x:Key="AppsBtnAddExe">إضافة تطبيق (.exe)</sys:String>
+  <sys:String x:Key="AppsBtnRefresh">تحديث</sys:String>
+  <sys:String x:Key="AppsStatusAllowed">النت مفتوح</sys:String>
+  <sys:String x:Key="AppsStatusBlocked">النت مغلق</sys:String>
+  <sys:String x:Key="AppsBadgeImmutable">محمي من النظام</sys:String>
+  <sys:String x:Key="AppsBadgeDefaultWarning">مهم للنظام</sys:String>
+  <sys:String x:Key="AppsBadgeSignedFormat">موقّع: {0}</sys:String>
+  <sys:String x:Key="AppsBadgeUnsigned">غير موقّع</sys:String>
+  <sys:String x:Key="AppsWarnDialogTitle">تنبيه: خدمة أو تطبيق مهم</sys:String>
+  <sys:String x:Key="AppsWarnDialogBodyFormat">إغلاق الإنترنت عن «{0}» قد يسبب مشاكل في عمل ويندوز أو التحديثات. هل تريد المتابعة وإغلاق الإنترنت عنه؟</sys:String>
+  <sys:String x:Key="AppsWarnDialogConfirm">نعم، أغلق النت</sys:String>
+  <sys:String x:Key="AppsWarnDialogCancel">إلغاء</sys:String>
+  <sys:String x:Key="AppsEmptyState">لا توجد تطبيقات مطابقة للبحث أو التصفية.</sys:String>
+  <sys:String x:Key="AppsInspectFailed">تعذر فحص ملف التطبيق.</sys:String>
+  <sys:String x:Key="AppsSaveSuccess">تم تحديث قواعد جدار التطبيقات.</sys:String>
+
   <!-- Accountability Page -->
   <sys:String x:Key="AccountabilityTitle">رفيق الدرب والمحاسبة</sys:String>
   <sys:String x:Key="PartnerStatusLabel">حالة الاقتران مع الهاتف (Hisn Android):</sys:String>
@@ -110,4 +136,5 @@
   <sys:String x:Key="TrayOpen">فتح الحصن</sys:String>
   <sys:String x:Key="TrayExit">خروج</sys:String>
   <sys:String x:Key="TrayTooltip">حِصْن — حماية متينة</sys:String>
+  <sys:String x:Key="AppsFileDialogFilter">ملفات تنفيذية (*.exe)|*.exe</sys:String>
 </ResourceDictionary>

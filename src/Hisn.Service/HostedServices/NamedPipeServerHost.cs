@@ -31,6 +31,7 @@ public sealed class NamedPipeServerHost : BackgroundService
     private readonly LocalDnsProxyServer? _localDnsProxy;
     private readonly GuardianLockService? _guardianLockService;
     private readonly DiagnosticsBundleExporter? _diagnosticsExporter;
+    private readonly ISafeInstalledAppsDiscoveryGateway? _appDiscoveryGateway;
     private readonly ILogger<NamedPipeServerHost> _logger;
     private readonly string _pipeName;
     private readonly SemaphoreSlim _clientConcurrencyGate = new(32, 32);
@@ -45,8 +46,9 @@ public sealed class NamedPipeServerHost : BackgroundService
         LocalDnsProxyServer localDnsProxy,
         GuardianLockService guardianLockService,
         DiagnosticsBundleExporter diagnosticsExporter,
-        ILogger<NamedPipeServerHost> logger)
-        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter)
+        ILogger<NamedPipeServerHost> logger,
+        ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null)
+        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway)
     {
     }
 
@@ -69,7 +71,8 @@ public sealed class NamedPipeServerHost : BackgroundService
         string pipeName,
         LocalDnsProxyServer? localDnsProxy = null,
         GuardianLockService? guardianLockService = null,
-        DiagnosticsBundleExporter? diagnosticsExporter = null)
+        DiagnosticsBundleExporter? diagnosticsExporter = null,
+        ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null)
     {
         _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
         _policyRepository = policyRepository ?? throw new ArgumentNullException(nameof(policyRepository));
@@ -80,6 +83,7 @@ public sealed class NamedPipeServerHost : BackgroundService
         _localDnsProxy = localDnsProxy;
         _guardianLockService = guardianLockService;
         _diagnosticsExporter = diagnosticsExporter;
+        _appDiscoveryGateway = appDiscoveryGateway;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -95,9 +99,9 @@ public sealed class NamedPipeServerHost : BackgroundService
 
                 await pipeServer.WaitForConnectionAsync(stoppingToken).ConfigureAwait(false);
 
+                await _clientConcurrencyGate.WaitAsync(stoppingToken).ConfigureAwait(false);
                 var connectedPipe = pipeServer;
                 pipeServer = null;
-                await _clientConcurrencyGate.WaitAsync(stoppingToken).ConfigureAwait(false);
                 _ = Task.Run(async () =>
                 {
                     try
@@ -386,10 +390,204 @@ public sealed class NamedPipeServerHost : BackgroundService
                 return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
             }
 
+            case IpcConstants.CommandGetManagedApps:
+            {
+                if (_appDiscoveryGateway is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<GetManagedAppsResponseDto>(envelope.CorrelationId, "App discovery gateway is not configured."),
+                        JsonOptions);
+                }
+
+                var config = _protectionEngine.CurrentPolicy.EffectiveAppFirewall;
+                var discovered = await _appDiscoveryGateway.DiscoverAppsAsync(cancellationToken).ConfigureAwait(false);
+                var rulesByPath = BuildRuleLookup(config.Rules);
+                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var apps = new List<ManagedAppItemDto>(discovered.Count + config.Rules.Count);
+
+                foreach (var app in discovered)
+                {
+                    if (!string.IsNullOrWhiteSpace(app.NormalizedPath))
+                    {
+                        seenPaths.Add(app.NormalizedPath);
+                    }
+
+                    rulesByPath.TryGetValue(app.NormalizedPath, out var matchingRule);
+                    apps.Add(MapToManagedAppItem(app, matchingRule, config.BlockNewAppsByDefault));
+                }
+
+                foreach (var rule in config.Rules)
+                {
+                    if (string.IsNullOrWhiteSpace(rule.NormalizedPath) || !seenPaths.Add(rule.NormalizedPath))
+                    {
+                        continue;
+                    }
+
+                    var inspected = _appDiscoveryGateway.InspectExecutableFile(rule.NormalizedPath);
+                    if (inspected is not null)
+                    {
+                        apps.Add(MapToManagedAppItem(inspected, rule, config.BlockNewAppsByDefault));
+                    }
+                    else
+                    {
+                        var fallbackName = string.IsNullOrWhiteSpace(rule.DisplayName)
+                            ? Path.GetFileNameWithoutExtension(rule.NormalizedPath)
+                            : rule.DisplayName;
+                        var tier = rule.IsDefaultAllowedEntry
+                            ? AppTrustTier.DefaultAllowedWithWarning
+                            : AppTrustTier.UserManaged;
+
+                        apps.Add(new ManagedAppItemDto(
+                            NormalizedPath: rule.NormalizedPath,
+                            DisplayName: fallbackName,
+                            TrustTier: tier,
+                            IsAllowed: rule.IsAllowed,
+                            IsRunning: false,
+                            SignatureStatus: AppSignatureStatus.NotChecked,
+                            PublisherName: rule.PinnedPublisher,
+                            WarningReasonKey: null));
+                    }
+                }
+
+                return JsonSerializer.Serialize(
+                    IpcResponse.Ok(envelope.CorrelationId, new GetManagedAppsResponseDto(config.BlockNewAppsByDefault, apps)),
+                    JsonOptions);
+            }
+
+            case IpcConstants.CommandInspectAppFile:
+            {
+                if (_appDiscoveryGateway is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<InspectAppFileResponseDto>(envelope.CorrelationId, "App discovery gateway is not configured."),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<InspectAppFileRequest>(JsonOptions);
+                if (req is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<InspectAppFileResponseDto>(envelope.CorrelationId, "Invalid InspectAppFileRequest payload."),
+                        JsonOptions);
+                }
+
+                if (string.IsNullOrWhiteSpace(req.FilePath))
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(false, null, "File path must not be empty.")),
+                        JsonOptions);
+                }
+
+                var normalizedPath = Hisn.Platform.Windows.Data.AppFirewallDefaults.ExpandAndNormalizePath(req.FilePath);
+                if (string.IsNullOrWhiteSpace(normalizedPath) ||
+                    !Path.IsPathFullyQualified(normalizedPath) ||
+                    normalizedPath.StartsWith(@"\\", StringComparison.Ordinal) ||
+                    (Uri.TryCreate(normalizedPath, UriKind.Absolute, out var parsedUri) && parsedUri.IsUnc))
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(false, null, "Only local fully qualified .exe paths can be inspected.")),
+                        JsonOptions);
+                }
+
+                if (!normalizedPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(false, null, "Only .exe files can be inspected.")),
+                        JsonOptions);
+                }
+
+                if (!File.Exists(normalizedPath))
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(false, null, "The specified executable file does not exist.")),
+                        JsonOptions);
+                }
+
+                var inspected = _appDiscoveryGateway.InspectExecutableFile(normalizedPath);
+                if (inspected is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(false, null, "Unable to inspect executable file.")),
+                        JsonOptions);
+                }
+
+                var config = _protectionEngine.CurrentPolicy.EffectiveAppFirewall;
+                var rulesByPath = BuildRuleLookup(config.Rules);
+                if (!rulesByPath.TryGetValue(inspected.NormalizedPath, out var matchingRule))
+                {
+                    rulesByPath.TryGetValue(normalizedPath, out matchingRule);
+                }
+
+                var item = MapToManagedAppItem(inspected, matchingRule, config.BlockNewAppsByDefault);
+                return JsonSerializer.Serialize(
+                    IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(true, item, null)),
+                    JsonOptions);
+            }
+
             default:
                 return JsonSerializer.Serialize(
                     IpcResponse.Fail<object?>(envelope.CorrelationId, $"Unknown IPC command: {envelope.CommandName}"),
                     JsonOptions);
         }
+    }
+
+    private static Dictionary<string, AppNetworkRule> BuildRuleLookup(IReadOnlyList<AppNetworkRule> rules)
+    {
+        var map = new Dictionary<string, AppNetworkRule>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rule in rules)
+        {
+            if (!string.IsNullOrWhiteSpace(rule.NormalizedPath))
+            {
+                map[rule.NormalizedPath] = rule;
+            }
+        }
+
+        return map;
+    }
+
+    private static ManagedAppItemDto MapToManagedAppItem(
+        DiscoveredAppInfo app,
+        AppNetworkRule? matchingRule,
+        bool blockNewAppsByDefault)
+    {
+        var isAllowed = ComputeIsAllowed(app.TrustTier, matchingRule, blockNewAppsByDefault);
+        return new ManagedAppItemDto(
+            NormalizedPath: app.NormalizedPath,
+            DisplayName: app.DisplayName,
+            TrustTier: app.TrustTier,
+            IsAllowed: isAllowed,
+            IsRunning: app.IsRunning,
+            SignatureStatus: app.Signature.Status,
+            PublisherName: app.Signature.PublisherName,
+            WarningReasonKey: app.WarningReasonKey);
+    }
+
+    private static bool ComputeIsAllowed(
+        AppTrustTier trustTier,
+        AppNetworkRule? matchingRule,
+        bool blockNewAppsByDefault)
+    {
+        if (trustTier == AppTrustTier.ImmutableLifeline)
+        {
+            return true;
+        }
+
+        if (matchingRule is not null)
+        {
+            return matchingRule.IsAllowed;
+        }
+
+        if (trustTier == AppTrustTier.DefaultAllowedWithWarning)
+        {
+            return true;
+        }
+
+        return !blockNewAppsByDefault;
+    }
+
+    public override void Dispose()
+    {
+        _clientConcurrencyGate.Dispose();
+        base.Dispose();
     }
 }

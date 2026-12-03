@@ -33,6 +33,7 @@ public sealed class WindowsWfpGateway : ISafeWfpGateway, IDisposable
 
     internal static readonly Guid ProviderKey = new("A4D8B912-3F4E-4B8A-9C12-7E5A1F8D0001");
     internal static readonly Guid SubLayerKey = new("A4D8B912-3F4E-4B8A-9C12-7E5A1F8D0002");
+    internal static readonly Guid AppFirewallSubLayerKey = new("A4D8B912-3F4E-4B8A-9C12-7E5A1F8D0003");
 
     private static readonly string[] PrivateLanCidrs =
     [
@@ -234,6 +235,12 @@ public sealed class WindowsWfpGateway : ISafeWfpGateway, IDisposable
                     if (subErr is not ErrorSuccess and not FwpESublayerNotFound)
                     {
                         throw new WfpNativeException("FwpmSubLayerDeleteByKey0", subErr);
+                    }
+
+                    var appFwSubErr = PInvoke.FwpmSubLayerDeleteByKey0(engineHandle, AppFirewallSubLayerKey);
+                    if (appFwSubErr is not ErrorSuccess and not FwpESublayerNotFound)
+                    {
+                        throw new WfpNativeException("FwpmSubLayerDeleteByKey0", appFwSubErr);
                     }
 
                     var provErr = PInvoke.FwpmProviderDeleteByKey0(engineHandle, ProviderKey);
@@ -639,7 +646,7 @@ public sealed class WindowsWfpGateway : ISafeWfpGateway, IDisposable
     }
 
     internal static bool IsOwnedByHisnFilter(Guid? providerKey, Guid subLayerKey)
-        => providerKey == ProviderKey || subLayerKey == SubLayerKey;
+        => subLayerKey == SubLayerKey || (providerKey == ProviderKey && subLayerKey != AppFirewallSubLayerKey);
 
     private static unsafe List<(ulong FilterId, string Name)> EnumerateProviderFilters(FwpmEngineClose0SafeHandle engineHandle)
     {

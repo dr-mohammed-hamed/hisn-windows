@@ -36,6 +36,12 @@ public interface IIpcClient : IAsyncDisposable
     Task<DiagnosticsExportResultDto> ExportDiagnosticsAsync(
         string outputDirectory,
         CancellationToken cancellationToken = default);
+
+    Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default);
+
+    Task<InspectAppFileResponseDto> InspectAppFileAsync(
+        string filePath,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IIpcServer : IAsyncDisposable

@@ -19,7 +19,7 @@ public sealed class NamedPipeIpcClient : IIpcClient
     private static readonly TimeSpan IpcRequestTimeout = TimeSpan.FromSeconds(15);
 
     private readonly string _pipeName;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public NamedPipeIpcClient(string? pipeName = null)
     {
@@ -244,6 +244,55 @@ public sealed class NamedPipeIpcClient : IIpcClient
         catch (Exception ex)
         {
             return new DiagnosticsExportResultDto(false, null, ex.Message);
+        }
+    }
+
+    public async Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<GetManagedAppsRequest, GetManagedAppsResponseDto>(
+                IpcConstants.CommandGetManagedApps,
+                new GetManagedAppsRequest(),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true } ? response.Data : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<InspectAppFileResponseDto> InspectAppFileAsync(
+        string filePath,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<InspectAppFileRequest, InspectAppFileResponseDto>(
+                IpcConstants.CommandInspectAppFile,
+                new InspectAppFileRequest(filePath),
+                cancellationToken).ConfigureAwait(false);
+
+            if (response is { Success: true, Data: not null })
+            {
+                return response.Data;
+            }
+
+            return new InspectAppFileResponseDto(false, null, response?.ErrorMessage ?? "App file inspection failed.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new InspectAppFileResponseDto(false, null, ex.Message);
         }
     }
 

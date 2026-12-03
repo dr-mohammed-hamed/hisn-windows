@@ -42,6 +42,8 @@ public sealed class ProtectionEngine : IDisposable
         var nextLocalDns = next.EffectiveLocalDns;
         var currentProc = current.EffectiveProcessGuard;
         var nextProc = next.EffectiveProcessGuard;
+        var currentAppFw = current.EffectiveAppFirewall;
+        var nextAppFw = next.EffectiveAppFirewall;
 
         return (current.DnsProtectionMode != DnsProtectionMode.Off && next.DnsProtectionMode == DnsProtectionMode.Off)
             || (current.DnsProtectionMode == DnsProtectionMode.FamilyEnforced && next.DnsProtectionMode == DnsProtectionMode.Custom)
@@ -83,7 +85,47 @@ public sealed class ProtectionEngine : IDisposable
             || nextProc.AllowlistedProcessNames.Except(currentProc.AllowlistedProcessNames, StringComparer.OrdinalIgnoreCase).Any()
             || currentBrowser.CustomBlockedExtensionIds.Except(nextBrowser.CustomBlockedExtensionIds, StringComparer.OrdinalIgnoreCase).Any()
             || current.CustomBlocklist.Except(next.CustomBlocklist, StringComparer.OrdinalIgnoreCase).Any()
-            || next.CustomAllowlist.Except(current.CustomAllowlist, StringComparer.OrdinalIgnoreCase).Any();
+            || next.CustomAllowlist.Except(current.CustomAllowlist, StringComparer.OrdinalIgnoreCase).Any()
+            || IsAppFirewallWeakening(currentAppFw, nextAppFw);
+    }
+
+    private static bool IsAppFirewallWeakening(AppFirewallConfig current, AppFirewallConfig next)
+    {
+        if (!current.RequireGuardianForWeakening)
+        {
+            return false;
+        }
+
+        if (!next.RequireGuardianForWeakening)
+        {
+            return true;
+        }
+
+        if ((current.Enabled && !next.Enabled) ||
+            (current.BlockNewAppsByDefault && !next.BlockNewAppsByDefault) ||
+            (current.EnforceSignaturePinning && !next.EnforceSignaturePinning))
+        {
+            return true;
+        }
+
+        var currentAllowed = current.Rules
+            .Where(static r => r.IsAllowed)
+            .Select(static r => r.NormalizedPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (!next.BlockNewAppsByDefault)
+        {
+            var nextRulePaths = next.Rules
+                .Select(static r => r.NormalizedPath)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            if (current.Rules.Any(r => !r.IsAllowed && !nextRulePaths.Contains(r.NormalizedPath)))
+            {
+                return true;
+            }
+        }
+
+        return next.Rules.Any(r => r.IsAllowed && !currentAllowed.Contains(r.NormalizedPath));
     }
 
     public async Task ExecuteUnderPolicyLockAsync(
@@ -249,6 +291,7 @@ public sealed class ProtectionEngine : IDisposable
                 Volatile.Write(ref _currentPolicy, _currentPolicy with
                 {
                     DnsProtectionMode = DnsProtectionMode.Off,
+                    AppFirewall = _currentPolicy.EffectiveAppFirewall with { Enabled = false },
                     Version = _currentPolicy.Version + 1,
                     UpdatedAtUtc = DateTimeOffset.UtcNow
                 });

@@ -34,11 +34,13 @@ public class UiFlowDirectionGuardrailTests(WpfStaTestFixture wpfSta)
             services.AddSingleton<MainViewModel>();
             services.AddSingleton<HomeViewModel>();
             services.AddSingleton<SelfControlViewModel>();
+            services.AddSingleton<AppManagementViewModel>();
             services.AddSingleton<AccountabilityViewModel>();
             services.AddSingleton<SettingsViewModel>();
             services.AddSingleton<MainWindow>();
             services.AddTransient<HomePage>();
             services.AddTransient<SelfControlPage>();
+            services.AddTransient<AppManagementPage>();
             services.AddTransient<AccountabilityPage>();
             services.AddTransient<SettingsPage>();
 
@@ -83,10 +85,14 @@ public class UiFlowDirectionGuardrailTests(WpfStaTestFixture wpfSta)
                     PumpUi(mainWindow);
                     AssertFlowDirection<SelfControlPage>(mainWindow, nav, FlowDirection.LeftToRight);
 
+                    nav.Navigate(typeof(AppManagementPage));
+                    PumpUi(mainWindow);
+                    AssertFlowDirection<AppManagementPage>(mainWindow, nav, FlowDirection.LeftToRight);
+
                     // 5. Switching back to Arabic must restore RightToLeft everywhere
                     localization.ApplyLanguage(SupportedLanguage.Arabic);
                     PumpUi(mainWindow);
-                    AssertFlowDirection<SelfControlPage>(mainWindow, nav, FlowDirection.RightToLeft);
+                    AssertFlowDirection<AppManagementPage>(mainWindow, nav, FlowDirection.RightToLeft);
 
                     // 6. Navigating again in Arabic must remain RightToLeft
                     nav.Navigate(typeof(AccountabilityPage));
@@ -185,6 +191,8 @@ public class UiFlowDirectionGuardrailTests(WpfStaTestFixture wpfSta)
         public Task<SetGuardianLockResultDto> SetGuardianLockAsync(string? newPin, int cooldownMinutes, string? currentPin, ProtectionTransitionToken? transitionToken = null, CancellationToken cancellationToken = default) => Task.FromResult(new SetGuardianLockResultDto(false, "Offline", null));
         public Task<UnlockTokenResultDto> RequestUnlockTokenAsync(string? pin, string reason, CancellationToken cancellationToken = default) => Task.FromResult(new UnlockTokenResultDto(false, "Offline", null, null, 0));
         public Task<DiagnosticsExportResultDto> ExportDiagnosticsAsync(string outputDirectory, CancellationToken cancellationToken = default) => Task.FromResult(new DiagnosticsExportResultDto(false, null, "Offline"));
+        public Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default) => Task.FromResult<GetManagedAppsResponseDto?>(null);
+        public Task<InspectAppFileResponseDto> InspectAppFileAsync(string filePath, CancellationToken cancellationToken = default) => Task.FromResult(new InspectAppFileResponseDto(false, null, "Offline"));
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         public void Dispose() { }
     }

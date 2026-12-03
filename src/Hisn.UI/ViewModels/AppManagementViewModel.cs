@@ -1,0 +1,473 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Hisn.Core.Models;
+using Hisn.Ipc.Contracts;
+using Hisn.Ipc.Dtos;
+using Hisn.UI.Services;
+
+namespace Hisn.UI.ViewModels;
+
+public sealed partial class AppRowViewModel : ObservableObject
+{
+    private readonly LocalizationService _localizationService;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusBadgeText))]
+    private bool _isAllowed;
+
+    public string NormalizedPath { get; }
+    public string DisplayName { get; }
+    public AppTrustTier TrustTier { get; }
+    public bool IsRunning { get; }
+    public AppSignatureStatus SignatureStatus { get; }
+    public string? PublisherName { get; }
+    public string? WarningReasonKey { get; }
+    public string? PinnedPublisher { get; set; }
+    public bool IsManuallyAdded { get; set; }
+
+    public bool IsImmutable => TrustTier == AppTrustTier.ImmutableLifeline;
+    public bool IsToggleEnabled => !IsImmutable;
+    public bool IsDefaultWarning => TrustTier == AppTrustTier.DefaultAllowedWithWarning;
+    public bool HasTrustBadge => TrustTier != AppTrustTier.UserManaged;
+    public bool IsSigned => SignatureStatus == AppSignatureStatus.ValidSigned && !string.IsNullOrWhiteSpace(PublisherName);
+
+    public string StatusBadgeText => IsAllowed
+        ? _localizationService.GetString("AppsStatusAllowed")
+        : _localizationService.GetString("AppsStatusBlocked");
+
+    public string TrustBadgeText => TrustTier switch
+    {
+        AppTrustTier.ImmutableLifeline => _localizationService.GetString("AppsBadgeImmutable"),
+        AppTrustTier.DefaultAllowedWithWarning => _localizationService.GetString("AppsBadgeDefaultWarning"),
+        _ => string.Empty
+    };
+
+    public string SignatureBadgeText => IsSigned
+        ? string.Format(
+            CultureInfo.CurrentCulture,
+            _localizationService.GetString("AppsBadgeSignedFormat"),
+            PublisherName)
+        : _localizationService.GetString("AppsBadgeUnsigned");
+
+    public AppRowViewModel(
+        ManagedAppItemDto dto,
+        LocalizationService localizationService,
+        string? pinnedPublisher = null,
+        bool isManuallyAdded = false)
+    {
+        ArgumentNullException.ThrowIfNull(dto);
+        _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+
+        NormalizedPath = dto.NormalizedPath;
+        DisplayName = dto.DisplayName;
+        TrustTier = dto.TrustTier;
+        _isAllowed = dto.IsAllowed;
+        IsRunning = dto.IsRunning;
+        SignatureStatus = dto.SignatureStatus;
+        PublisherName = dto.PublisherName;
+        WarningReasonKey = dto.WarningReasonKey;
+        PinnedPublisher = pinnedPublisher;
+        IsManuallyAdded = isManuallyAdded;
+    }
+
+    public void RefreshLocalizedText()
+    {
+        OnPropertyChanged(nameof(StatusBadgeText));
+        OnPropertyChanged(nameof(TrustBadgeText));
+        OnPropertyChanged(nameof(SignatureBadgeText));
+    }
+}
+
+public sealed partial class AppManagementViewModel : ObservableObject, IDisposable
+{
+    public const string FilterAll = "All";
+    public const string FilterAllowed = "Allowed";
+    public const string FilterBlocked = "Blocked";
+    public const string FilterSystem = "System";
+
+    private readonly IIpcClient _ipcClient;
+    private readonly LocalizationService _localizationService;
+    private readonly SemaphoreSlim _operationLock = new(1, 1);
+    private readonly List<AppRowViewModel> _allApps = [];
+    private DevicePolicyBundle? _loadedPolicy;
+
+    [ObservableProperty]
+    private bool _blockNewAppsByDefault;
+
+    [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFilterAll))]
+    [NotifyPropertyChangedFor(nameof(IsFilterAllowed))]
+    [NotifyPropertyChangedFor(nameof(IsFilterBlocked))]
+    [NotifyPropertyChangedFor(nameof(IsFilterSystem))]
+    private string _selectedFilter = FilterAll;
+
+    [ObservableProperty]
+    private bool _isLoading;
+
+    [ObservableProperty]
+    private string _statusMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasNoFilteredApps;
+
+    public ObservableCollection<AppRowViewModel> FilteredApps { get; } = [];
+
+    public bool IsFilterAll => string.Equals(SelectedFilter, FilterAll, StringComparison.OrdinalIgnoreCase);
+    public bool IsFilterAllowed => string.Equals(SelectedFilter, FilterAllowed, StringComparison.OrdinalIgnoreCase);
+    public bool IsFilterBlocked => string.Equals(SelectedFilter, FilterBlocked, StringComparison.OrdinalIgnoreCase);
+    public bool IsFilterSystem => string.Equals(SelectedFilter, FilterSystem, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Confirmation callback invoked when blocking a <see cref="AppTrustTier.DefaultAllowedWithWarning"/> app.
+    /// Parameters: (dialogTitle, dialogBody). Returns true to proceed with blocking.
+    /// </summary>
+    public Func<string, string, Task<bool>>? ConfirmWarningAsync { get; set; }
+
+    public AppManagementViewModel(IIpcClient ipcClient, LocalizationService localizationService)
+    {
+        _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
+        _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+        _localizationService.LanguageChanged += (_, _) =>
+        {
+            foreach (var app in _allApps)
+            {
+                app.RefreshLocalizedText();
+            }
+        };
+    }
+
+    partial void OnSearchQueryChanged(string value) => ApplyFilter();
+
+    partial void OnSelectedFilterChanged(string value) => ApplyFilter();
+
+    [RelayCommand]
+    private void SetFilter(string? filter)
+    {
+        SelectedFilter = string.IsNullOrWhiteSpace(filter) ? FilterAll : filter;
+    }
+
+    [RelayCommand]
+    public async Task LoadAppsAsync(CancellationToken cancellationToken = default)
+    {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        IsLoading = true;
+        StatusMessage = string.Empty;
+
+        try
+        {
+            var snapshotTask = _ipcClient.GetProtectionSnapshotAsync(cancellationToken);
+            var appsTask = _ipcClient.GetManagedAppsAsync(cancellationToken);
+
+            await Task.WhenAll(snapshotTask, appsTask).ConfigureAwait(true);
+
+            var snapshot = await snapshotTask.ConfigureAwait(true);
+            if (snapshot?.ActivePolicy is { } activePolicy)
+            {
+                _loadedPolicy = activePolicy;
+            }
+
+            var response = await appsTask.ConfigureAwait(true);
+            if (response is null)
+            {
+                StatusMessage = _localizationService.GetString("StatusServiceOffline");
+                _allApps.Clear();
+                ApplyFilter();
+                return;
+            }
+
+            BlockNewAppsByDefault = response.BlockNewAppsByDefault;
+
+            var existingRules = (_loadedPolicy?.EffectiveAppFirewall.Rules ?? [])
+                .Where(static r => !string.IsNullOrWhiteSpace(r.NormalizedPath))
+                .ToDictionary(r => r.NormalizedPath, StringComparer.OrdinalIgnoreCase);
+
+            _allApps.Clear();
+            foreach (var dto in response.Apps)
+            {
+                existingRules.TryGetValue(dto.NormalizedPath, out var existingRule);
+                _allApps.Add(new AppRowViewModel(
+                    dto,
+                    _localizationService,
+                    pinnedPublisher: existingRule?.PinnedPublisher));
+            }
+
+            ApplyFilter();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // View navigated away or cancelled
+        }
+        finally
+        {
+            IsLoading = false;
+            _operationLock.Release();
+        }
+    }
+
+    [RelayCommand]
+    public async Task SaveBlockNewAppsAsync(CancellationToken cancellationToken = default)
+    {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        try
+        {
+            await PersistPolicyAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        finally
+        {
+            _operationLock.Release();
+        }
+    }
+
+    public async Task ToggleAppAsync(
+        AppRowViewModel? app,
+        bool? desiredAllowed = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (app is null || app.IsImmutable)
+        {
+            return;
+        }
+
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        try
+        {
+            var targetAllowed = desiredAllowed ?? !app.IsAllowed;
+            var revertAllowed = !targetAllowed;
+
+            if (app.TrustTier == AppTrustTier.DefaultAllowedWithWarning && !targetAllowed)
+            {
+                var confirmed = true;
+                if (ConfirmWarningAsync is not null)
+                {
+                    var title = _localizationService.GetString("AppsWarnDialogTitle");
+                    var body = string.Format(
+                        CultureInfo.CurrentCulture,
+                        _localizationService.GetString("AppsWarnDialogBodyFormat"),
+                        app.DisplayName);
+                    confirmed = await ConfirmWarningAsync(title, body).ConfigureAwait(true);
+                }
+
+                if (!confirmed)
+                {
+                    app.IsAllowed = true;
+                    return;
+                }
+            }
+
+            app.IsAllowed = targetAllowed;
+
+            if (targetAllowed &&
+                app.SignatureStatus == AppSignatureStatus.ValidSigned &&
+                !string.IsNullOrWhiteSpace(app.PublisherName))
+            {
+                app.PinnedPublisher = app.PublisherName;
+            }
+
+            var saved = await PersistPolicyAsync(cancellationToken).ConfigureAwait(true);
+            if (!saved)
+            {
+                app.IsAllowed = revertAllowed;
+            }
+            else
+            {
+                ApplyFilter();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        finally
+        {
+            _operationLock.Release();
+        }
+    }
+
+    public async Task<bool> AddManualAppAsync(string? filePath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return false;
+        }
+
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        IsLoading = true;
+        StatusMessage = string.Empty;
+
+        try
+        {
+            var response = await _ipcClient.InspectAppFileAsync(filePath, cancellationToken).ConfigureAwait(true);
+            if (!response.Success || response.App is null)
+            {
+                StatusMessage = string.IsNullOrWhiteSpace(response.ErrorMessage)
+                    ? _localizationService.GetString("AppsInspectFailed")
+                    : response.ErrorMessage;
+                return false;
+            }
+
+            var existingIndex = _allApps.FindIndex(a =>
+                string.Equals(a.NormalizedPath, response.App.NormalizedPath, StringComparison.OrdinalIgnoreCase));
+
+            var row = new AppRowViewModel(response.App, _localizationService, isManuallyAdded: true);
+            if (existingIndex >= 0)
+            {
+                _allApps[existingIndex] = row;
+            }
+            else
+            {
+                _allApps.Insert(0, row);
+            }
+
+            ApplyFilter();
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            IsLoading = false;
+            _operationLock.Release();
+        }
+    }
+
+    private async Task<bool> PersistPolicyAsync(CancellationToken cancellationToken)
+    {
+        if (_loadedPolicy is null)
+        {
+            var snapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
+            if (snapshot?.ActivePolicy is { } activePolicy)
+            {
+                _loadedPolicy = activePolicy;
+            }
+        }
+
+        if (_loadedPolicy is null)
+        {
+            StatusMessage = _localizationService.GetString("PolicyNotLoadedError");
+            return false;
+        }
+
+        var basePolicy = _loadedPolicy;
+        var baseFirewall = basePolicy.EffectiveAppFirewall;
+
+        var rulesByPath = new Dictionary<string, AppNetworkRule>(StringComparer.OrdinalIgnoreCase);
+        foreach (var existingRule in baseFirewall.Rules)
+        {
+            if (!string.IsNullOrWhiteSpace(existingRule.NormalizedPath))
+            {
+                rulesByPath[existingRule.NormalizedPath] = existingRule;
+            }
+        }
+
+        foreach (var app in _allApps)
+        {
+            if (app.IsImmutable || string.IsNullOrWhiteSpace(app.NormalizedPath))
+            {
+                continue;
+            }
+
+            var shouldPersist =
+                !app.IsAllowed ||
+                app.IsManuallyAdded ||
+                !string.IsNullOrWhiteSpace(app.PinnedPublisher) ||
+                rulesByPath.ContainsKey(app.NormalizedPath) ||
+                app.TrustTier == AppTrustTier.UserManaged;
+
+            if (!shouldPersist)
+            {
+                continue;
+            }
+
+            rulesByPath[app.NormalizedPath] = new AppNetworkRule(
+                NormalizedPath: app.NormalizedPath,
+                DisplayName: app.DisplayName,
+                IsAllowed: app.IsAllowed,
+                PinnedPublisher: app.PinnedPublisher,
+                IsDefaultAllowedEntry: app.TrustTier == AppTrustTier.DefaultAllowedWithWarning);
+        }
+
+        var updatedFirewall = baseFirewall with
+        {
+            BlockNewAppsByDefault = BlockNewAppsByDefault,
+            Rules = rulesByPath.Values.ToList()
+        };
+
+        var updatedPolicy = basePolicy with
+        {
+            Version = basePolicy.Version + 1,
+            UpdatedAtUtc = DateTimeOffset.UtcNow,
+            AppFirewall = updatedFirewall
+        };
+
+        IsLoading = true;
+        try
+        {
+            var results = await _ipcClient
+                .RequestPolicyUpdateAsync(updatedPolicy, token: null, cancellationToken)
+                .ConfigureAwait(true);
+
+            var firstFailure = results.FirstOrDefault(static r => !r.Success);
+            if (firstFailure is null && results.Count > 0)
+            {
+                _loadedPolicy = updatedPolicy;
+                StatusMessage = _localizationService.GetString("AppsSaveSuccess");
+                return true;
+            }
+
+            StatusMessage = string.IsNullOrWhiteSpace(firstFailure?.ErrorMessage)
+                ? _localizationService.GetString("PolicySaveFailed")
+                : firstFailure.ErrorMessage;
+            return false;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private void ApplyFilter()
+    {
+        var query = SearchQuery?.Trim() ?? string.Empty;
+        IEnumerable<AppRowViewModel> items = _allApps;
+
+        items = SelectedFilter switch
+        {
+            FilterAllowed => items.Where(static a => a.IsAllowed),
+            FilterBlocked => items.Where(static a => !a.IsAllowed),
+            FilterSystem => items.Where(static a => a.TrustTier is AppTrustTier.ImmutableLifeline or AppTrustTier.DefaultAllowedWithWarning),
+            _ => items
+        };
+
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            items = items.Where(a =>
+                a.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                a.NormalizedPath.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        FilteredApps.Clear();
+        foreach (var item in items)
+        {
+            FilteredApps.Add(item);
+        }
+
+        HasNoFilteredApps = FilteredApps.Count == 0;
+    }
+
+    public void Dispose() => _operationLock.Dispose();
+}

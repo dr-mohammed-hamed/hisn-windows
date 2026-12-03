@@ -1,0 +1,126 @@
+using System.Windows;
+using System.Windows.Controls;
+using Hisn.UI.Services;
+using Hisn.UI.ViewModels;
+using Microsoft.Win32;
+
+namespace Hisn.UI.Views;
+
+public partial class AppManagementPage : Page, IDisposable
+{
+    private readonly AppManagementViewModel _viewModel;
+    private readonly LocalizationService _localizationService;
+    private CancellationTokenSource? _lifetimeCts;
+
+    public AppManagementPage(AppManagementViewModel viewModel, LocalizationService localizationService)
+    {
+        InitializeComponent();
+        _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+        _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+
+        DataContext = _viewModel;
+        _viewModel.ConfirmWarningAsync = ShowWarningDialogAsync;
+
+        Loaded += OnPageLoaded;
+        Unloaded += OnPageUnloaded;
+    }
+
+    private async void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _lifetimeCts?.Cancel();
+            _lifetimeCts?.Dispose();
+            _lifetimeCts = new CancellationTokenSource();
+            await _viewModel.LoadAppsAsync(_lifetimeCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // View unloaded during load
+        }
+        catch (Exception ex)
+        {
+            _viewModel.StatusMessage = ex.Message;
+        }
+    }
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        _lifetimeCts?.Cancel();
+        _lifetimeCts?.Dispose();
+        _lifetimeCts = null;
+    }
+
+    private async void OnAppToggleClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is FrameworkElement { Tag: AppRowViewModel row })
+            {
+                await _viewModel.ToggleAppAsync(
+                    row,
+                    desiredAllowed: row.IsAllowed,
+                    cancellationToken: _lifetimeCts?.Token ?? CancellationToken.None);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // View unloaded during toggle
+        }
+        catch (Exception ex)
+        {
+            _viewModel.StatusMessage = ex.Message;
+        }
+    }
+
+    private async void OnAddExeClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dialog = new OpenFileDialog
+            {
+                Filter = _localizationService.GetString("AppsFileDialogFilter"),
+                CheckFileExists = true,
+                Multiselect = false
+            };
+
+            if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FileName))
+            {
+                await _viewModel.AddManualAppAsync(
+                    dialog.FileName,
+                    _lifetimeCts?.Token ?? CancellationToken.None);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // View unloaded during inspection
+        }
+        catch (Exception ex)
+        {
+            _viewModel.StatusMessage = ex.Message;
+        }
+    }
+
+    private async Task<bool> ShowWarningDialogAsync(string title, string body)
+    {
+        var box = new Wpf.Ui.Controls.MessageBox
+        {
+            Title = title,
+            Content = body,
+            PrimaryButtonText = _localizationService.GetString("AppsWarnDialogConfirm"),
+            CloseButtonText = _localizationService.GetString("AppsWarnDialogCancel")
+        };
+
+        var result = await box.ShowDialogAsync(
+            cancellationToken: _lifetimeCts?.Token ?? CancellationToken.None);
+        return result == Wpf.Ui.Controls.MessageBoxResult.Primary;
+    }
+
+    public void Dispose()
+    {
+        _lifetimeCts?.Cancel();
+        _lifetimeCts?.Dispose();
+        _lifetimeCts = null;
+        GC.SuppressFinalize(this);
+    }
+}

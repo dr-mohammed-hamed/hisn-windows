@@ -1,0 +1,278 @@
+using Hisn.Core.Models;
+using Hisn.Ipc.Contracts;
+using Hisn.Ipc.Dtos;
+using Hisn.UI.Services;
+using Hisn.UI.ViewModels;
+using Xunit;
+
+namespace Hisn.Tests;
+
+public sealed class AppManagementViewModelTests
+{
+    [Fact]
+    public async Task ToggleAppAsync_Tier2Block_WhenCancelled_RevertsAndDoesNotSendPolicyUpdate()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(
+                @"C:\Windows\System32\svchost.exe",
+                "Windows Service Host",
+                AppTrustTier.DefaultAllowedWithWarning,
+                IsAllowed: true,
+                IsRunning: true,
+                SignatureStatus: AppSignatureStatus.ValidSigned,
+                PublisherName: "Microsoft Windows",
+                WarningReasonKey: "WarnSystem")
+        ]);
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService())
+        {
+            ConfirmWarningAsync = (_, _) => Task.FromResult(false)
+        };
+
+        await viewModel.LoadAppsAsync();
+        var row = Assert.Single(viewModel.FilteredApps);
+
+        await viewModel.ToggleAppAsync(row, desiredAllowed: false);
+
+        Assert.True(row.IsAllowed);
+        Assert.Empty(ipcClient.UpdatedPolicies);
+    }
+
+    [Fact]
+    public async Task ToggleAppAsync_Tier2Block_WhenConfirmed_BlocksAndSendsPolicyUpdate()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(
+                @"C:\Windows\System32\svchost.exe",
+                "Windows Service Host",
+                AppTrustTier.DefaultAllowedWithWarning,
+                IsAllowed: true,
+                IsRunning: true,
+                SignatureStatus: AppSignatureStatus.ValidSigned,
+                PublisherName: "Microsoft Windows",
+                WarningReasonKey: "WarnSystem")
+        ]);
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService())
+        {
+            ConfirmWarningAsync = (_, _) => Task.FromResult(true)
+        };
+
+        await viewModel.LoadAppsAsync();
+        var row = Assert.Single(viewModel.FilteredApps);
+
+        await viewModel.ToggleAppAsync(row, desiredAllowed: false);
+
+        Assert.False(row.IsAllowed);
+        var policy = Assert.Single(ipcClient.UpdatedPolicies);
+        var rule = Assert.Single(policy.EffectiveAppFirewall.Rules);
+        Assert.Equal(@"C:\Windows\System32\svchost.exe", rule.NormalizedPath);
+        Assert.False(rule.IsAllowed);
+        Assert.True(rule.IsDefaultAllowedEntry);
+    }
+
+    [Fact]
+    public async Task ToggleAppAsync_AllowingValidSignedApp_PinsPublisherInPolicyRule()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(
+                @"C:\Program Files\Mozilla Firefox\firefox.exe",
+                "Mozilla Firefox",
+                AppTrustTier.UserManaged,
+                IsAllowed: false,
+                IsRunning: false,
+                SignatureStatus: AppSignatureStatus.ValidSigned,
+                PublisherName: "Mozilla Corporation",
+                WarningReasonKey: null)
+        ]);
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        await viewModel.LoadAppsAsync();
+        var row = Assert.Single(viewModel.FilteredApps);
+
+        await viewModel.ToggleAppAsync(row, desiredAllowed: true);
+
+        Assert.True(row.IsAllowed);
+        Assert.Equal("Mozilla Corporation", row.PinnedPublisher);
+        var policy = Assert.Single(ipcClient.UpdatedPolicies);
+        var rule = Assert.Single(policy.EffectiveAppFirewall.Rules);
+        Assert.True(rule.IsAllowed);
+        Assert.Equal("Mozilla Corporation", rule.PinnedPublisher);
+    }
+
+    [Fact]
+    public async Task SearchFilterAndBlockNewAppsToggle_WorkAsExpected()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(
+                @"C:\Program Files\Hisn\Hisn.Service.exe",
+                "Hisn Service",
+                AppTrustTier.ImmutableLifeline,
+                IsAllowed: true,
+                IsRunning: true,
+                SignatureStatus: AppSignatureStatus.ValidSigned,
+                PublisherName: "Hisn",
+                WarningReasonKey: null),
+            new ManagedAppItemDto(
+                @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                "Google Chrome",
+                AppTrustTier.UserManaged,
+                IsAllowed: true,
+                IsRunning: true,
+                SignatureStatus: AppSignatureStatus.ValidSigned,
+                PublisherName: "Google LLC",
+                WarningReasonKey: null),
+            new ManagedAppItemDto(
+                @"C:\Tools\curl.exe",
+                "cURL",
+                AppTrustTier.UserManaged,
+                IsAllowed: false,
+                IsRunning: false,
+                SignatureStatus: AppSignatureStatus.Unsigned,
+                PublisherName: null,
+                WarningReasonKey: null)
+        ]);
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        await viewModel.LoadAppsAsync();
+        Assert.Equal(3, viewModel.FilteredApps.Count);
+
+        viewModel.SelectedFilter = AppManagementViewModel.FilterBlocked;
+        Assert.Single(viewModel.FilteredApps);
+        Assert.Equal("cURL", viewModel.FilteredApps[0].DisplayName);
+
+        viewModel.SelectedFilter = AppManagementViewModel.FilterSystem;
+        Assert.Single(viewModel.FilteredApps);
+        Assert.Equal("Hisn Service", viewModel.FilteredApps[0].DisplayName);
+
+        viewModel.SelectedFilter = AppManagementViewModel.FilterAllowed;
+        Assert.Equal(2, viewModel.FilteredApps.Count);
+
+        viewModel.SelectedFilter = AppManagementViewModel.FilterAll;
+        viewModel.SearchQuery = "chrome";
+        Assert.Single(viewModel.FilteredApps);
+        Assert.Equal("Google Chrome", viewModel.FilteredApps[0].DisplayName);
+
+        viewModel.BlockNewAppsByDefault = true;
+        await viewModel.SaveBlockNewAppsCommand.ExecuteAsync(null);
+        var policy = Assert.Single(ipcClient.UpdatedPolicies);
+        Assert.True(policy.EffectiveAppFirewall.BlockNewAppsByDefault);
+    }
+
+    [Fact]
+    public async Task AddManualAppAsync_InspectsFileAndAllowsToggling()
+    {
+        var ipcClient = new FakeAppIpcClient([])
+        {
+            InspectedApp = new ManagedAppItemDto(
+                @"D:\Apps\CustomApp.exe",
+                "CustomApp",
+                AppTrustTier.UserManaged,
+                IsAllowed: false,
+                IsRunning: false,
+                SignatureStatus: AppSignatureStatus.ValidSigned,
+                PublisherName: "Acme Corp",
+                WarningReasonKey: null)
+        };
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        var added = await viewModel.AddManualAppAsync(@"D:\Apps\CustomApp.exe");
+
+        Assert.True(added);
+        var row = Assert.Single(viewModel.FilteredApps);
+        Assert.Equal("CustomApp", row.DisplayName);
+
+        await viewModel.ToggleAppAsync(row, desiredAllowed: true);
+        Assert.True(row.IsAllowed);
+        var policy = Assert.Single(ipcClient.UpdatedPolicies);
+        var rule = Assert.Single(policy.EffectiveAppFirewall.Rules);
+        Assert.Equal(@"D:\Apps\CustomApp.exe", rule.NormalizedPath);
+        Assert.Equal("Acme Corp", rule.PinnedPublisher);
+    }
+
+    private sealed class FakeAppIpcClient(IReadOnlyList<ManagedAppItemDto> initialApps) : IIpcClient
+    {
+        public List<DevicePolicyBundle> UpdatedPolicies { get; } = [];
+        public ManagedAppItemDto? InspectedApp { get; init; }
+        public bool ReturnNullSnapshot { get; init; }
+
+        public Task<bool> PingServiceAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
+        public Task<ProtectionSnapshotDto?> GetProtectionSnapshotAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<ProtectionSnapshotDto?>(ReturnNullSnapshot
+                ? null
+                : new ProtectionSnapshotDto(
+                    IsOverallProtected: true,
+                    DnsMode: DnsProtectionMode.FamilyEnforced,
+                    ActiveProvider: FamilyDnsProvider.CloudflareFamily,
+                    ShieldStatuses: [],
+                    ActivePolicy: DevicePolicyBundle.Default,
+                    SnapshotTimeUtc: DateTimeOffset.UtcNow,
+                    ServiceVersion: "1.0.0"));
+
+        public Task<IReadOnlyList<ShieldResult>> RequestPolicyUpdateAsync(
+            DevicePolicyBundle policy,
+            ProtectionTransitionToken? token = null,
+            CancellationToken cancellationToken = default)
+        {
+            UpdatedPolicies.Add(policy);
+            return Task.FromResult<IReadOnlyList<ShieldResult>>([ShieldResult.Ok("AppFirewall")]);
+        }
+
+        public Task<IReadOnlyList<ShieldResult>> RequestEmergencyRollbackAsync(
+            string reason,
+            ProtectionTransitionToken? transitionToken,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ShieldResult>>([]);
+
+        public Task<GuardianStatusDto?> GetGuardianStatusAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<GuardianStatusDto?>(null);
+
+        public Task<SetGuardianLockResultDto> SetGuardianLockAsync(
+            string? newPin,
+            int cooldownMinutes,
+            string? currentPin,
+            ProtectionTransitionToken? transitionToken = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new SetGuardianLockResultDto(false, "NotImplemented", null));
+
+        public Task<UnlockTokenResultDto> RequestUnlockTokenAsync(
+            string? pin,
+            string reason,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new UnlockTokenResultDto(false, "NotImplemented", null, null, 0));
+
+        public Task<DiagnosticsExportResultDto> ExportDiagnosticsAsync(
+            string outputDirectory,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new DiagnosticsExportResultDto(false, null, "NotImplemented"));
+
+        public Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<GetManagedAppsResponseDto?>(new GetManagedAppsResponseDto(false, initialApps));
+
+        public Task<InspectAppFileResponseDto> InspectAppFileAsync(
+            string filePath,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(InspectedApp is not null
+                ? new InspectAppFileResponseDto(true, InspectedApp, null)
+                : new InspectAppFileResponseDto(false, null, "Not found"));
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task SaveBlockNewAppsAsync_WhenPolicyNotLoaded_DoesNotOverwriteWithDefault()
+    {
+        var ipcClient = new FakeAppIpcClient([]) { ReturnNullSnapshot = true };
+        var localization = new LocalizationService();
+        var viewModel = new AppManagementViewModel(ipcClient, localization);
+
+        await viewModel.SaveBlockNewAppsAsync();
+
+        Assert.Empty(ipcClient.UpdatedPolicies);
+        Assert.Equal(localization.GetString("PolicyNotLoadedError"), viewModel.StatusMessage);
+    }
+}

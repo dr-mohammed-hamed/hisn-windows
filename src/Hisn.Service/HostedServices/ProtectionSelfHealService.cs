@@ -24,6 +24,7 @@ public sealed class ProtectionSelfHealService : BackgroundService
     private readonly IBlackBoxRecorder _recorder;
     private readonly LocalDnsProxyServer? _localDnsProxy;
     private readonly ProcessGuardShield? _processGuardShield;
+    private readonly AppFirewallShield? _appFirewallShield;
     private readonly ILogger<ProtectionSelfHealService> _logger;
 
     private readonly Channel<HealTrigger> _triggerChannel = Channel.CreateBounded<HealTrigger>(
@@ -57,7 +58,8 @@ public sealed class ProtectionSelfHealService : BackgroundService
             recorder,
             localDnsProxy: null,
             processGuardShield: null,
-            logger: logger)
+            logger: logger,
+            appFirewallShield: null)
     {
     }
 
@@ -72,7 +74,8 @@ public sealed class ProtectionSelfHealService : BackgroundService
         IBlackBoxRecorder recorder,
         LocalDnsProxyServer? localDnsProxy,
         ProcessGuardShield? processGuardShield,
-        ILogger<ProtectionSelfHealService> logger)
+        ILogger<ProtectionSelfHealService> logger,
+        AppFirewallShield? appFirewallShield = null)
     {
         _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
         _networkGateway = networkGateway ?? throw new ArgumentNullException(nameof(networkGateway));
@@ -83,6 +86,7 @@ public sealed class ProtectionSelfHealService : BackgroundService
         _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
         _localDnsProxy = localDnsProxy;
         _processGuardShield = processGuardShield;
+        _appFirewallShield = appFirewallShield;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -226,6 +230,11 @@ public sealed class ProtectionSelfHealService : BackgroundService
                                 cancellationToken: ct).ConfigureAwait(false);
                         }
                     }
+
+                    if (_appFirewallShield is not null)
+                    {
+                        await _appFirewallShield.VerifyAndHealAsync(policy, ct).ConfigureAwait(false);
+                    }
                 }
 
                 // 3. Network Adapter DNS Drift
@@ -263,17 +272,26 @@ public sealed class ProtectionSelfHealService : BackgroundService
                     }
                 }
 
-                // 4. Process Bypass Guard
-                if (trigger.HasFlag(HealTrigger.ProcessGuard) &&
-                    _processGuardShield is not null &&
-                    policy.EffectiveProcessGuard.Enabled)
+                // 4. Process Bypass Guard & AppFirewall Signature Pinning Check
+                if (trigger.HasFlag(HealTrigger.ProcessGuard))
                 {
-                    var nowTick64 = Environment.TickCount64;
-                    var lastTick64 = Volatile.Read(ref _lastProcessGuardRunTick64);
-                    if (lastTick64 < 0 || nowTick64 - lastTick64 >= ProcessGuardMinIntervalMs)
+                    if (_processGuardShield is not null && policy.EffectiveProcessGuard.Enabled)
                     {
-                        await _processGuardShield.EnforceOnceAsync(policy, ct).ConfigureAwait(false);
-                        Volatile.Write(ref _lastProcessGuardRunTick64, Environment.TickCount64);
+                        var nowTick64 = Environment.TickCount64;
+                        var lastTick64 = Volatile.Read(ref _lastProcessGuardRunTick64);
+                        if (lastTick64 < 0 || nowTick64 - lastTick64 >= ProcessGuardMinIntervalMs)
+                        {
+                            await _processGuardShield.EnforceOnceAsync(policy, ct).ConfigureAwait(false);
+                            Volatile.Write(ref _lastProcessGuardRunTick64, Environment.TickCount64);
+                        }
+                    }
+
+                    if (_appFirewallShield is not null &&
+                        policy.EffectiveAppFirewall.Enabled &&
+                        policy.EffectiveAppFirewall.EnforceSignaturePinning &&
+                        _appFirewallShield.HasPinnedRuleSignatureTampering(policy.EffectiveAppFirewall))
+                    {
+                        await _appFirewallShield.VerifyAndHealAsync(policy, ct).ConfigureAwait(false);
                     }
                 }
             }, cancellationToken).ConfigureAwait(false);

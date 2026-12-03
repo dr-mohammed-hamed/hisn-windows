@@ -192,7 +192,8 @@ public sealed record DevicePolicyBundle(
     NetworkShieldConfig? NetworkShield = null,
     BrowserShieldConfig? BrowserShield = null,
     LocalDnsConfig? LocalDns = null,
-    ProcessGuardConfig? ProcessGuard = null)
+    ProcessGuardConfig? ProcessGuard = null,
+    AppFirewallConfig? AppFirewall = null)
 {
     private readonly IReadOnlyList<string> _customBlocklist =
         PolicyCollectionHelpers.NormalizeImmutable(CustomBlocklist);
@@ -235,6 +236,8 @@ public sealed record DevicePolicyBundle(
 
     public ProcessGuardConfig EffectiveProcessGuard => ProcessGuard ?? ProcessGuardConfig.Default;
 
+    public AppFirewallConfig EffectiveAppFirewall => AppFirewall ?? AppFirewallConfig.Default;
+
     public bool Equals(DevicePolicyBundle? other) =>
         other is not null
         && DnsProtectionMode == other.DnsProtectionMode
@@ -253,7 +256,8 @@ public sealed record DevicePolicyBundle(
         && Equals(NetworkShield, other.NetworkShield)
         && Equals(BrowserShield, other.BrowserShield)
         && Equals(LocalDns, other.LocalDns)
-        && Equals(ProcessGuard, other.ProcessGuard);
+        && Equals(ProcessGuard, other.ProcessGuard)
+        && Equals(AppFirewall, other.AppFirewall);
 
     public override int GetHashCode()
     {
@@ -275,6 +279,7 @@ public sealed record DevicePolicyBundle(
         hash.Add(BrowserShield);
         hash.Add(LocalDns);
         hash.Add(ProcessGuard);
+        hash.Add(AppFirewall);
         return hash.ToHashCode();
     }
 
@@ -295,7 +300,8 @@ public sealed record DevicePolicyBundle(
         NetworkShield: NetworkShieldConfig.Default,
         BrowserShield: BrowserShieldConfig.Default,
         LocalDns: LocalDnsConfig.Default,
-        ProcessGuard: ProcessGuardConfig.Default
+        ProcessGuard: ProcessGuardConfig.Default,
+        AppFirewall: AppFirewallConfig.Default
     );
 }
 
