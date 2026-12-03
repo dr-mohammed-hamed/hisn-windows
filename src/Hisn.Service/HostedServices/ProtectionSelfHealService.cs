@@ -1,0 +1,342 @@
+using System.Threading.Channels;
+using Hisn.Core.Contracts;
+using Hisn.Core.Engine;
+using Hisn.Core.Models;
+using Hisn.Platform.Windows.Gateways;
+using Hisn.Service.Dns;
+using Hisn.Service.Shields;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Hisn.Service.HostedServices;
+
+public sealed class ProtectionSelfHealService : BackgroundService
+{
+    private const long ProcessGuardMinIntervalMs = 500;
+
+    private readonly ProtectionEngine _protectionEngine;
+    private readonly ISafeNetworkGateway _networkGateway;
+    private readonly ISafeWfpGateway _wfpGateway;
+    private readonly ISafeBrowserPolicyGateway _browserPolicyGateway;
+    private readonly IPlatformTamperMonitor _tamperMonitor;
+    private readonly IProtectionTransitionGuard _transitionGuard;
+    private readonly IBlackBoxRecorder _recorder;
+    private readonly LocalDnsProxyServer? _localDnsProxy;
+    private readonly ProcessGuardShield? _processGuardShield;
+    private readonly ILogger<ProtectionSelfHealService> _logger;
+
+    private readonly Channel<HealTrigger> _triggerChannel = Channel.CreateBounded<HealTrigger>(
+        new BoundedChannelOptions(16)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true
+        });
+
+    private int _pendingTriggers;
+    private int _postTransitionScheduled;
+    private long _lastProcessGuardRunTick64 = -1;
+    private CancellationToken _stoppingToken = CancellationToken.None;
+
+    public ProtectionSelfHealService(
+        ProtectionEngine protectionEngine,
+        ISafeNetworkGateway networkGateway,
+        ISafeWfpGateway wfpGateway,
+        ISafeBrowserPolicyGateway browserPolicyGateway,
+        IPlatformTamperMonitor tamperMonitor,
+        IProtectionTransitionGuard transitionGuard,
+        IBlackBoxRecorder recorder,
+        ILogger<ProtectionSelfHealService> logger)
+        : this(
+            protectionEngine,
+            networkGateway,
+            wfpGateway,
+            browserPolicyGateway,
+            tamperMonitor,
+            transitionGuard,
+            recorder,
+            localDnsProxy: null,
+            processGuardShield: null,
+            logger: logger)
+    {
+    }
+
+    [ActivatorUtilitiesConstructor]
+    public ProtectionSelfHealService(
+        ProtectionEngine protectionEngine,
+        ISafeNetworkGateway networkGateway,
+        ISafeWfpGateway wfpGateway,
+        ISafeBrowserPolicyGateway browserPolicyGateway,
+        IPlatformTamperMonitor tamperMonitor,
+        IProtectionTransitionGuard transitionGuard,
+        IBlackBoxRecorder recorder,
+        LocalDnsProxyServer? localDnsProxy,
+        ProcessGuardShield? processGuardShield,
+        ILogger<ProtectionSelfHealService> logger)
+    {
+        _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
+        _networkGateway = networkGateway ?? throw new ArgumentNullException(nameof(networkGateway));
+        _wfpGateway = wfpGateway ?? throw new ArgumentNullException(nameof(wfpGateway));
+        _browserPolicyGateway = browserPolicyGateway ?? throw new ArgumentNullException(nameof(browserPolicyGateway));
+        _tamperMonitor = tamperMonitor ?? throw new ArgumentNullException(nameof(tamperMonitor));
+        _transitionGuard = transitionGuard ?? throw new ArgumentNullException(nameof(transitionGuard));
+        _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+        _localDnsProxy = localDnsProxy;
+        _processGuardShield = processGuardShield;
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        _stoppingToken = stoppingToken;
+        using var subscription = _tamperMonitor.Subscribe(EnqueueTrigger);
+
+        // Initial event-driven reconciliation once orchestrator has started
+        EnqueueTrigger(HealTrigger.All);
+
+        try
+        {
+            await foreach (var _ in _triggerChannel.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+            {
+                var trigger = (HealTrigger)Interlocked.Exchange(ref _pendingTriggers, (int)HealTrigger.None);
+                if (trigger != HealTrigger.None)
+                {
+                    await RunHealAsync(trigger, stoppingToken).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            _logger.LogInformation("Protection self-heal service stopping.");
+        }
+    }
+
+    public async Task RunHealAsync(HealTrigger trigger, CancellationToken cancellationToken = default)
+    {
+        if (trigger == HealTrigger.None)
+        {
+            return;
+        }
+
+        if (_transitionGuard.IsTransitionActive)
+        {
+            // Coalesce into a single one-shot post-settle verification so triggers during transitions are not dropped.
+            MergePendingTrigger(trigger);
+            SchedulePostTransitionVerification();
+            return;
+        }
+
+        try
+        {
+            await _protectionEngine.ExecuteUnderPolicyLockAsync(async (policy, ct) =>
+            {
+                if (policy.DnsProtectionMode is DnsProtectionMode.Off or DnsProtectionMode.Custom ||
+                    _transitionGuard.IsTransitionActive)
+                {
+                    return;
+                }
+
+                if (!DnsEndpointConfig.TryResolve(policy.FamilyDnsProvider, out var endpoint))
+                {
+                    return;
+                }
+
+                IReadOnlyList<string> allowedDohIps = (_localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.UseUpstreamDoh)
+                    || !policy.EffectiveBrowserShield.EnforceDohDisabled
+                    ? [.. endpoint.Ipv4Addresses, .. endpoint.Ipv6Addresses]
+                    : [];
+
+                IReadOnlyList<string> expectedAdapterIpv4 = _localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.Enabled
+                    ? ["127.0.0.1"]
+                    : endpoint.Ipv4Addresses;
+
+                IReadOnlyList<string> expectedAdapterIpv6 = _localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.Enabled
+                    ? (_localDnsProxy.IsIpv6Bound ? ["::1"] : endpoint.Ipv6Addresses)
+                    : endpoint.Ipv6Addresses;
+
+                // 1. Browser Registry Policy Tamper
+                if (trigger.HasFlag(HealTrigger.BrowserPolicies) && policy.EffectiveBrowserShield.AutoHealRegistryTampering)
+                {
+                    var browserOk = await _browserPolicyGateway.ArePoliciesEnforcedAsync(
+                        policy.BrowserIncognitoBlocked,
+                        policy.SafeSearchEnforced,
+                        policy.YouTubeRestrictedLevel,
+                        policy.EffectiveBrowserShield,
+                        ct).ConfigureAwait(false);
+
+                    if (!browserOk)
+                    {
+                        var applyResult = await _browserPolicyGateway.ApplyEnterpriseBrowserPoliciesAsync(
+                            policy.BrowserIncognitoBlocked,
+                            policy.SafeSearchEnforced,
+                            policy.YouTubeRestrictedLevel,
+                            policy.EffectiveBrowserShield,
+                            ct).ConfigureAwait(false);
+
+                        if (!applyResult.Success)
+                        {
+                            _logger.LogWarning("Failed to restore browser policies: {Error}", applyResult.ErrorMessage);
+                            await _recorder.RecordTamperAttemptAsync(
+                                "ProtectionSelfHeal",
+                                $"Detected tampering with browser enterprise policies; automatic restore failed: {applyResult.ErrorMessage}",
+                                cancellationToken: ct).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await _recorder.RecordTamperAttemptAsync(
+                                "ProtectionSelfHeal",
+                                "Detected tampering with browser enterprise policies; policies were automatically restored.",
+                                cancellationToken: ct).ConfigureAwait(false);
+                        }
+                    }
+                }
+
+                // 2. WFP Filter Tamper
+                if (trigger.HasFlag(HealTrigger.WfpFilters))
+                {
+                    var wfpOk = await _wfpGateway.VerifyPolicyFiltersAsync(
+                        endpoint.Ipv4Addresses,
+                        endpoint.Ipv6Addresses,
+                        allowedDohIps,
+                        policy.EffectiveNetworkShield,
+                        ct).ConfigureAwait(false);
+
+                    if (!wfpOk)
+                    {
+                        var wfpResult = await _wfpGateway.RegisterFamilyDnsFiltersAsync(
+                            endpoint.Ipv4Addresses,
+                            endpoint.Ipv6Addresses,
+                            allowedDohIps,
+                            policy.EffectiveNetworkShield,
+                            ct).ConfigureAwait(false);
+
+                        if (!wfpResult.Success)
+                        {
+                            _logger.LogWarning("Failed to restore WFP filters: {Error}", wfpResult.ErrorMessage);
+                            await _recorder.RecordTamperAttemptAsync(
+                                "ProtectionSelfHeal",
+                                $"Detected modification or removal of WFP filters; automatic restore failed: {wfpResult.ErrorMessage}",
+                                cancellationToken: ct).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await _recorder.RecordTamperAttemptAsync(
+                                "ProtectionSelfHeal",
+                                "Detected modification or removal of WFP filters; filters were automatically restored.",
+                                cancellationToken: ct).ConfigureAwait(false);
+                        }
+                    }
+                }
+
+                // 3. Network Adapter DNS Drift
+                if (trigger.HasFlag(HealTrigger.NetworkAdapters) && policy.EffectiveNetworkShield.AutoHealNetworkChanges)
+                {
+                    var dnsLocked = await _networkGateway.IsLockedToExpectedDnsAsync(
+                        expectedAdapterIpv4,
+                        expectedAdapterIpv6,
+                        ct).ConfigureAwait(false);
+
+                    if (!dnsLocked)
+                    {
+                        var netResult = await _networkGateway.SetAdapterDnsServersAsync(
+                            expectedAdapterIpv4,
+                            expectedAdapterIpv6,
+                            ct).ConfigureAwait(false);
+
+                        if (!netResult.Success)
+                        {
+                            _logger.LogWarning("Failed to restore adapter DNS: {Error}", netResult.ErrorMessage);
+                            await _recorder.RecordEventAsync(
+                                DiagnosticSeverity.Warning,
+                                "ProtectionSelfHeal",
+                                $"Detected adapter DNS drift; re-apply failed: {netResult.ErrorMessage}",
+                                cancellationToken: ct).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await _recorder.RecordEventAsync(
+                                DiagnosticSeverity.Info,
+                                "ProtectionSelfHeal",
+                                "Re-applied Family DNS following network adapter or DNS change event.",
+                                cancellationToken: ct).ConfigureAwait(false);
+                        }
+                    }
+                }
+
+                // 4. Process Bypass Guard
+                if (trigger.HasFlag(HealTrigger.ProcessGuard) &&
+                    _processGuardShield is not null &&
+                    policy.EffectiveProcessGuard.Enabled)
+                {
+                    var nowTick64 = Environment.TickCount64;
+                    var lastTick64 = Volatile.Read(ref _lastProcessGuardRunTick64);
+                    if (lastTick64 < 0 || nowTick64 - lastTick64 >= ProcessGuardMinIntervalMs)
+                    {
+                        await _processGuardShield.EnforceOnceAsync(policy, ct).ConfigureAwait(false);
+                        Volatile.Write(ref _lastProcessGuardRunTick64, Environment.TickCount64);
+                    }
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unhandled exception during event-driven protection self-heal ({Trigger}).", trigger);
+        }
+    }
+
+    private void EnqueueTrigger(HealTrigger trigger)
+    {
+        if (trigger == HealTrigger.None)
+        {
+            return;
+        }
+
+        MergePendingTrigger(trigger);
+        _triggerChannel.Writer.TryWrite(trigger);
+    }
+
+    private void MergePendingTrigger(HealTrigger trigger)
+    {
+        while (true)
+        {
+            var current = (HealTrigger)Volatile.Read(ref _pendingTriggers);
+            var updated = current | trigger;
+            if (Interlocked.CompareExchange(ref _pendingTriggers, (int)updated, (int)current) == (int)current)
+            {
+                break;
+            }
+        }
+    }
+
+    private void SchedulePostTransitionVerification()
+    {
+        if (Interlocked.CompareExchange(ref _postTransitionScheduled, 1, 0) != 0)
+        {
+            return;
+        }
+
+        var token = _stoppingToken;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var delay = _transitionGuard.SettleWindow + TimeSpan.FromMilliseconds(150);
+                await Task.Delay(delay, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _postTransitionScheduled, 0);
+            }
+
+            EnqueueTrigger(HealTrigger.All);
+        }, CancellationToken.None);
+    }
+}

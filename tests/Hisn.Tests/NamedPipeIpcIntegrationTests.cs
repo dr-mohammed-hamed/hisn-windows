@@ -1,0 +1,221 @@
+using System.Security.Cryptography;
+using Hisn.Core.Contracts;
+using Hisn.Core.Engine;
+using Hisn.Core.Models;
+using Hisn.Data.Database;
+using Hisn.Data.Migrations;
+using Hisn.Data.Repositories;
+using Hisn.Platform.Windows.Gateways;
+using Hisn.Platform.Windows.Implementations;
+using Hisn.Service.Dns;
+using Hisn.Service.HostedServices;
+using Hisn.Service.Services;
+using Hisn.Service.Shields;
+using Hisn.Service.Strategies;
+using Hisn.UI.Services;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Hisn.Tests;
+
+public sealed class NamedPipeIpcIntegrationTests : IAsyncLifetime, IDisposable
+{
+    private readonly string _tempDir;
+    private readonly string _pipeName;
+    private readonly ProtectionEngine _engine;
+    private readonly GuardianLockService _guardianLockService;
+    private readonly TrustedTimeProvider _trustedTimeProvider;
+    private readonly UpstreamDnsForwarder _forwarder;
+    private readonly LocalDnsProxyServer _dnsProxy;
+    private readonly NamedPipeServerHost _server;
+    private readonly NamedPipeIpcClient _client;
+
+    public NamedPipeIpcIntegrationTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), $"HisnIpcTests_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempDir);
+        _pipeName = $"Hisn_Test_Pipe_{Guid.NewGuid():N}";
+
+        var dbPath = Path.Combine(_tempDir, "hisn_ipc_test.db");
+        var factory = new SqliteConnectionFactory(dbPath);
+        var migrator = new SqliteSchemaMigrator(factory);
+        migrator.MigrateAsync().GetAwaiter().GetResult();
+
+        var policyRepo = new SqlitePolicyRepository(factory);
+        var diagRepo = new SqliteDiagnosticRepository(factory);
+        var authRepo = new SqliteGuardianAuthRepository(factory);
+        var recorder = new DefaultBlackBoxRecorder(diagRepo, NullLogger<DefaultBlackBoxRecorder>.Instance);
+        var guard = new DefaultProtectionTransitionGuard(factory, RandomNumberGenerator.GetBytes(32));
+        _trustedTimeProvider = new TrustedTimeProvider(NullLogger<TrustedTimeProvider>.Instance);
+        _guardianLockService = new GuardianLockService(authRepo, guard, _trustedTimeProvider, recorder);
+
+        var strategy = new SystemAdapterDnsEngine(
+            new StubNetworkGateway(),
+            new StubWfpGateway(),
+            new StubBrowserPolicyGateway());
+        var dnsShield = new DnsProtectionShield(strategy);
+        var processShield = new ProcessGuardShield(new StubProcessGuardGateway(), recorder);
+
+        _engine = new ProtectionEngine([dnsShield, processShield], guard, recorder, DevicePolicyBundle.Default);
+        _engine.ApplyPolicyAsync(DevicePolicyBundle.Default).GetAwaiter().GetResult();
+
+        _forwarder = new UpstreamDnsForwarder(NullLogger<UpstreamDnsForwarder>.Instance);
+        _dnsProxy = new LocalDnsProxyServer(_forwarder, NullLogger<LocalDnsProxyServer>.Instance, listenPort: 0);
+        var exporter = new DiagnosticsBundleExporter(_engine, diagRepo, new StubEnvironmentAuditor(), _dnsProxy);
+
+        _server = new NamedPipeServerHost(
+            _engine,
+            policyRepo,
+            recorder,
+            new StubIpcPipeFactory(),
+            NullLogger<NamedPipeServerHost>.Instance,
+            _pipeName,
+            _dnsProxy,
+            _guardianLockService,
+            exporter);
+
+        _client = new NamedPipeIpcClient(_pipeName);
+    }
+
+    public async Task InitializeAsync()
+    {
+        await _server.StartAsync(CancellationToken.None);
+    }
+
+    public void Dispose()
+    {
+        _server.Dispose();
+        _engine.Dispose();
+        _guardianLockService.Dispose();
+        _trustedTimeProvider.Dispose();
+        _dnsProxy.Dispose();
+        _forwarder.Dispose();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await _client.DisposeAsync();
+        await _server.StopAsync(CancellationToken.None);
+        Dispose();
+
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_tempDir))
+        {
+            Directory.Delete(_tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task PingServiceAsync_ReturnsTrue()
+    {
+        var alive = await _client.PingServiceAsync();
+        Assert.True(alive);
+    }
+
+    [Fact]
+    public async Task GetProtectionSnapshotAsync_ReturnsValidSnapshotMatchingPolicy()
+    {
+        var snapshot = await _client.GetProtectionSnapshotAsync();
+
+        Assert.NotNull(snapshot);
+        Assert.True(snapshot.IsOverallProtected);
+        Assert.Equal(_engine.CurrentPolicy.FamilyDnsProvider, snapshot.ActiveProvider);
+        Assert.Equal(_engine.CurrentPolicy.DnsProtectionMode, snapshot.DnsMode);
+        Assert.Equal(2, snapshot.ShieldStatuses.Count);
+    }
+
+    [Fact]
+    public async Task DisablingOptionalProcessGuard_KeepsOverallProtectionActive()
+    {
+        var unlock = await _client.RequestUnlockTokenAsync(null, "Disable optional ProcessGuard");
+        Assert.True(unlock.Success);
+        Assert.NotNull(unlock.Token);
+
+        var updated = _engine.CurrentPolicy with
+        {
+            ProcessGuard = ProcessGuardConfig.Default with { Enabled = false },
+            Version = _engine.CurrentPolicy.Version + 1
+        };
+
+        var results = await _client.RequestPolicyUpdateAsync(updated, unlock.Token);
+        Assert.All(results, r => Assert.True(r.Success));
+
+        var snapshot = await _client.GetProtectionSnapshotAsync();
+        Assert.NotNull(snapshot);
+        Assert.True(snapshot.IsOverallProtected);
+        Assert.Contains(snapshot.ShieldStatuses, s => s.ShieldName == "ProcessGuardShield" && s.State == ShieldState.Disabled);
+    }
+
+    [Fact]
+    public async Task RequestPolicyUpdateAsync_AllowsStrengthening_AndRejectsUnauthorizedWeakening()
+    {
+        var strengthened = _engine.CurrentPolicy with
+        {
+            LockNewInstalls = true,
+            Version = _engine.CurrentPolicy.Version + 1,
+            UpdatedAtUtc = DateTimeOffset.UtcNow
+        };
+
+        var strengthenResults = await _client.RequestPolicyUpdateAsync(strengthened);
+        Assert.Equal(2, strengthenResults.Count);
+        Assert.All(strengthenResults, r => Assert.True(r.Success));
+        Assert.True(_engine.CurrentPolicy.LockNewInstalls);
+
+        var unauthorizedWeakening = strengthened with
+        {
+            DnsProtectionMode = DnsProtectionMode.Off,
+            Version = strengthened.Version + 1,
+            UpdatedAtUtc = DateTimeOffset.UtcNow
+        };
+
+        var weakenResults = await _client.RequestPolicyUpdateAsync(unauthorizedWeakening);
+        Assert.Single(weakenResults);
+        Assert.False(weakenResults[0].Success);
+        Assert.Equal("TransitionTokenRequired", weakenResults[0].ErrorCode);
+        Assert.Equal(DnsProtectionMode.FamilyEnforced, _engine.CurrentPolicy.DnsProtectionMode);
+    }
+
+    [Fact]
+    public async Task GuardianLock_UnlockToken_EmergencyRollback_AndDiagnosticsExport_WorkEndToEndOverIpc()
+    {
+        var setPin = await _client.SetGuardianLockAsync("1357", cooldownMinutes: 0, currentPin: null);
+        Assert.True(setPin.Success);
+
+        var status = await _client.GetGuardianStatusAsync();
+        Assert.NotNull(status);
+        Assert.True(status.HasPin);
+
+        var wrongUpdate = await _client.SetGuardianLockAsync("2468", cooldownMinutes: 0, currentPin: "0000");
+        Assert.False(wrongUpdate.Success);
+        Assert.Equal("InvalidPin", wrongUpdate.Status);
+
+        var unlock = await _client.RequestUnlockTokenAsync("1357", "Integration test rollback");
+        Assert.True(unlock.Success);
+        Assert.NotNull(unlock.Token);
+
+        var rollbackResults = await _client.RequestEmergencyRollbackAsync("Test rollback", unlock.Token);
+        Assert.All(rollbackResults, r => Assert.True(r.Success));
+        Assert.Equal(DnsProtectionMode.Off, _engine.CurrentPolicy.DnsProtectionMode);
+
+        var exportDir = Path.Combine(_tempDir, "exports");
+        var exportResult = await _client.ExportDiagnosticsAsync(exportDir);
+        Assert.True(exportResult.Success);
+        Assert.NotNull(exportResult.ZipFilePath);
+        Assert.True(File.Exists(exportResult.ZipFilePath));
+
+        var badExport = await _client.ExportDiagnosticsAsync(@"\\attacker\share");
+        Assert.False(badExport.Success);
+    }
+
+    private sealed class StubEnvironmentAuditor : IOsEnvironmentAuditor
+    {
+        public OsEnvironmentReport AuditEnvironment() => new(
+            OsDescription: "Windows 11 Test",
+            OsVersion: new Version(10, 0, 22631),
+            IsWindows10Or11: true,
+            IsElevatedAdministrator: false,
+            IsLocalSystemAccount: false,
+            CurrentUserIdentity: "TestUser");
+    }
+}

@@ -1,0 +1,20 @@
+namespace Hisn.Ipc.Constants;
+
+public static class IpcConstants
+{
+    public const string PipeName = "Hisn_Service_Ipc_Endpoint";
+    public const string ProtectionServiceName = "HisnProtectionService";
+    public const string WatchdogServiceName = "HisnWatchdogService";
+    public const int ProtocolVersion = 1;
+    public const int ConnectTimeoutMilliseconds = 3000;
+    public const int MaxMessageSizeBytes = 1024 * 1024;
+
+    public const string CommandPing = "Ping";
+    public const string CommandGetSnapshot = "GetSnapshot";
+    public const string CommandUpdatePolicy = "UpdatePolicy";
+    public const string CommandEmergencyRollback = "EmergencyRollback";
+    public const string CommandGetGuardianStatus = "GetGuardianStatus";
+    public const string CommandSetGuardianLock = "SetGuardianLock";
+    public const string CommandRequestUnlockToken = "RequestUnlockToken";
+    public const string CommandExportDiagnostics = "ExportDiagnostics";
+}

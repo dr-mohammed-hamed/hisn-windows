@@ -1,0 +1,29 @@
+<Configuration>
+  <vGPU>Disable</vGPU>
+  <Networking>Default</Networking>
+  <MemoryInMB>2048</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>{{REPO_ROOT}}\sandbox\bin</HostFolder>
+      <SandboxFolder>C:\Hisn\bin</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>{{REPO_ROOT}}\sandbox\scripts</HostFolder>
+      <SandboxFolder>C:\Hisn\scripts</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>{{REPO_ROOT}}\sandbox\logs</HostFolder>
+      <SandboxFolder>C:\Hisn\logs</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell.exe -ExecutionPolicy Bypass -NoExit -File C:\Hisn\scripts\Bootstrap-Sandbox.ps1</Command>
+  </LogonCommand>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <ClipboardRedirection>Enable</ClipboardRedirection>
+  <PrinterRedirection>Disable</PrinterRedirection>
+</Configuration>

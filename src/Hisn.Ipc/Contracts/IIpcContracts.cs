@@ -1,0 +1,46 @@
+using Hisn.Core.Models;
+using Hisn.Ipc.Dtos;
+
+namespace Hisn.Ipc.Contracts;
+
+public interface IIpcClient : IAsyncDisposable
+{
+    Task<bool> PingServiceAsync(CancellationToken cancellationToken = default);
+
+    Task<ProtectionSnapshotDto?> GetProtectionSnapshotAsync(CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ShieldResult>> RequestPolicyUpdateAsync(
+        DevicePolicyBundle policy,
+        ProtectionTransitionToken? token = null,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ShieldResult>> RequestEmergencyRollbackAsync(
+        string reason,
+        ProtectionTransitionToken? transitionToken,
+        CancellationToken cancellationToken = default);
+
+    Task<GuardianStatusDto?> GetGuardianStatusAsync(CancellationToken cancellationToken = default);
+
+    Task<SetGuardianLockResultDto> SetGuardianLockAsync(
+        string? newPin,
+        int cooldownMinutes,
+        string? currentPin,
+        ProtectionTransitionToken? transitionToken = null,
+        CancellationToken cancellationToken = default);
+
+    Task<UnlockTokenResultDto> RequestUnlockTokenAsync(
+        string? pin,
+        string reason,
+        CancellationToken cancellationToken = default);
+
+    Task<DiagnosticsExportResultDto> ExportDiagnosticsAsync(
+        string outputDirectory,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IIpcServer : IAsyncDisposable
+{
+    Task StartAsync(CancellationToken cancellationToken = default);
+
+    Task StopAsync(CancellationToken cancellationToken = default);
+}

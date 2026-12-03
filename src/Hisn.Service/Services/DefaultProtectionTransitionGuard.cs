@@ -1,0 +1,197 @@
+using System.Security.Cryptography;
+using System.Text;
+using Hisn.Core.Contracts;
+using Hisn.Core.Models;
+using Hisn.Data.Database;
+
+namespace Hisn.Service.Services;
+
+public sealed class DefaultProtectionTransitionGuard : IProtectionTransitionGuard
+{
+    private readonly object _syncRoot = new();
+    private readonly byte[] _secretKey;
+    private readonly long _anchorTick64;
+    private readonly DateTimeOffset _anchorUtc;
+    private long _transitionUntilTicks;
+    private int _activeTransitionCount;
+
+    public DefaultProtectionTransitionGuard(SqliteConnectionFactory? connectionFactory = null, byte[]? secretKey = null)
+    {
+        _anchorTick64 = Environment.TickCount64;
+        _anchorUtc = DateTimeOffset.UtcNow;
+
+        if (secretKey is not null)
+        {
+            if (secretKey.Length != 32)
+            {
+                throw new ArgumentException("HMAC secret key must be 32 bytes.", nameof(secretKey));
+            }
+
+            _secretKey = [.. secretKey];
+        }
+        else
+        {
+            var dbPath = connectionFactory?.DatabasePath ?? SqliteConnectionFactory.GetDefaultDatabasePath();
+            var directory = Path.GetDirectoryName(dbPath) ?? AppContext.BaseDirectory;
+            _secretKey = LoadOrCreateSecretKey(Path.Combine(directory, "hmac.key"));
+        }
+    }
+
+    public bool IsTransitionActive
+    {
+        get
+        {
+            var nowTicks = Environment.TickCount64;
+            lock (_syncRoot)
+            {
+                return _activeTransitionCount > 0 || nowTicks < _transitionUntilTicks;
+            }
+        }
+    }
+
+    public TimeSpan SettleWindow => TimeSpan.FromSeconds(5);
+
+    public IDisposable BeginTransition(string reason, TimeSpan? customWindow = null)
+    {
+        var duration = customWindow ?? SettleWindow;
+        var candidateUntil = Environment.TickCount64 + Math.Max(0, (long)duration.TotalMilliseconds);
+        lock (_syncRoot)
+        {
+            _activeTransitionCount++;
+            if (candidateUntil > _transitionUntilTicks)
+            {
+                _transitionUntilTicks = candidateUntil;
+            }
+        }
+
+        return new TransitionScope(this);
+    }
+
+    public ProtectionTransitionToken IssueSignedToken(string initiator, string reason, TimeSpan validity)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(initiator);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+
+        var tokenId = Guid.NewGuid();
+        var monotonicNowUtc = GetMonotonicUtcNow();
+        var wallUtc = DateTimeOffset.UtcNow;
+        var issuedAtUtc = wallUtc > monotonicNowUtc ? wallUtc : monotonicNowUtc;
+        var expiresAtUtc = issuedAtUtc.Add(validity);
+        var signature = ComputeSignature(tokenId, initiator, reason, issuedAtUtc, expiresAtUtc);
+
+        return new ProtectionTransitionToken(
+            TokenId: tokenId,
+            Initiator: initiator,
+            Reason: reason,
+            IssuedAtUtc: issuedAtUtc,
+            ExpiresAtUtc: expiresAtUtc,
+            Signature: signature);
+    }
+
+    public bool ValidateTransitionToken(ProtectionTransitionToken token, DateTimeOffset currentTimeUtc)
+    {
+        ArgumentNullException.ThrowIfNull(token);
+
+        var monotonicNowUtc = GetMonotonicUtcNow();
+        var effectiveNowUtc = currentTimeUtc > monotonicNowUtc ? currentTimeUtc : monotonicNowUtc;
+
+        if (token.IsExpired(effectiveNowUtc) ||
+            token.IssuedAtUtc > effectiveNowUtc.AddMinutes(1) ||
+            string.IsNullOrWhiteSpace(token.Signature))
+        {
+            return false;
+        }
+
+        Span<byte> providedSignature = stackalloc byte[32];
+        if (!Convert.TryFromBase64String(token.Signature, providedSignature, out var bytesWritten) || bytesWritten != 32)
+        {
+            return false;
+        }
+
+        var payload = BuildPayload(token.TokenId, token.Initiator, token.Reason, token.IssuedAtUtc, token.ExpiresAtUtc);
+        Span<byte> expectedSignature = stackalloc byte[32];
+        HMACSHA256.HashData(_secretKey, Encoding.UTF8.GetBytes(payload), expectedSignature);
+
+        return CryptographicOperations.FixedTimeEquals(providedSignature, expectedSignature);
+    }
+
+    private DateTimeOffset GetMonotonicUtcNow()
+    {
+        var elapsedMs = Math.Max(0, Environment.TickCount64 - _anchorTick64);
+        return _anchorUtc.AddMilliseconds(elapsedMs);
+    }
+
+    private string ComputeSignature(
+        Guid tokenId,
+        string initiator,
+        string reason,
+        DateTimeOffset issuedAtUtc,
+        DateTimeOffset expiresAtUtc)
+    {
+        var payload = BuildPayload(tokenId, initiator, reason, issuedAtUtc, expiresAtUtc);
+        var hash = HMACSHA256.HashData(_secretKey, Encoding.UTF8.GetBytes(payload));
+        return Convert.ToBase64String(hash);
+    }
+
+    private static string BuildPayload(
+        Guid tokenId,
+        string initiator,
+        string reason,
+        DateTimeOffset issuedAtUtc,
+        DateTimeOffset expiresAtUtc)
+    {
+        return $"{tokenId:N}|{initiator}|{reason}|{issuedAtUtc.ToUnixTimeSeconds()}|{expiresAtUtc.ToUnixTimeSeconds()}";
+    }
+
+    private static byte[] LoadOrCreateSecretKey(string keyPath)
+    {
+        var directory = Path.GetDirectoryName(keyPath);
+        if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        if (File.Exists(keyPath))
+        {
+            var existing = File.ReadAllBytes(keyPath);
+            if (existing.Length == 32)
+            {
+                return existing;
+            }
+        }
+
+        var generated = RandomNumberGenerator.GetBytes(32);
+        File.WriteAllBytes(keyPath, generated);
+        return generated;
+    }
+
+    private void EndTransition()
+    {
+        lock (_syncRoot)
+        {
+            if (_activeTransitionCount > 0)
+            {
+                _activeTransitionCount--;
+            }
+        }
+    }
+
+    private sealed class TransitionScope : IDisposable
+    {
+        private readonly DefaultProtectionTransitionGuard _guard;
+        private int _disposed;
+
+        public TransitionScope(DefaultProtectionTransitionGuard guard)
+        {
+            _guard = guard;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                _guard.EndTransition();
+            }
+        }
+    }
+}

@@ -1,0 +1,14 @@
+# Cursor AI Rules for Hisn for Windows («حِصْن»)
+
+Always adhere to the architecture and constitution defined in:
+1. AGENTS.md
+2. HISN_WINDOWS_CONTEXT.md
+
+Core Constraints:
+- .NET 10 LTS (`net10.0` / `net10.0-windows`).
+- All package versions are centrally managed in Directory.Packages.props. Do not add `Version="..."` to `<PackageReference>` elements.
+- Never write polling loops (`while(true)`). Always use event-driven models.
+- Never call Win32 APIs, Registry, WFP, or CsWin32 outside of `Hisn.Platform.Windows`.
+- `Hisn.UI` must not reference `Hisn.Platform.Windows` or `Hisn.Data`.
+- Strict nullability is enabled (`<TreatWarningsAsErrors>true</TreatWarningsAsErrors>`).
+- Always run `dotnet test` to verify changes.

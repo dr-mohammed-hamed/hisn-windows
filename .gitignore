@@ -1,0 +1,57 @@
+## Build and Artifacts
+bin/
+obj/
+dist/
+TestResults/
+[Bb]uild[Ll]og.*
+sandbox/bin/
+sandbox/logs/*
+!sandbox/logs/.gitkeep
+
+## Visual Studio & VS Code
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+## Local SQLite & Forensic Data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+logs/
+*.log
+
+## OS Generated
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+## ReSharper / Rider
+_ReSharper*/
+*.DotSettings.user
+.idea/
+
+## Graphify Cache
+graphify-out/cache/
+
+
+# Compact AI Codebase Pack (Auto-ignored)
+repomix-output*
+repomix-output-compact.txt
+
+# AI Review & Changes Pack (Guaranteed Zero GitHub Leakage)
+AI_CHANGES_REVIEW.md
+*.patch
+AI_CHANGES_REVIEW*.md
+uncommitted_changes.patch
+
+# Personal Notes & Generated Sandbox Config
+خريطه الوصول لاول نسخه جاهزه للنشر.md
+HisnSandbox.generated.wsb
+sandbox/HisnSandbox.generated.wsb

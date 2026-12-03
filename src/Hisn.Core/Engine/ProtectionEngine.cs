@@ -1,0 +1,269 @@
+using Hisn.Core.Contracts;
+using Hisn.Core.Models;
+
+namespace Hisn.Core.Engine;
+
+public sealed class ProtectionEngine : IDisposable
+{
+    private readonly IEnumerable<IProtectionShield> _shields;
+    private readonly IProtectionTransitionGuard _transitionGuard;
+    private readonly IBlackBoxRecorder _recorder;
+    private readonly SemaphoreSlim _policyLock = new(1, 1);
+    private DevicePolicyBundle _currentPolicy;
+
+    public ProtectionEngine(
+        IEnumerable<IProtectionShield> shields,
+        IProtectionTransitionGuard transitionGuard,
+        IBlackBoxRecorder recorder,
+        DevicePolicyBundle? initialPolicy = null)
+    {
+        _shields = shields ?? throw new ArgumentNullException(nameof(shields));
+        _transitionGuard = transitionGuard ?? throw new ArgumentNullException(nameof(transitionGuard));
+        _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+        _currentPolicy = initialPolicy ?? DevicePolicyBundle.Default;
+    }
+
+    public DevicePolicyBundle CurrentPolicy => Volatile.Read(ref _currentPolicy);
+
+    public static bool IsWeakeningTransition(DevicePolicyBundle current, DevicePolicyBundle next)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        ArgumentNullException.ThrowIfNull(next);
+
+        var currentNet = current.EffectiveNetworkShield;
+        var nextNet = next.EffectiveNetworkShield;
+        var currentBrowser = current.EffectiveBrowserShield;
+        var nextBrowser = next.EffectiveBrowserShield;
+        var currentCurfew = current.CurfewConfig ?? CurfewConfig.Default;
+        var nextCurfew = next.CurfewConfig ?? CurfewConfig.Default;
+        var currentWaqfa = current.WaqfaConfig ?? WaqfaConfig.Default;
+        var nextWaqfa = next.WaqfaConfig ?? WaqfaConfig.Default;
+        var currentLocalDns = current.EffectiveLocalDns;
+        var nextLocalDns = next.EffectiveLocalDns;
+        var currentProc = current.EffectiveProcessGuard;
+        var nextProc = next.EffectiveProcessGuard;
+
+        return (current.DnsProtectionMode != DnsProtectionMode.Off && next.DnsProtectionMode == DnsProtectionMode.Off)
+            || (current.DnsProtectionMode == DnsProtectionMode.FamilyEnforced && next.DnsProtectionMode == DnsProtectionMode.Custom)
+            || (current.FamilyDnsProvider != FamilyDnsProvider.Custom && next.FamilyDnsProvider == FamilyDnsProvider.Custom)
+            || (current.BrowserIncognitoBlocked && !next.BrowserIncognitoBlocked)
+            || (current.SafeSearchEnforced && !next.SafeSearchEnforced)
+            || next.YouTubeRestrictedLevel < current.YouTubeRestrictedLevel
+            || next.TamperProtectionLevel < current.TamperProtectionLevel
+            || (current.LockNewInstalls && !next.LockNewInstalls)
+            || (currentCurfew.Enabled && !nextCurfew.Enabled)
+            || (currentCurfew.Enabled && nextCurfew.Enabled &&
+                (nextCurfew.GraceMinutes > currentCurfew.GraceMinutes
+                 || nextCurfew.StartTime != currentCurfew.StartTime
+                 || nextCurfew.EndTime != currentCurfew.EndTime))
+            || (currentWaqfa.Enabled && !nextWaqfa.Enabled)
+            || (currentWaqfa.Enabled && nextWaqfa.Enabled &&
+                (nextWaqfa.SessionDurationMinutes > currentWaqfa.SessionDurationMinutes
+                 || nextWaqfa.PauseDurationMinutes < currentWaqfa.PauseDurationMinutes
+                 || (currentWaqfa.EnforceNonClosableOverlay && !nextWaqfa.EnforceNonClosableOverlay)))
+            || (currentNet.BlockDirectDnsPort53 && !nextNet.BlockDirectDnsPort53)
+            || (currentNet.BlockDnsOverTlsPort853 && !nextNet.BlockDnsOverTlsPort853)
+            || (currentNet.BlockKnownPublicDohServers && !nextNet.BlockKnownPublicDohServers)
+            || (currentNet.BlockCommonVpnPorts && !nextNet.BlockCommonVpnPorts)
+            || (!currentNet.AllowPrivateLanSubnets && nextNet.AllowPrivateLanSubnets)
+            || (currentNet.AutoHealNetworkChanges && !nextNet.AutoHealNetworkChanges)
+            || (currentBrowser.EnforceDohDisabled && !nextBrowser.EnforceDohDisabled)
+            || (currentBrowser.BlockGuestModeAndProfileCreation && !nextBrowser.BlockGuestModeAndProfileCreation)
+            || (currentBrowser.ForceDirectProxy && !nextBrowser.ForceDirectProxy)
+            || (currentBrowser.BlockKnownVpnExtensions && !nextBrowser.BlockKnownVpnExtensions)
+            || (currentBrowser.BlockBraveTor && !nextBrowser.BlockBraveTor)
+            || (currentBrowser.AutoHealRegistryTampering && !nextBrowser.AutoHealRegistryTampering)
+            || (currentLocalDns.Enabled && !nextLocalDns.Enabled)
+            || (currentLocalDns.UseUpstreamDoh && !nextLocalDns.UseUpstreamDoh)
+            || (currentLocalDns.EnforceUniversalSafeSearchDns && !nextLocalDns.EnforceUniversalSafeSearchDns)
+            || (currentProc.Enabled && !nextProc.Enabled)
+            || (currentProc.BlockTorBrowsers && !nextProc.BlockTorBrowsers)
+            || (currentProc.BlockKnownBypassTools && !nextProc.BlockKnownBypassTools)
+            || currentProc.CustomBlockedProcessNames.Except(nextProc.CustomBlockedProcessNames, StringComparer.OrdinalIgnoreCase).Any()
+            || nextProc.AllowlistedProcessNames.Except(currentProc.AllowlistedProcessNames, StringComparer.OrdinalIgnoreCase).Any()
+            || currentBrowser.CustomBlockedExtensionIds.Except(nextBrowser.CustomBlockedExtensionIds, StringComparer.OrdinalIgnoreCase).Any()
+            || current.CustomBlocklist.Except(next.CustomBlocklist, StringComparer.OrdinalIgnoreCase).Any()
+            || next.CustomAllowlist.Except(current.CustomAllowlist, StringComparer.OrdinalIgnoreCase).Any();
+    }
+
+    public async Task ExecuteUnderPolicyLockAsync(
+        Func<DevicePolicyBundle, CancellationToken, Task> action,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        await _policyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await action(_currentPolicy, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _policyLock.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<ShieldResult>> ApplyPolicyAsync(
+        DevicePolicyBundle newPolicy,
+        ProtectionTransitionToken? token = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(newPolicy);
+
+        await _policyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (IsWeakeningTransition(_currentPolicy, newPolicy) &&
+                (token is null || !_transitionGuard.ValidateTransitionToken(token, DateTimeOffset.UtcNow)))
+            {
+                await _recorder.RecordTamperAttemptAsync(
+                    "ProtectionEngine",
+                    "Blocked unauthorized attempt to weaken protection policy.",
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                return [ShieldResult.Fail("ProtectionEngine", "Unauthorized policy weakening requires a valid transition token.", errorCode: "TransitionTokenRequired")];
+            }
+
+            using var transition = _transitionGuard.BeginTransition("ApplyPolicy");
+            var results = new List<ShieldResult>();
+
+            foreach (var shield in _shields)
+            {
+                try
+                {
+                    var result = await shield.ApplyAsync(newPolicy, cancellationToken).ConfigureAwait(false);
+                    results.Add(result);
+
+                    if (!result.Success)
+                    {
+                        await _recorder.RecordEventAsync(
+                            DiagnosticSeverity.Error,
+                            shield.Name,
+                            $"Failed to apply shield policy: {result.ErrorMessage}",
+                            cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    var failure = ShieldResult.Fail(shield.Name, ex.Message);
+                    results.Add(failure);
+                    await _recorder.RecordEventAsync(
+                        DiagnosticSeverity.Error,
+                        shield.Name,
+                        $"Unhandled exception applying shield: {ex}",
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            if (results.All(r => r.Success))
+            {
+                Volatile.Write(ref _currentPolicy, newPolicy);
+            }
+
+            return results;
+        }
+        finally
+        {
+            _policyLock.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<ShieldStatus>> GetShieldStatusesAsync(CancellationToken cancellationToken = default)
+    {
+        await _policyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var statuses = new List<ShieldStatus>();
+            foreach (var shield in _shields)
+            {
+                try
+                {
+                    var status = await shield.CheckStatusAsync(cancellationToken).ConfigureAwait(false);
+                    statuses.Add(status);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    statuses.Add(new ShieldStatus(
+                        ShieldName: shield.Name,
+                        State: ShieldState.Error,
+                        Details: ex.Message,
+                        LastCheckedUtc: DateTimeOffset.UtcNow));
+                }
+            }
+
+            return statuses.AsReadOnly();
+        }
+        finally
+        {
+            _policyLock.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<ShieldResult>> RollbackAllAsync(
+        ProtectionTransitionToken token,
+        CancellationToken cancellationToken = default)
+    {
+        await _policyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (token is null || !_transitionGuard.ValidateTransitionToken(token, DateTimeOffset.UtcNow))
+            {
+                await _recorder.RecordTamperAttemptAsync(
+                    "ProtectionEngine",
+                    "Blocked unauthorized emergency rollback attempt.",
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                return [ShieldResult.Fail("ProtectionEngine", "Unauthorized emergency rollback rejected.")];
+            }
+
+            using var transition = _transitionGuard.BeginTransition("EmergencyRollback");
+            var results = new List<ShieldResult>();
+
+            foreach (var shield in _shields)
+            {
+                try
+                {
+                    var result = await shield.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                    results.Add(result);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    results.Add(ShieldResult.Fail(shield.Name, ex.Message));
+                }
+            }
+
+            if (results.All(r => r.Success))
+            {
+                Volatile.Write(ref _currentPolicy, _currentPolicy with
+                {
+                    DnsProtectionMode = DnsProtectionMode.Off,
+                    Version = _currentPolicy.Version + 1,
+                    UpdatedAtUtc = DateTimeOffset.UtcNow
+                });
+            }
+
+            return results;
+        }
+        finally
+        {
+            _policyLock.Release();
+        }
+    }
+
+    public void Dispose()
+    {
+        _policyLock.Dispose();
+    }
+}

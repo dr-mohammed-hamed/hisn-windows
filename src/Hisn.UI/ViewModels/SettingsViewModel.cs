@@ -1,0 +1,319 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Hisn.Ipc.Contracts;
+using Hisn.Ipc.Dtos;
+using Hisn.UI.Services;
+
+namespace Hisn.UI.ViewModels;
+
+public sealed record CooldownOption(int Minutes, string Label);
+
+public sealed partial class SettingsViewModel : ObservableObject
+{
+    private readonly IIpcClient _ipcClient;
+    private readonly LocalizationService _localizationService;
+    private GuardianStatusDto? _lastGuardianStatus;
+
+    public event EventHandler? PinInputsCleared;
+
+    [ObservableProperty]
+    private string _currentLanguageName = "العربية (Arabic)";
+
+    [ObservableProperty]
+    private string _version = ResolveUiVersion();
+
+    // Guardian Lock & Cooldown
+    [ObservableProperty]
+    private bool _hasPin;
+
+    [ObservableProperty]
+    private int _selectedCooldownMinutes;
+
+    [ObservableProperty]
+    private string _newPinInput = string.Empty;
+
+    [ObservableProperty]
+    private string _currentPinInput = string.Empty;
+
+    [ObservableProperty]
+    private string _guardianStatusSummary = string.Empty;
+
+    [ObservableProperty]
+    private string _guardianActionMessage = string.Empty;
+
+    // Diagnostics Export
+    [ObservableProperty]
+    private string _diagnosticsExportStatus = string.Empty;
+
+    // Safe Pause
+    [ObservableProperty]
+    private string _pausePinInput = string.Empty;
+
+    [ObservableProperty]
+    private string _pauseStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _isBusy;
+
+    public ObservableCollection<CooldownOption> CooldownOptions { get; } = [];
+
+    public SettingsViewModel(IIpcClient ipcClient, LocalizationService localizationService)
+    {
+        _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
+        _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+        RebuildCooldownOptions();
+        _localizationService.LanguageChanged += (_, _) =>
+        {
+            RebuildCooldownOptions();
+            RenderGuardianStatusSummary();
+        };
+    }
+
+    private void RebuildCooldownOptions()
+    {
+        var current = SelectedCooldownMinutes;
+        CooldownOptions.Clear();
+        CooldownOptions.Add(new(0, _localizationService.GetString("CooldownOption0")));
+        CooldownOptions.Add(new(15, _localizationService.GetString("CooldownOption15")));
+        CooldownOptions.Add(new(60, _localizationService.GetString("CooldownOption60")));
+        CooldownOptions.Add(new(1440, _localizationService.GetString("CooldownOption1440")));
+        SelectedCooldownMinutes = current;
+    }
+
+    [RelayCommand]
+    private async Task LoadGuardianStatusAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var statusTask = _ipcClient.GetGuardianStatusAsync(cancellationToken);
+            var snapshotTask = _ipcClient.GetProtectionSnapshotAsync(cancellationToken);
+            await Task.WhenAll(statusTask, snapshotTask).ConfigureAwait(true);
+
+            _lastGuardianStatus = statusTask.Result;
+            if (snapshotTask.Result is { ServiceVersion: { Length: > 0 } svcVersion })
+            {
+                Version = svcVersion;
+            }
+
+            if (_lastGuardianStatus is { } status)
+            {
+                HasPin = status.HasPin;
+                SelectedCooldownMinutes = status.CooldownMinutes;
+            }
+
+            RenderGuardianStatusSummary();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+    }
+
+    private void RenderGuardianStatusSummary()
+    {
+        if (_lastGuardianStatus is not { } status)
+        {
+            GuardianStatusSummary = _localizationService.GetString("StatusServiceOffline");
+            return;
+        }
+
+        var parts = new List<string>
+        {
+            status.HasPin
+                ? _localizationService.GetString("GuardianPinConfigured")
+                : _localizationService.GetString("GuardianPinNotSet"),
+            string.Format(CultureInfo.CurrentCulture, _localizationService.GetString("GuardianCooldownStatusFormat"), status.CooldownMinutes)
+        };
+
+        if (status.HasPendingUnlock)
+        {
+            parts.Add(string.Format(CultureInfo.CurrentCulture, _localizationService.GetString("CooldownRemainingFormat"), status.RemainingSeconds));
+        }
+
+        if (status.ClockTamperDetected)
+        {
+            parts.Add(_localizationService.GetString("ClockTamperWarning"));
+        }
+
+        GuardianStatusSummary = string.Join(" — ", parts);
+    }
+
+    [RelayCommand]
+    private async Task SaveGuardianLockAsync(CancellationToken cancellationToken)
+    {
+        IsBusy = true;
+        GuardianActionMessage = string.Empty;
+        try
+        {
+            var newPin = string.IsNullOrWhiteSpace(NewPinInput) ? null : NewPinInput.Trim();
+            var currentPin = string.IsNullOrWhiteSpace(CurrentPinInput) ? null : CurrentPinInput.Trim();
+
+            var result = await _ipcClient.SetGuardianLockAsync(
+                newPin,
+                SelectedCooldownMinutes,
+                currentPin,
+                transitionToken: null,
+                cancellationToken).ConfigureAwait(true);
+
+            if (!result.Success && string.Equals(result.Status, "TransitionTokenRequired", StringComparison.Ordinal))
+            {
+                var unlock = await _ipcClient.RequestUnlockTokenAsync(
+                    currentPin,
+                    "Modify cooldown-only Guardian Lock",
+                    cancellationToken).ConfigureAwait(true);
+
+                if (unlock.Success && unlock.Token is not null)
+                {
+                    result = await _ipcClient.SetGuardianLockAsync(
+                        newPin,
+                        SelectedCooldownMinutes,
+                        currentPin,
+                        unlock.Token,
+                        cancellationToken).ConfigureAwait(true);
+                }
+                else if (unlock.Status is "CooldownStarted" or "CooldownPending")
+                {
+                    GuardianActionMessage = string.Format(
+                        CultureInfo.CurrentCulture,
+                        _localizationService.GetString("CooldownRemainingFormat"),
+                        unlock.RemainingSeconds);
+                    await LoadGuardianStatusAsync(cancellationToken).ConfigureAwait(true);
+                    return;
+                }
+            }
+
+            if (result.Success)
+            {
+                GuardianActionMessage = _localizationService.GetString("GuardianLockSaved");
+                NewPinInput = string.Empty;
+                CurrentPinInput = string.Empty;
+                PinInputsCleared?.Invoke(this, EventArgs.Empty);
+                await LoadGuardianStatusAsync(cancellationToken).ConfigureAwait(true);
+            }
+            else if (string.Equals(result.Status, "ServiceOffline", StringComparison.Ordinal))
+            {
+                GuardianActionMessage = _localizationService.GetString("StatusServiceOffline");
+            }
+            else if (string.Equals(result.Status, "PinLockedOut", StringComparison.Ordinal))
+            {
+                GuardianActionMessage = result.ErrorMessage ?? _localizationService.GetString("GuardianLockRejected");
+            }
+            else if (string.Equals(result.Status, "TransitionTokenRequired", StringComparison.Ordinal))
+            {
+                GuardianActionMessage = _localizationService.GetString("GuardianLockCooldownTokenRequired");
+            }
+            else
+            {
+                GuardianActionMessage = _localizationService.GetString("GuardianLockRejected");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExportDiagnosticsAsync(CancellationToken cancellationToken)
+    {
+        IsBusy = true;
+        DiagnosticsExportStatus = string.Empty;
+        try
+        {
+            var desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            var result = await _ipcClient.ExportDiagnosticsAsync(desktopDir, cancellationToken).ConfigureAwait(true);
+
+            DiagnosticsExportStatus = result.Success && !string.IsNullOrWhiteSpace(result.ZipFilePath)
+                ? string.Format(CultureInfo.CurrentCulture, _localizationService.GetString("DiagnosticsExportedFormat"), Path.GetFullPath(result.ZipFilePath))
+                : result.ErrorMessage ?? _localizationService.GetString("DiagnosticsExportFailed");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task SafePauseProtectionAsync(CancellationToken cancellationToken)
+    {
+        IsBusy = true;
+        PauseStatusMessage = string.Empty;
+        try
+        {
+            var pin = string.IsNullOrWhiteSpace(PausePinInput) ? null : PausePinInput.Trim();
+            var unlock = await _ipcClient.RequestUnlockTokenAsync(pin, "Authorized Safe Pause from Hisn Settings", cancellationToken).ConfigureAwait(true);
+            PausePinInput = string.Empty;
+            PinInputsCleared?.Invoke(this, EventArgs.Empty);
+
+            if (unlock.Success && unlock.Token is not null)
+            {
+                var rollbackResults = await _ipcClient.RequestEmergencyRollbackAsync("Authorized Safe Pause", unlock.Token, cancellationToken).ConfigureAwait(true);
+                var failed = rollbackResults.FirstOrDefault(r => !r.Success);
+                PauseStatusMessage = failed is null
+                    ? _localizationService.GetString("SafePauseSucceeded")
+                    : failed.ErrorMessage ?? _localizationService.GetString("SafePauseFailed");
+            }
+            else if (unlock.Status is "CooldownStarted" or "CooldownPending")
+            {
+                PauseStatusMessage = string.Format(
+                    CultureInfo.CurrentCulture,
+                    _localizationService.GetString("CooldownRemainingFormat"),
+                    unlock.RemainingSeconds);
+                await LoadGuardianStatusAsync(cancellationToken).ConfigureAwait(true);
+            }
+            else
+            {
+                PauseStatusMessage = unlock.ErrorMessage ?? _localizationService.GetString("SafePauseFailed");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void SetArabic()
+    {
+        _localizationService.ApplyLanguage(SupportedLanguage.Arabic);
+        CurrentLanguageName = "العربية (Arabic)";
+    }
+
+    [RelayCommand]
+    private void SetEnglish()
+    {
+        _localizationService.ApplyLanguage(SupportedLanguage.English);
+        CurrentLanguageName = "English";
+    }
+
+    private static string ResolveUiVersion()
+    {
+        var attr = typeof(SettingsViewModel).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+        if (!string.IsNullOrWhiteSpace(attr?.InformationalVersion))
+        {
+            var plusIdx = attr.InformationalVersion.IndexOf('+');
+            return plusIdx > 0
+                ? attr.InformationalVersion[..plusIdx]
+                : attr.InformationalVersion;
+        }
+
+        return typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "1.0.0-phase2-beta";
+    }
+}

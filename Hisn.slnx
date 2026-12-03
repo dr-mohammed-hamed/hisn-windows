@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Hisn.Cloud/Hisn.Cloud.csproj" />
+    <Project Path="src/Hisn.Core/Hisn.Core.csproj" />
+    <Project Path="src/Hisn.Data/Hisn.Data.csproj" />
+    <Project Path="src/Hisn.Ipc/Hisn.Ipc.csproj" />
+    <Project Path="src/Hisn.Platform.Windows/Hisn.Platform.Windows.csproj" />
+    <Project Path="src/Hisn.Service/Hisn.Service.csproj" />
+    <Project Path="src/Hisn.UI/Hisn.UI.csproj" />
+    <Project Path="src/Hisn.Watchdog/Hisn.Watchdog.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Hisn.Architecture.Tests/Hisn.Architecture.Tests.csproj" />
+    <Project Path="tests/Hisn.Core.Tests/Hisn.Core.Tests.csproj" />
+    <Project Path="tests/Hisn.Data.Tests/Hisn.Data.Tests.csproj" />
+    <Project Path="tests/Hisn.Tests/Hisn.Tests.csproj" />
+  </Folder>
+</Solution>

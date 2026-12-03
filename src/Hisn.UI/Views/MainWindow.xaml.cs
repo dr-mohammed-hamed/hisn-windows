@@ -1,0 +1,228 @@
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Hisn.UI.Services;
+using Hisn.UI.ViewModels;
+using Wpf.Ui;
+using Wpf.Ui.Abstractions;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
+
+namespace Hisn.UI.Views;
+
+public partial class MainWindow : FluentWindow
+{
+    private readonly LocalizationService _localizationService;
+    private bool _isExplicitExit;
+
+    public MainWindow(
+        MainViewModel viewModel,
+        LocalizationService localizationService,
+        INavigationService navigationService,
+        INavigationViewPageProvider pageProvider)
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        ArgumentNullException.ThrowIfNull(navigationService);
+        ArgumentNullException.ThrowIfNull(pageProvider);
+        _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+
+        InitializeComponent();
+        DataContext = viewModel;
+
+        SystemThemeWatcher.Watch(this);
+
+        if (Application.Current is not null)
+        {
+            Application.Current.SessionEnding += OnSessionEnding;
+        }
+
+        _localizationService.LanguageChanged += OnLanguageChanged;
+        navigationService.SetNavigationControl(RootNavigation);
+        RootNavigation.SetPageProviderService(pageProvider);
+        RootNavigation.Navigated += OnRootNavigationNavigated;
+        Loaded += (_, _) =>
+        {
+            RootNavigation.Navigate(typeof(HomePage));
+            ApplyCurrentFlowDirection();
+            if (!TrayIcon.IsRegistered)
+            {
+                TrayIcon.Register();
+            }
+        };
+    }
+
+    private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
+    {
+        _isExplicitExit = true;
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+
+        Rect workArea = SystemParameters.WorkArea;
+
+        if (Height > workArea.Height)
+        {
+            Height = Math.Max(MinHeight, workArea.Height * 0.9);
+        }
+
+        if (Width > workArea.Width)
+        {
+            Width = Math.Max(MinWidth, workArea.Width * 0.9);
+        }
+
+        Top = Math.Max(workArea.Top, (workArea.Height - Height) / 2 + workArea.Top);
+        Left = Math.Max(workArea.Left, (workArea.Width - Width) / 2 + workArea.Left);
+    }
+
+    public void StartMinimizedToTray()
+    {
+        new WindowInteropHelper(this).EnsureHandle();
+        if (!TrayIcon.IsRegistered)
+        {
+            TrayIcon.Register();
+        }
+
+        RootNavigation.Navigate(typeof(HomePage));
+        ApplyCurrentFlowDirection();
+    }
+
+    public void RestoreWindow()
+    {
+        ShowInTaskbar = true;
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        ApplyCurrentFlowDirection();
+        Activate();
+        Focus();
+    }
+
+    public void ExitApplication()
+    {
+        _isExplicitExit = true;
+        TrayIcon.Dispose();
+        Application.Current.Shutdown();
+    }
+
+    private void OnTrayIconLeftClick(object sender, RoutedEventArgs e)
+    {
+        RestoreWindow();
+    }
+
+    private void OnTrayIconLeftDoubleClick(object sender, RoutedEventArgs e)
+    {
+        RestoreWindow();
+    }
+
+    private void OnTrayOpenClick(object sender, RoutedEventArgs e)
+    {
+        RestoreWindow();
+    }
+
+    private void OnTrayExitClick(object sender, RoutedEventArgs e)
+    {
+        ExitApplication();
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_isExplicitExit)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+
+        TrayIcon.Dispose();
+        base.OnClosing(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _localizationService.LanguageChanged -= OnLanguageChanged;
+        RootNavigation.Navigated -= OnRootNavigationNavigated;
+
+        if (Application.Current is not null)
+        {
+            Application.Current.SessionEnding -= OnSessionEnding;
+        }
+
+        SystemThemeWatcher.UnWatch(this);
+        TrayIcon.Dispose();
+        base.OnClosed(e);
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        ApplyCurrentFlowDirection();
+    }
+
+    private void OnRootNavigationNavigated(NavigationView sender, NavigatedEventArgs args)
+    {
+        ApplyCurrentFlowDirection();
+    }
+
+    private void ApplyCurrentFlowDirection()
+    {
+        var direction = _localizationService.CurrentLanguage == SupportedLanguage.Arabic
+            ? FlowDirection.RightToLeft
+            : FlowDirection.LeftToRight;
+
+        if (FlowDirection != direction)
+        {
+            FlowDirection = direction;
+        }
+
+        // NavigationViewContentPresenter derives from Frame (InheritanceBehavior.SkipToAppNow),
+        // which prevents its DynamicScrollViewer template child and navigated Pages from inheriting
+        // MainWindow.FlowDirection on initial load.
+        if (FindVisualChild<NavigationViewContentPresenter>(RootNavigation) is { } presenter)
+        {
+            if (FindVisualChild<DynamicScrollViewer>(presenter) is { } scrollViewer &&
+                scrollViewer.FlowDirection != direction)
+            {
+                scrollViewer.FlowDirection = direction;
+            }
+
+            if (presenter.Content is FrameworkElement pageContent &&
+                pageContent.FlowDirection != direction)
+            {
+                pageContent.FlowDirection = direction;
+            }
+        }
+
+        if (TrayIcon.Menu is { } trayMenu && trayMenu.FlowDirection != direction)
+        {
+            trayMenu.FlowDirection = direction;
+        }
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            if (FindVisualChild<T>(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+}

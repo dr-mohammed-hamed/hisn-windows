@@ -1,0 +1,395 @@
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+using Hisn.Core.Contracts;
+using Hisn.Core.Engine;
+using Hisn.Core.Models;
+using Hisn.Data.Repositories;
+using Hisn.Ipc.Constants;
+using Hisn.Ipc.Dtos;
+using Hisn.Platform.Windows.Gateways;
+using Hisn.Platform.Windows.Implementations;
+using Hisn.Service.Dns;
+using Hisn.Service.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Hisn.Service.HostedServices;
+
+public sealed class NamedPipeServerHost : BackgroundService
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private readonly ProtectionEngine _protectionEngine;
+    private readonly IPolicyRepository _policyRepository;
+    private readonly IBlackBoxRecorder _recorder;
+    private readonly ISafeIpcPipeFactory _pipeFactory;
+    private readonly LocalDnsProxyServer? _localDnsProxy;
+    private readonly GuardianLockService? _guardianLockService;
+    private readonly DiagnosticsBundleExporter? _diagnosticsExporter;
+    private readonly ILogger<NamedPipeServerHost> _logger;
+    private readonly string _pipeName;
+    private readonly SemaphoreSlim _clientConcurrencyGate = new(32, 32);
+    private static readonly TimeSpan PipeRequestTimeout = TimeSpan.FromSeconds(15);
+
+    [ActivatorUtilitiesConstructor]
+    public NamedPipeServerHost(
+        ProtectionEngine protectionEngine,
+        IPolicyRepository policyRepository,
+        IBlackBoxRecorder recorder,
+        ISafeIpcPipeFactory pipeFactory,
+        LocalDnsProxyServer localDnsProxy,
+        GuardianLockService guardianLockService,
+        DiagnosticsBundleExporter diagnosticsExporter,
+        ILogger<NamedPipeServerHost> logger)
+        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter)
+    {
+    }
+
+    public NamedPipeServerHost(
+        ProtectionEngine protectionEngine,
+        IPolicyRepository policyRepository,
+        IBlackBoxRecorder recorder,
+        ILogger<NamedPipeServerHost> logger,
+        string pipeName)
+        : this(protectionEngine, policyRepository, recorder, new StubIpcPipeFactory(), logger, pipeName)
+    {
+    }
+
+    public NamedPipeServerHost(
+        ProtectionEngine protectionEngine,
+        IPolicyRepository policyRepository,
+        IBlackBoxRecorder recorder,
+        ISafeIpcPipeFactory pipeFactory,
+        ILogger<NamedPipeServerHost> logger,
+        string pipeName,
+        LocalDnsProxyServer? localDnsProxy = null,
+        GuardianLockService? guardianLockService = null,
+        DiagnosticsBundleExporter? diagnosticsExporter = null)
+    {
+        _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
+        _policyRepository = policyRepository ?? throw new ArgumentNullException(nameof(policyRepository));
+        _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+        _pipeFactory = pipeFactory ?? throw new ArgumentNullException(nameof(pipeFactory));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _pipeName = string.IsNullOrWhiteSpace(pipeName) ? IpcConstants.PipeName : pipeName;
+        _localDnsProxy = localDnsProxy;
+        _guardianLockService = guardianLockService;
+        _diagnosticsExporter = diagnosticsExporter;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        _logger.LogInformation("Named Pipe Server Host listening on '{PipeName}'...", _pipeName);
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            NamedPipeServerStream? pipeServer = null;
+            try
+            {
+                pipeServer = _pipeFactory.CreateServerPipe(_pipeName);
+
+                await pipeServer.WaitForConnectionAsync(stoppingToken).ConfigureAwait(false);
+
+                var connectedPipe = pipeServer;
+                pipeServer = null;
+                await _clientConcurrencyGate.WaitAsync(stoppingToken).ConfigureAwait(false);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await HandleClientAndDisposeAsync(connectedPipe, stoppingToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _clientConcurrencyGate.Release();
+                    }
+                }, CancellationToken.None);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                if (pipeServer is not null)
+                {
+                    await pipeServer.DisposeAsync().ConfigureAwait(false);
+                }
+                break;
+            }
+            catch (Exception ex)
+            {
+                if (pipeServer is not null)
+                {
+                    await pipeServer.DisposeAsync().ConfigureAwait(false);
+                }
+
+                _logger.LogError(ex, "Error occurred in Named Pipe Server Host listener loop.");
+                await Task.Delay(500, stoppingToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task HandleClientAndDisposeAsync(NamedPipeServerStream pipe, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using (pipe.ConfigureAwait(false))
+            {
+                using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                requestCts.CancelAfter(PipeRequestTimeout);
+
+                using var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+                var writer = new StreamWriter(pipe, Encoding.UTF8, bufferSize: 4096, leaveOpen: true) { AutoFlush = true };
+                await using (writer.ConfigureAwait(false))
+                {
+                    var (requestLine, oversized) = await ReadBoundedLineAsync(reader, IpcConstants.MaxMessageSizeBytes, requestCts.Token).ConfigureAwait(false);
+                    if (oversized)
+                    {
+                        var errorResp = IpcResponse.Fail<object?>(Guid.Empty, $"IPC message exceeds maximum size of {IpcConstants.MaxMessageSizeBytes} bytes.");
+                        await writer.WriteLineAsync(JsonSerializer.Serialize(errorResp, JsonOptions).AsMemory(), requestCts.Token).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(requestLine))
+                    {
+                        return;
+                    }
+
+                    var responseJson = await RouteCommandAsync(requestLine, requestCts.Token).ConfigureAwait(false);
+                    await writer.WriteLineAsync(responseJson.AsMemory(), requestCts.Token).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Service shutting down
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to handle incoming IPC client pipe connection.");
+        }
+    }
+
+    private static async Task<(string? Line, bool Oversized)> ReadBoundedLineAsync(
+        StreamReader reader,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        var sb = new StringBuilder();
+        var buffer = new char[1024];
+        var totalBytes = 0;
+
+        while (true)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return (sb.ToString(), false);
+            }
+
+            for (var i = 0; i < read; i++)
+            {
+                var ch = buffer[i];
+                if (ch == '\n')
+                {
+                    return (sb.ToString().TrimEnd('\r'), false);
+                }
+
+                totalBytes += Encoding.UTF8.GetByteCount(buffer, i, 1);
+                if (totalBytes > maxBytes)
+                {
+                    return (null, true);
+                }
+
+                sb.Append(ch);
+            }
+        }
+    }
+
+    private async Task<string> RouteCommandAsync(string requestLine, CancellationToken cancellationToken)
+    {
+        IpcEnvelope<JsonElement>? envelope;
+        try
+        {
+            envelope = JsonSerializer.Deserialize<IpcEnvelope<JsonElement>>(requestLine, JsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            return JsonSerializer.Serialize(
+                IpcResponse.Fail<object?>(Guid.Empty, $"Invalid IPC JSON envelope: {ex.Message}"),
+                JsonOptions);
+        }
+
+        if (envelope is null)
+        {
+            return JsonSerializer.Serialize(
+                IpcResponse.Fail<object?>(Guid.Empty, "Empty IPC envelope."),
+                JsonOptions);
+        }
+
+        if (envelope.ProtocolVersion != IpcConstants.ProtocolVersion)
+        {
+            return JsonSerializer.Serialize(
+                IpcResponse.Fail<object?>(envelope.CorrelationId, $"Unsupported protocol version: {envelope.ProtocolVersion}."),
+                JsonOptions);
+        }
+
+        switch (envelope.CommandName)
+        {
+            case IpcConstants.CommandPing:
+                return JsonSerializer.Serialize(IpcResponse.Ok<bool?>(envelope.CorrelationId, true), JsonOptions);
+
+            case IpcConstants.CommandGetSnapshot:
+            {
+                var statuses = await _protectionEngine.GetShieldStatusesAsync(cancellationToken).ConfigureAwait(false);
+                var policy = _protectionEngine.CurrentPolicy;
+                var isProtected = HisnServiceMetadata.IsOverallProtected(policy, statuses);
+
+                var snapshot = new ProtectionSnapshotDto(
+                    IsOverallProtected: isProtected,
+                    DnsMode: policy.DnsProtectionMode,
+                    ActiveProvider: policy.FamilyDnsProvider,
+                    ShieldStatuses: statuses,
+                    ActivePolicy: policy,
+                    SnapshotTimeUtc: DateTimeOffset.UtcNow,
+                    ServiceVersion: HisnServiceMetadata.ServiceVersion,
+                    TotalDnsQueries: _localDnsProxy?.TotalQueriesCount ?? 0,
+                    BlockedDnsQueries: _localDnsProxy?.BlockedQueriesCount ?? 0,
+                    IsLocalDnsActive: _localDnsProxy?.IsRunning ?? false);
+
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, snapshot), JsonOptions);
+            }
+
+            case IpcConstants.CommandUpdatePolicy:
+            {
+                var req = envelope.Payload.Deserialize<UpdatePolicyRequest>(JsonOptions);
+                if (req?.Policy is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<IReadOnlyList<ShieldResult>>(envelope.CorrelationId, "Invalid UpdatePolicyRequest payload."),
+                        JsonOptions);
+                }
+
+                var results = await _protectionEngine.ApplyPolicyAsync(req.Policy, req.TransitionToken, cancellationToken).ConfigureAwait(false);
+                if (results.All(r => r.Success))
+                {
+                    await _policyRepository.SavePolicyAsync(_protectionEngine.CurrentPolicy, cancellationToken).ConfigureAwait(false);
+                }
+
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, results), JsonOptions);
+            }
+
+            case IpcConstants.CommandEmergencyRollback:
+            {
+                var req = envelope.Payload.Deserialize<TriggerEmergencyRollbackRequest>(JsonOptions);
+                if (req is null || req.TransitionToken is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<IReadOnlyList<ShieldResult>>(envelope.CorrelationId, "Valid transition token is required for emergency rollback."),
+                        JsonOptions);
+                }
+
+                var results = await _protectionEngine.RollbackAllAsync(req.TransitionToken, cancellationToken).ConfigureAwait(false);
+                if (results.All(r => r.Success))
+                {
+                    await _policyRepository.SavePolicyAsync(_protectionEngine.CurrentPolicy, cancellationToken).ConfigureAwait(false);
+                    await _recorder.RecordEventAsync(
+                        DiagnosticSeverity.Warning,
+                        "NamedPipeServerHost",
+                        $"Emergency rollback executed. Reason: {req.AdminReason}",
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
+
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, results), JsonOptions);
+            }
+
+            case IpcConstants.CommandGetGuardianStatus:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<GuardianStatusDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var status = await _guardianLockService.GetUnlockStatusAsync(cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, status), JsonOptions);
+            }
+
+            case IpcConstants.CommandSetGuardianLock:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<SetGuardianLockResultDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<SetGuardianLockRequest>(JsonOptions);
+                if (req is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<SetGuardianLockResultDto>(envelope.CorrelationId, "Invalid SetGuardianLockRequest payload."),
+                        JsonOptions);
+                }
+
+                var result = await _guardianLockService.SetGuardianLockAsync(
+                    req.NewPin,
+                    req.CooldownMinutes,
+                    req.CurrentPin,
+                    req.TransitionToken,
+                    cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandRequestUnlockToken:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UnlockTokenResultDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<RequestUnlockTokenRequest>(JsonOptions);
+                if (req is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UnlockTokenResultDto>(envelope.CorrelationId, "Invalid RequestUnlockTokenRequest payload."),
+                        JsonOptions);
+                }
+
+                var result = await _guardianLockService.RequestOrClaimUnlockAsync(req.Pin, req.Reason, cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandExportDiagnostics:
+            {
+                if (_diagnosticsExporter is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<DiagnosticsExportResultDto>(envelope.CorrelationId, "Diagnostics exporter is not configured."),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<ExportDiagnosticsRequest>(JsonOptions);
+                if (req is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<DiagnosticsExportResultDto>(envelope.CorrelationId, "Invalid ExportDiagnosticsRequest payload."),
+                        JsonOptions);
+                }
+
+                var result = await _diagnosticsExporter.ExportAsync(req.OutputDirectory, cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            default:
+                return JsonSerializer.Serialize(
+                    IpcResponse.Fail<object?>(envelope.CorrelationId, $"Unknown IPC command: {envelope.CommandName}"),
+                    JsonOptions);
+        }
+    }
+}

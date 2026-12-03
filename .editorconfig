@@ -1,0 +1,43 @@
+# Top-most EditorConfig file
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 4
+end_of_line = crlf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{cs,csx}]
+# Core C# formatting
+csharp_indent_braces = false
+csharp_new_line_before_open_brace = all
+csharp_new_line_before_else = true
+csharp_new_line_before_catch = true
+csharp_new_line_before_finally = true
+csharp_prefer_braces = true:error
+
+# Style & Modern Conventions
+dotnet_sort_system_directives_first = true
+csharp_style_var_for_built_in_types = false:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+dotnet_style_qualification_for_field = false:suggestion
+dotnet_style_qualification_for_property = false:suggestion
+dotnet_style_qualification_for_method = false:suggestion
+dotnet_style_qualification_for_event = false:suggestion
+
+# Naming Conventions
+dotnet_naming_rule.interface_should_be_prefixed.symbols = interface_symbols
+dotnet_naming_rule.interface_should_be_prefixed.style = i_prefix_style
+dotnet_naming_rule.interface_should_be_prefixed.severity = warning
+
+dotnet_naming_symbols.interface_symbols.applicable_kinds = interface
+dotnet_naming_styles.i_prefix_style.required_prefix = I
+dotnet_naming_styles.i_prefix_style.capitalization = pascal_case
+
+[*.{xaml,xml,props,targets}]
+indent_size = 2
+
+[*.{json,yml,yaml}]
+indent_size = 2

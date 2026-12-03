@@ -1,0 +1,398 @@
+using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace Hisn.Service.Dns;
+
+public sealed record DnsQuestion(
+    ushort TransactionId,
+    string QName,
+    ushort QType,
+    ushort QClass,
+    int QuestionEndOffset);
+
+public static class DnsWireCodec
+{
+    public const ushort TypeA = 1;
+    public const ushort TypeAaaa = 28;
+    public const ushort TypeHttps = 65;
+
+    private const int DnsHeaderLength = 12;
+    private const int MaxDomainNameLength = 255;
+    private const int MaxCompressionJumps = 16;
+
+    public static bool TryParseQuestion(ReadOnlySpan<byte> packet, [NotNullWhen(true)] out DnsQuestion? question)
+    {
+        question = null;
+
+        if (packet.Length < DnsHeaderLength)
+        {
+            return false;
+        }
+
+        var transactionId = BinaryPrimitives.ReadUInt16BigEndian(packet[0..2]);
+        var qdCount = BinaryPrimitives.ReadUInt16BigEndian(packet[4..6]);
+        if (qdCount < 1)
+        {
+            return false;
+        }
+
+        var pos = DnsHeaderLength;
+        var nameEndOffset = -1;
+        var jumped = false;
+        var jumps = 0;
+        var sb = new StringBuilder(64);
+
+        while (true)
+        {
+            if (pos < 0 || pos >= packet.Length)
+            {
+                return false;
+            }
+
+            var len = packet[pos];
+            if (len == 0)
+            {
+                if (!jumped)
+                {
+                    nameEndOffset = pos + 1;
+                }
+                break;
+            }
+
+            var tag = len & 0xC0;
+            if (tag == 0xC0)
+            {
+                if (pos + 1 >= packet.Length)
+                {
+                    return false;
+                }
+
+                if (!jumped)
+                {
+                    nameEndOffset = pos + 2;
+                    jumped = true;
+                }
+
+                if (++jumps > MaxCompressionJumps)
+                {
+                    return false;
+                }
+
+                var pointer = ((len & 0x3F) << 8) | packet[pos + 1];
+                if (pointer < DnsHeaderLength || pointer >= packet.Length)
+                {
+                    return false;
+                }
+
+                pos = pointer;
+                continue;
+            }
+
+            if (tag != 0)
+            {
+                return false;
+            }
+
+            if (pos + 1 + len > packet.Length)
+            {
+                return false;
+            }
+
+            if (sb.Length > 0)
+            {
+                if (sb.Length + 1 + len > MaxDomainNameLength)
+                {
+                    return false;
+                }
+
+                sb.Append('.');
+            }
+            else if (len > MaxDomainNameLength)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < len; i++)
+            {
+                var ch = (char)packet[pos + 1 + i];
+                if (ch is >= 'A' and <= 'Z')
+                {
+                    ch = (char)(ch + 32);
+                }
+                sb.Append(ch);
+            }
+
+            pos += 1 + len;
+        }
+
+        if (nameEndOffset < 0 || nameEndOffset + 4 > packet.Length)
+        {
+            return false;
+        }
+
+        var qType = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(nameEndOffset, 2));
+        var qClass = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(nameEndOffset + 2, 2));
+        var questionEndOffset = nameEndOffset + 4;
+
+        question = new DnsQuestion(
+            TransactionId: transactionId,
+            QName: sb.ToString().TrimEnd('.'),
+            QType: qType,
+            QClass: qClass,
+            QuestionEndOffset: questionEndOffset);
+
+        return true;
+    }
+
+    public static byte[] BuildSinkholeResponse(ReadOnlySpan<byte> queryPacket, DnsQuestion question)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+
+        return question.QType switch
+        {
+            TypeA => BuildSingleIpResponse(queryPacket, question, IPAddress.Any, ttlSeconds: 60),
+            TypeAaaa => BuildSingleIpResponse(queryPacket, question, IPAddress.IPv6Any, ttlSeconds: 60),
+            _ => BuildNoDataResponse(queryPacket, question)
+        };
+    }
+
+    public static byte[] BuildStaticIpResponse(
+        ReadOnlySpan<byte> queryPacket,
+        DnsQuestion question,
+        IPAddress ipAddress,
+        uint ttlSeconds = 300)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        ArgumentNullException.ThrowIfNull(ipAddress);
+
+        if (question.QType == TypeA && ipAddress.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return BuildSingleIpResponse(queryPacket, question, ipAddress, ttlSeconds);
+        }
+
+        if (question.QType == TypeAaaa && ipAddress.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            return BuildSingleIpResponse(queryPacket, question, ipAddress, ttlSeconds);
+        }
+
+        return BuildNoDataResponse(queryPacket, question);
+    }
+
+    public static bool DomainMatchesRule(string domain, string rule)
+    {
+        var normalizedDomain = NormalizeDomainRule(domain);
+        var normalizedRule = NormalizeDomainRule(rule);
+
+        if (normalizedDomain.Length == 0 || normalizedRule.Length == 0)
+        {
+            return false;
+        }
+
+        return normalizedDomain.Equals(normalizedRule, StringComparison.Ordinal)
+            || normalizedDomain.EndsWith("." + normalizedRule, StringComparison.Ordinal);
+    }
+
+    public static string NormalizeDomainRule(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return string.Empty;
+        }
+
+        var span = input.AsSpan().Trim();
+        if (span.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            span = span[8..];
+        }
+        else if (span.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            span = span[7..];
+        }
+
+        var slashIdx = span.IndexOfAny('/', '?', '#');
+        if (slashIdx >= 0)
+        {
+            span = span[..slashIdx];
+        }
+
+        var colonIdx = span.IndexOf(':');
+        if (colonIdx >= 0)
+        {
+            span = span[..colonIdx];
+        }
+
+        if (span.StartsWith("*.", StringComparison.Ordinal))
+        {
+            span = span[2..];
+        }
+
+        span = span.Trim('.').Trim();
+        return span.Length == 0 ? string.Empty : span.ToString().ToLowerInvariant();
+    }
+
+    public static bool IsSinkholeResponse(ReadOnlySpan<byte> responsePacket)
+    {
+        if (responsePacket.Length < DnsHeaderLength)
+        {
+            return false;
+        }
+
+        var anCount = BinaryPrimitives.ReadUInt16BigEndian(responsePacket[6..8]);
+        if (anCount == 0)
+        {
+            return false;
+        }
+
+        if (!TryParseQuestion(responsePacket, out var question))
+        {
+            return false;
+        }
+
+        var offset = question.QuestionEndOffset;
+        for (var i = 0; i < anCount && offset < responsePacket.Length; i++)
+        {
+            if (!TrySkipName(responsePacket, ref offset) || offset + 10 > responsePacket.Length)
+            {
+                return false;
+            }
+
+            var rrType = BinaryPrimitives.ReadUInt16BigEndian(responsePacket.Slice(offset, 2));
+            var rdLength = BinaryPrimitives.ReadUInt16BigEndian(responsePacket.Slice(offset + 8, 2));
+            offset += 10;
+
+            if (offset + rdLength > responsePacket.Length)
+            {
+                return false;
+            }
+
+            if (rrType == TypeA && rdLength == 4)
+            {
+                var rdata = responsePacket.Slice(offset, 4);
+                if (rdata[0] == 0 && rdata[1] == 0 && rdata[2] == 0 && rdata[3] == 0)
+                {
+                    return true;
+                }
+            }
+            else if (rrType == TypeAaaa && rdLength == 16)
+            {
+                var rdata = responsePacket.Slice(offset, 16);
+                var allZero = true;
+                for (var b = 0; b < 16; b++)
+                {
+                    if (rdata[b] != 0)
+                    {
+                        allZero = false;
+                        break;
+                    }
+                }
+
+                if (allZero)
+                {
+                    return true;
+                }
+            }
+
+            offset += rdLength;
+        }
+
+        return false;
+    }
+
+    private static bool TrySkipName(ReadOnlySpan<byte> packet, ref int offset)
+    {
+        var safety = 0;
+        while (offset < packet.Length && safety++ < 128)
+        {
+            var len = packet[offset];
+            if (len == 0)
+            {
+                offset++;
+                return true;
+            }
+
+            if ((len & 0xC0) == 0xC0)
+            {
+                if (offset + 2 > packet.Length)
+                {
+                    return false;
+                }
+
+                offset += 2;
+                return true;
+            }
+
+            if ((len & 0xC0) != 0)
+            {
+                return false;
+            }
+
+            offset += 1 + len;
+        }
+
+        return false;
+    }
+
+    private static byte[] BuildSingleIpResponse(
+        ReadOnlySpan<byte> queryPacket,
+        DnsQuestion question,
+        IPAddress ipAddress,
+        uint ttlSeconds)
+    {
+        var questionLength = question.QuestionEndOffset - DnsHeaderLength;
+        if (questionLength <= 0 || queryPacket.Length < question.QuestionEndOffset)
+        {
+            return BuildNoDataResponse(queryPacket, question);
+        }
+
+        var addrBytes = ipAddress.GetAddressBytes();
+        var answerLength = 2 + 2 + 2 + 4 + 2 + addrBytes.Length;
+        var response = new byte[DnsHeaderLength + questionLength + answerLength];
+
+        WriteHeader(response, question.TransactionId, answerCount: 1);
+        queryPacket.Slice(DnsHeaderLength, questionLength).CopyTo(response.AsSpan(DnsHeaderLength));
+
+        var ansOffset = DnsHeaderLength + questionLength;
+        response[ansOffset] = 0xC0;
+        response[ansOffset + 1] = 0x0C;
+        BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(ansOffset + 2, 2), question.QType);
+        BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(ansOffset + 4, 2), question.QClass == 0 ? (ushort)1 : question.QClass);
+        BinaryPrimitives.WriteUInt32BigEndian(response.AsSpan(ansOffset + 6, 4), ttlSeconds);
+        BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(ansOffset + 10, 2), (ushort)addrBytes.Length);
+        addrBytes.CopyTo(response.AsSpan(ansOffset + 12));
+
+        return response;
+    }
+
+    private static byte[] BuildNoDataResponse(ReadOnlySpan<byte> queryPacket, DnsQuestion question)
+    {
+        var questionLength = Math.Max(0, question.QuestionEndOffset - DnsHeaderLength);
+        if (queryPacket.Length < question.QuestionEndOffset)
+        {
+            questionLength = 0;
+        }
+
+        var response = new byte[DnsHeaderLength + questionLength];
+        WriteHeader(response, question.TransactionId, answerCount: 0);
+        if (questionLength > 0)
+        {
+            queryPacket.Slice(DnsHeaderLength, questionLength).CopyTo(response.AsSpan(DnsHeaderLength));
+        }
+
+        return response;
+    }
+
+    private static void WriteHeader(byte[] response, ushort transactionId, ushort answerCount)
+    {
+        BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(0, 2), transactionId);
+        // Flags: QR=1, RD=1, RA=1, RCODE=0 (0x8180)
+        response[2] = 0x81;
+        response[3] = 0x80;
+        BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(4, 2), 1);
+        BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(6, 2), answerCount);
+        BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(8, 2), 0);
+        BinaryPrimitives.WriteUInt16BigEndian(response.AsSpan(10, 2), 0);
+    }
+}

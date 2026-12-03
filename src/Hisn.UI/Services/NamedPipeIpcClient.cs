@@ -1,0 +1,298 @@
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+using Hisn.Core.Models;
+using Hisn.Ipc.Constants;
+using Hisn.Ipc.Contracts;
+using Hisn.Ipc.Dtos;
+
+namespace Hisn.UI.Services;
+
+public sealed class NamedPipeIpcClient : IIpcClient
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static readonly TimeSpan IpcRequestTimeout = TimeSpan.FromSeconds(15);
+
+    private readonly string _pipeName;
+    private bool _disposed;
+
+    public NamedPipeIpcClient(string? pipeName = null)
+    {
+        _pipeName = string.IsNullOrWhiteSpace(pipeName) ? IpcConstants.PipeName : pipeName;
+    }
+
+    public async Task<bool> PingServiceAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<PingRequest, bool?>(
+                IpcConstants.CommandPing,
+                new PingRequest(),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true, Data: true };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async Task<ProtectionSnapshotDto?> GetProtectionSnapshotAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<GetSnapshotRequest, ProtectionSnapshotDto>(
+                IpcConstants.CommandGetSnapshot,
+                new GetSnapshotRequest(),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true } ? response.Data : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<IReadOnlyList<ShieldResult>> RequestPolicyUpdateAsync(
+        DevicePolicyBundle policy,
+        ProtectionTransitionToken? token = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+
+        try
+        {
+            var response = await SendRequestAsync<UpdatePolicyRequest, IReadOnlyList<ShieldResult>>(
+                IpcConstants.CommandUpdatePolicy,
+                new UpdatePolicyRequest(policy, token),
+                cancellationToken).ConfigureAwait(false);
+
+            if (response is { Success: true, Data: not null })
+            {
+                return response.Data;
+            }
+
+            return [ShieldResult.Fail("NamedPipeIpcClient", response?.ErrorMessage ?? "Policy update request failed.")];
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return [ShieldResult.Fail("NamedPipeIpcClient", ex.Message)];
+        }
+    }
+
+    public async Task<IReadOnlyList<ShieldResult>> RequestEmergencyRollbackAsync(
+        string reason,
+        ProtectionTransitionToken? transitionToken,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+
+        try
+        {
+            var response = await SendRequestAsync<TriggerEmergencyRollbackRequest, IReadOnlyList<ShieldResult>>(
+                IpcConstants.CommandEmergencyRollback,
+                new TriggerEmergencyRollbackRequest(reason, transitionToken),
+                cancellationToken).ConfigureAwait(false);
+
+            if (response is { Success: true, Data: not null })
+            {
+                return response.Data;
+            }
+
+            return [ShieldResult.Fail("NamedPipeIpcClient", response?.ErrorMessage ?? "Emergency rollback request failed.")];
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return [ShieldResult.Fail("NamedPipeIpcClient", ex.Message)];
+        }
+    }
+
+    public async Task<GuardianStatusDto?> GetGuardianStatusAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<GetGuardianStatusRequest, GuardianStatusDto>(
+                IpcConstants.CommandGetGuardianStatus,
+                new GetGuardianStatusRequest(),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true } ? response.Data : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<SetGuardianLockResultDto> SetGuardianLockAsync(
+        string? newPin,
+        int cooldownMinutes,
+        string? currentPin,
+        ProtectionTransitionToken? transitionToken = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<SetGuardianLockRequest, SetGuardianLockResultDto>(
+                IpcConstants.CommandSetGuardianLock,
+                new SetGuardianLockRequest(newPin, cooldownMinutes, currentPin, transitionToken),
+                cancellationToken).ConfigureAwait(false);
+
+            if (response is { Success: true, Data: { } result })
+            {
+                return result;
+            }
+
+            return new SetGuardianLockResultDto(
+                false,
+                "Rejected",
+                response?.ErrorMessage ?? "Guardian lock update failed.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SetGuardianLockResultDto(false, "ServiceOffline", ex.Message);
+        }
+    }
+
+    public async Task<UnlockTokenResultDto> RequestUnlockTokenAsync(
+        string? pin,
+        string reason,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<RequestUnlockTokenRequest, UnlockTokenResultDto>(
+                IpcConstants.CommandRequestUnlockToken,
+                new RequestUnlockTokenRequest(pin, reason),
+                cancellationToken).ConfigureAwait(false);
+
+            if (response is { Success: true, Data: not null })
+            {
+                return response.Data;
+            }
+
+            return new UnlockTokenResultDto(
+                false,
+                "Error",
+                response?.ErrorMessage ?? "Unlock token request failed.",
+                null,
+                0);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new UnlockTokenResultDto(false, "ServiceOffline", ex.Message, null, 0);
+        }
+    }
+
+    public async Task<DiagnosticsExportResultDto> ExportDiagnosticsAsync(
+        string outputDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<ExportDiagnosticsRequest, DiagnosticsExportResultDto>(
+                IpcConstants.CommandExportDiagnostics,
+                new ExportDiagnosticsRequest(outputDirectory),
+                cancellationToken).ConfigureAwait(false);
+
+            if (response is { Success: true, Data: not null })
+            {
+                return response.Data;
+            }
+
+            return new DiagnosticsExportResultDto(false, null, response?.ErrorMessage ?? "Diagnostics export failed.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new DiagnosticsExportResultDto(false, null, ex.Message);
+        }
+    }
+
+    private async Task<IpcResponse<TResponse>?> SendRequestAsync<TRequest, TResponse>(
+        string commandName,
+        TRequest payload,
+        CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var pipeClient = new NamedPipeClientStream(
+            ".",
+            _pipeName,
+            PipeDirection.InOut,
+            PipeOptions.Asynchronous);
+
+        await using (pipeClient.ConfigureAwait(false))
+        {
+            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            connectCts.CancelAfter(IpcConstants.ConnectTimeoutMilliseconds);
+
+            await pipeClient.ConnectAsync(connectCts.Token).ConfigureAwait(false);
+
+            using var ioCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            ioCts.CancelAfter(IpcRequestTimeout);
+
+            using var reader = new StreamReader(pipeClient, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            var writer = new StreamWriter(pipeClient, Encoding.UTF8, bufferSize: 4096, leaveOpen: true) { AutoFlush = true };
+            await using (writer.ConfigureAwait(false))
+            {
+                var envelope = IpcEnvelope.Create(commandName, payload);
+                var json = JsonSerializer.Serialize(envelope, JsonOptions);
+
+                await writer.WriteLineAsync(json.AsMemory(), ioCts.Token).ConfigureAwait(false);
+
+                var responseLine = await reader.ReadLineAsync(ioCts.Token).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(responseLine))
+                {
+                    return null;
+                }
+
+                return JsonSerializer.Deserialize<IpcResponse<TResponse>>(responseLine, JsonOptions);
+            }
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        return ValueTask.CompletedTask;
+    }
+}
