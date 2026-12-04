@@ -13,6 +13,8 @@ public sealed class UpstreamDnsForwarder : IDisposable
     private const int MaxCacheEntries = 4096;
     private const long CacheTtlMs = 60_000;
     private static readonly TimeSpan UpstreamTimeout = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan UdpFallbackPerIpTimeout = TimeSpan.FromMilliseconds(750);
+    private static readonly TimeSpan UdpFallbackTotalBudget = TimeSpan.FromMilliseconds(1800);
     private static readonly HttpRequestOptionsKey<IReadOnlyList<string>> TargetIpsOptionKey = new("HisnTargetDohIps");
 
     private sealed record CacheEntry(byte[] ResponseBytes, long ExpiresAtTick64);
@@ -145,8 +147,16 @@ public sealed class UpstreamDnsForwarder : IDisposable
         DnsEndpointConfig endpoint,
         CancellationToken cancellationToken)
     {
+        using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budgetCts.CancelAfter(UdpFallbackTotalBudget);
+
         foreach (var rawIp in endpoint.Ipv4Addresses.Concat(endpoint.Ipv6Addresses))
         {
+            if (budgetCts.IsCancellationRequested)
+            {
+                break;
+            }
+
             if (!IPAddress.TryParse(rawIp, out var ip))
             {
                 continue;
@@ -154,8 +164,8 @@ public sealed class UpstreamDnsForwarder : IDisposable
 
             try
             {
-                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeoutCts.CancelAfter(UpstreamTimeout);
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(budgetCts.Token);
+                timeoutCts.CancelAfter(UdpFallbackPerIpTimeout);
 
                 using var udpClient = new UdpClient(ip.AddressFamily);
                 var remoteEp = new IPEndPoint(ip, 53);
@@ -172,6 +182,10 @@ public sealed class UpstreamDnsForwarder : IDisposable
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (OperationCanceledException) when (budgetCts.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex)
             {

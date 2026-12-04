@@ -136,6 +136,8 @@
   <sys:String x:Key="BtnCancelUninstall">إلغاء طلب الإزالة</sys:String>
   <sys:String x:Key="UninstallRemainingFormat">مهلة الإزالة نشطة — الوقت المتبقي: {0} ساعة و {1} دقيقة</sys:String>
   <sys:String x:Key="UninstallReadyMessage">اكتملت مهلة الـ 48 ساعة. يمكنك الآن تشغيل Uninstall-Hisn.cmd أو الإزالة من إعدادات ويندوز.</sys:String>
+  <sys:String x:Key="UninstallPinRejected">يجب إدخال رمز PIN صحيح للوصي لبدء مهلة الإزالة (48 ساعة).</sys:String>
+  <sys:String x:Key="UninstallPinLockedOut">تم تجاوز عدد محاولات رمز PIN للوصي. يرجى الانتظار والمحاولة مرة أخرى.</sys:String>
   <sys:String x:Key="VersionLabel">إصدار النظام:</sys:String>
 
   <!-- System Tray -->

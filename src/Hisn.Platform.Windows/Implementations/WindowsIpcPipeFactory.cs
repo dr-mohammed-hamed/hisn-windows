@@ -42,4 +42,28 @@ public sealed class WindowsIpcPipeFactory : ISafeIpcPipeFactory
             outBufferSize: 4096,
             security);
     }
+
+    public bool IsCallerElevatedAdministrator(NamedPipeServerStream pipe)
+    {
+        ArgumentNullException.ThrowIfNull(pipe);
+
+        var isElevated = false;
+        try
+        {
+            pipe.RunAsClient(() =>
+            {
+                using var identity = WindowsIdentity.GetCurrent();
+                var principal = new WindowsPrincipal(identity);
+                var isSystem = identity.User is not null &&
+                    identity.User.IsWellKnown(WellKnownSidType.LocalSystemSid);
+                isElevated = isSystem || principal.IsInRole(WindowsBuiltInRole.Administrator);
+            });
+        }
+        catch
+        {
+            return false;
+        }
+
+        return isElevated;
+    }
 }

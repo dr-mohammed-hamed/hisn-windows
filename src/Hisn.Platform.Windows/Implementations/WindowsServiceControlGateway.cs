@@ -105,17 +105,19 @@ public sealed class WindowsServiceControlGateway : ISafeServiceControlGateway
         TaskCompletionSource tcs,
         CancellationToken cancellationToken)
     {
-        using var scm = PInvoke.OpenSCManager(null, null, ScManagerConnect);
-        if (scm.IsInvalid)
+        try
         {
-            WaitUntilCancelledFallback(tcs, cancellationToken);
-            return;
-        }
+            using var scm = PInvoke.OpenSCManager(null, null, ScManagerConnect);
+            if (scm.IsInvalid)
+            {
+                WaitBeforeRetryFallback(tcs, cancellationToken);
+                return;
+            }
 
-        using var service = PInvoke.OpenService(scm, serviceName, ServiceQueryStatus);
+            using var service = PInvoke.OpenService(scm, serviceName, ServiceQueryStatus);
         if (service.IsInvalid)
         {
-            WaitUntilCancelledFallback(tcs, cancellationToken);
+            WaitBeforeRetryFallback(tcs, cancellationToken);
             return;
         }
 
@@ -140,7 +142,7 @@ public sealed class WindowsServiceControlGateway : ISafeServiceControlGateway
         var res = PInvoke.NotifyServiceStatusChange(service, notifyMask, in notifyBuffer);
         if (res != (uint)WIN32_ERROR.NO_ERROR)
         {
-            WaitUntilCancelledFallback(tcs, cancellationToken);
+            WaitBeforeRetryFallback(tcs, cancellationToken);
             return;
         }
 
@@ -177,22 +179,37 @@ public sealed class WindowsServiceControlGateway : ISafeServiceControlGateway
             }
         }
 
-        if (cancellationToken.IsCancellationRequested)
+            if (cancellationToken.IsCancellationRequested)
+            {
+                tcs.TrySetCanceled(cancellationToken);
+            }
+            else
+            {
+                tcs.TrySetResult();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             tcs.TrySetCanceled(cancellationToken);
         }
-        else
+        catch (Exception ex)
         {
-            tcs.TrySetResult();
+            tcs.TrySetException(ex);
         }
     }
 
-    private static void WaitUntilCancelledFallback(TaskCompletionSource tcs, CancellationToken cancellationToken)
+    private static void WaitBeforeRetryFallback(TaskCompletionSource tcs, CancellationToken cancellationToken)
     {
         try
         {
-            cancellationToken.WaitHandle.WaitOne();
-            tcs.TrySetCanceled(cancellationToken);
+            if (cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)))
+            {
+                tcs.TrySetCanceled(cancellationToken);
+            }
+            else
+            {
+                tcs.TrySetResult();
+            }
         }
         catch (Exception ex)
         {

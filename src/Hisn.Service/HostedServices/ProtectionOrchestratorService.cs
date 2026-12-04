@@ -43,7 +43,7 @@ public sealed class ProtectionOrchestratorService : BackgroundService
         _logger.LogInformation("Loaded policy version {Version}, DNS Provider: {Provider}.", policy.Version, policy.FamilyDnsProvider);
 
         // 3. Apply policy across all registered shields via ProtectionEngine
-        var results = await _protectionEngine.ApplyPolicyAsync(policy, token: null, stoppingToken).ConfigureAwait(false);
+        var results = await _protectionEngine.BootstrapPolicyAsync(policy, stoppingToken).ConfigureAwait(false);
         var failed = results.Where(r => !r.Success).ToList();
 
         if (failed.Count == 0)

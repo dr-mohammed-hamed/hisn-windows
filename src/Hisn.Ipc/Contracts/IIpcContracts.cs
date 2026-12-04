@@ -49,6 +49,12 @@ public interface IIpcClient : IAsyncDisposable
         string reason,
         CancellationToken cancellationToken = default);
 
+    Task<UninstallStatusDto?> RequestUninstallAsync(
+        string reason,
+        string? pin,
+        CancellationToken cancellationToken = default) =>
+        RequestUninstallAsync(reason, cancellationToken);
+
     Task<UninstallStatusDto?> CancelUninstallAsync(CancellationToken cancellationToken = default);
 }
 

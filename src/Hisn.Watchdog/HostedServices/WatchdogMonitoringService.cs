@@ -63,8 +63,27 @@ public sealed class WatchdogMonitoringService : BackgroundService
                     }
                 }
 
-                // Heartbeat interval: 15 seconds
-                await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken).ConfigureAwait(false);
+                // Event-driven SCM wait raced against 15-second heartbeat interval
+                using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                var scmTask = _serviceControlGateway.WaitForServiceStateChangeAsync(IpcConstants.ProtectionServiceName, waitCts.Token);
+                var heartbeatTask = Task.Delay(TimeSpan.FromSeconds(15), waitCts.Token);
+                var completed = await Task.WhenAny(scmTask, heartbeatTask).ConfigureAwait(false);
+                await waitCts.CancelAsync().ConfigureAwait(false);
+
+                try
+                {
+                    await scmTask.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (waitCts.IsCancellationRequested)
+                {
+                    // Expected when heartbeatTask won the race or service is stopping
+                }
+
+                // If SCM signaled a stop/delete event directly, recover immediately on this iteration
+                if (completed == scmTask && scmTask.IsCompletedSuccessfully && !stoppingToken.IsCancellationRequested)
+                {
+                    await TryRecoverProtectionServiceAsync(stoppingToken).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

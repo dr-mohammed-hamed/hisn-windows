@@ -136,6 +136,8 @@
   <sys:String x:Key="BtnCancelUninstall">Cancel Uninstall Request</sys:String>
   <sys:String x:Key="UninstallRemainingFormat">Uninstall delay active — remaining time: {0}h {1}m</sys:String>
   <sys:String x:Key="UninstallReadyMessage">48-hour wait completed. You may now run Uninstall-Hisn.cmd or uninstall from Windows Settings.</sys:String>
+  <sys:String x:Key="UninstallPinRejected">Valid Guardian PIN is required to start the 48-hour uninstall timer.</sys:String>
+  <sys:String x:Key="UninstallPinLockedOut">Too many failed Guardian PIN attempts. Please wait and try again.</sys:String>
   <sys:String x:Key="VersionLabel">System Version:</sys:String>
 
   <!-- System Tray -->

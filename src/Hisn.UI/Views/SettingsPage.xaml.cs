@@ -15,6 +15,7 @@ public partial class SettingsPage : Page
             CurrentPinBox.Clear();
             NewPinBox.Clear();
             PausePinBox.Clear();
+            UninstallPinBox.Clear();
         }
 
         Loaded += (_, _) =>
@@ -49,6 +50,14 @@ public partial class SettingsPage : Page
         if (DataContext is SettingsViewModel vm && sender is PasswordBox box)
         {
             vm.PausePinInput = box.Password;
+        }
+    }
+
+    private void OnUninstallPinChanged(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is SettingsViewModel vm && sender is PasswordBox box)
+        {
+            vm.UninstallPinInput = box.Password;
         }
     }
 }

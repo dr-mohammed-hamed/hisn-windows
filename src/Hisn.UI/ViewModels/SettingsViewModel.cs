@@ -71,6 +71,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string _uninstallStatusMessage = string.Empty;
 
     [ObservableProperty]
+    private string _uninstallPinInput = string.Empty;
+
+    [ObservableProperty]
+    private string _uninstallActionError = string.Empty;
+
+    [ObservableProperty]
     private bool _isBusy;
 
     public ObservableCollection<CooldownOption> CooldownOptions { get; } = [];
@@ -310,11 +316,23 @@ public sealed partial class SettingsViewModel : ObservableObject
     private async Task RequestUninstallAsync(CancellationToken cancellationToken)
     {
         IsBusy = true;
+        UninstallActionError = string.Empty;
         try
         {
+            var pin = string.IsNullOrWhiteSpace(UninstallPinInput) ? null : UninstallPinInput.Trim();
             _lastUninstallStatus = await _ipcClient
-                .RequestUninstallAsync("User requested uninstall from Hisn Settings", cancellationToken)
+                .RequestUninstallAsync("User requested uninstall from Hisn Settings", pin, cancellationToken)
                 .ConfigureAwait(true);
+            UninstallPinInput = string.Empty;
+            PinInputsCleared?.Invoke(this, EventArgs.Empty);
+
+            if (_lastUninstallStatus?.ErrorCode is "InvalidPin" or "PinLockedOut")
+            {
+                UninstallActionError = _lastUninstallStatus.ErrorCode == "PinLockedOut"
+                    ? _localizationService.GetString("UninstallPinLockedOut")
+                    : _localizationService.GetString("UninstallPinRejected");
+            }
+
             RenderUninstallStatus();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

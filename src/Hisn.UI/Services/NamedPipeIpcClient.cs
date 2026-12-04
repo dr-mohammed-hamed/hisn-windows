@@ -317,15 +317,21 @@ public sealed class NamedPipeIpcClient : IIpcClient
         }
     }
 
+    public Task<UninstallStatusDto?> RequestUninstallAsync(
+        string reason,
+        CancellationToken cancellationToken = default) =>
+        RequestUninstallAsync(reason, pin: null, cancellationToken);
+
     public async Task<UninstallStatusDto?> RequestUninstallAsync(
         string reason,
+        string? pin,
         CancellationToken cancellationToken = default)
     {
         try
         {
             var response = await SendRequestAsync<RequestUninstallRequest, UninstallStatusDto>(
                 IpcConstants.CommandRequestUninstall,
-                new RequestUninstallRequest(string.IsNullOrWhiteSpace(reason) ? "User requested uninstall" : reason.Trim()),
+                new RequestUninstallRequest(string.IsNullOrWhiteSpace(reason) ? "User requested uninstall" : reason.Trim(), pin),
                 cancellationToken).ConfigureAwait(false);
 
             return response is { Success: true } ? response.Data : null;

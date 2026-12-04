@@ -17,4 +17,7 @@ public interface IProtectionTransitionGuard
     ProtectionTransitionToken IssueSignedToken(string initiator, string reason, TimeSpan validity);
 
     bool ValidateTransitionToken(ProtectionTransitionToken token, DateTimeOffset currentTimeUtc);
+
+    bool TryConsumeTransitionToken(ProtectionTransitionToken token, DateTimeOffset currentTimeUtc) =>
+        ValidateTransitionToken(token, currentTimeUtc);
 }

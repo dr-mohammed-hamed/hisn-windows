@@ -112,6 +112,72 @@ public sealed class TransitionGuardAndEngineTests
         Assert.Equal(1, shield.RollbackCount);
     }
 
+    [Fact]
+    public async Task BootstrapPolicyAsync_AppliesPersistedPolicyWeakerThanDefault_WithoutToken_AndRejectsSecondCall()
+    {
+        var guard = new DefaultProtectionTransitionGuard(secretKey: CreateTestKey());
+        var recorder = new SpyBlackBoxRecorder();
+        var shield = new SpyProtectionShield();
+        using var engine = new ProtectionEngine([shield], guard, recorder, initialPolicy: null);
+
+        var persistedPolicy = DevicePolicyBundle.Default with
+        {
+            CustomAllowlist = ["example.com"],
+            YouTubeRestrictedLevel = YouTubeRestrictedLevel.Moderate,
+            DnsProtectionMode = DnsProtectionMode.FamilyEnforced
+        };
+
+        var results = await engine.BootstrapPolicyAsync(persistedPolicy);
+
+        Assert.Single(results);
+        Assert.True(results[0].Success);
+        Assert.Equal(1, shield.ApplyCount);
+        Assert.Empty(recorder.TamperEvents);
+        Assert.Contains("example.com", engine.CurrentPolicy.CustomAllowlist);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => engine.BootstrapPolicyAsync(persistedPolicy));
+
+        var furtherWeakened = persistedPolicy with { DnsProtectionMode = DnsProtectionMode.Off };
+        var rejected = await engine.ApplyPolicyAsync(furtherWeakened, token: null);
+        Assert.Single(rejected);
+        Assert.False(rejected[0].Success);
+        Assert.Equal("TransitionTokenRequired", rejected[0].ErrorCode);
+    }
+
+    [Fact]
+    public void TransitionGuard_TryConsumeTransitionToken_RejectsReplayOfSameToken()
+    {
+        var guard = new DefaultProtectionTransitionGuard(secretKey: CreateTestKey());
+        var token = guard.IssueSignedToken("Guardian", "Single-use test", TimeSpan.FromMinutes(5));
+        var now = DateTimeOffset.UtcNow;
+
+        Assert.True(guard.TryConsumeTransitionToken(token, now));
+        Assert.False(guard.TryConsumeTransitionToken(token, now));
+        Assert.False(guard.ValidateTransitionToken(token, now));
+    }
+
+    [Fact]
+    public async Task ProtectionEngine_RejectsReplayedToken_AcrossApplyAndRollback()
+    {
+        var guard = new DefaultProtectionTransitionGuard(secretKey: CreateTestKey());
+        var recorder = new SpyBlackBoxRecorder();
+        var shield = new SpyProtectionShield();
+        using var engine = new ProtectionEngine([shield], guard, recorder, DevicePolicyBundle.Default);
+
+        var token = guard.IssueSignedToken("Guardian", "Temporary weaken", TimeSpan.FromMinutes(5));
+        var weakened = DevicePolicyBundle.Default with { DnsProtectionMode = DnsProtectionMode.Off };
+
+        var firstApply = await engine.ApplyPolicyAsync(weakened, token);
+        Assert.Single(firstApply);
+        Assert.True(firstApply[0].Success);
+
+        var replayedRollback = await engine.RollbackAllAsync(token);
+        Assert.Single(replayedRollback);
+        Assert.False(replayedRollback[0].Success);
+        Assert.Equal(0, shield.RollbackCount);
+        Assert.Single(recorder.TamperEvents);
+    }
+
     private sealed class SpyBlackBoxRecorder : IBlackBoxRecorder
     {
         public List<DiagnosticEvent> TamperEvents { get; } = [];

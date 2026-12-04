@@ -116,6 +116,18 @@
             </ui:TextBlock.Style>
           </ui:TextBlock>
 
+          <StackPanel Visibility="{Binding CanRequestUninstall, Converter={StaticResource BoolToVisibility}}">
+            <StackPanel Visibility="{Binding HasPin, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,8">
+              <ui:TextBlock Text="{DynamicResource GuardianPinForPauseLabel}" Margin="0,0,0,4" />
+              <PasswordBox x:Name="UninstallPinBox" Width="260" HorizontalAlignment="Left" FlowDirection="LeftToRight" PasswordChanged="OnUninstallPinChanged" />
+            </StackPanel>
+          </StackPanel>
+
+          <ui:TextBlock Text="{Binding UninstallActionError}"
+                        Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                        TextWrapping="Wrap"
+                        Margin="0,0,0,8" />
+
           <StackPanel Orientation="Horizontal">
             <ui:Button Command="{Binding RequestUninstallCommand}"
                        Content="{DynamicResource BtnRequestUninstall}"

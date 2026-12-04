@@ -169,7 +169,7 @@ public sealed class NamedPipeServerHost : BackgroundService
                         return;
                     }
 
-                    var responseJson = await RouteCommandAsync(requestLine, requestCts.Token).ConfigureAwait(false);
+                    var responseJson = await RouteCommandAsync(pipe, requestLine, requestCts.Token).ConfigureAwait(false);
                     await writer.WriteLineAsync(responseJson.AsMemory(), requestCts.Token).ConfigureAwait(false);
                 }
             }
@@ -220,7 +220,7 @@ public sealed class NamedPipeServerHost : BackgroundService
         }
     }
 
-    private async Task<string> RouteCommandAsync(string requestLine, CancellationToken cancellationToken)
+    private async Task<string> RouteCommandAsync(NamedPipeServerStream pipe, string requestLine, CancellationToken cancellationToken)
     {
         IpcEnvelope<JsonElement>? envelope;
         try
@@ -400,7 +400,10 @@ public sealed class NamedPipeServerHost : BackgroundService
                 }
 
                 var req = envelope.Payload.Deserialize<RequestUninstallRequest>(JsonOptions);
-                var result = await _guardianLockService.RequestUninstallAsync(req?.Reason ?? "User requested uninstall", cancellationToken).ConfigureAwait(false);
+                var result = await _guardianLockService.RequestUninstallAsync(
+                    req?.Reason ?? "User requested uninstall",
+                    req?.Pin,
+                    cancellationToken).ConfigureAwait(false);
                 return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
             }
 
@@ -423,6 +426,19 @@ public sealed class NamedPipeServerHost : BackgroundService
                 {
                     return JsonSerializer.Serialize(
                         IpcResponse.Fail<UnlockTokenResultDto>(envelope.CorrelationId, "Uninstall preparation services are not configured."),
+                        JsonOptions);
+                }
+
+                if (!_pipeFactory.IsCallerElevatedAdministrator(pipe))
+                {
+                    await _recorder.RecordTamperAttemptAsync(
+                        "NamedPipeServerHost",
+                        "Rejected CommandPrepareUninstall from non-elevated IPC client.",
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(
+                            envelope.CorrelationId,
+                            new UnlockTokenResultDto(false, "AdminRequired", "Administrator privileges are required to prepare uninstall.", null, 0)),
                         JsonOptions);
                 }
 

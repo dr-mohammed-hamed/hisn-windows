@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Hisn.Core.Contracts;
@@ -9,6 +10,7 @@ namespace Hisn.Service.Services;
 public sealed class DefaultProtectionTransitionGuard : IProtectionTransitionGuard
 {
     private readonly object _syncRoot = new();
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> _consumedTokens = new();
     private readonly byte[] _secretKey;
     private readonly long _anchorTick64;
     private readonly DateTimeOffset _anchorUtc;
@@ -92,6 +94,11 @@ public sealed class DefaultProtectionTransitionGuard : IProtectionTransitionGuar
     {
         ArgumentNullException.ThrowIfNull(token);
 
+        if (_consumedTokens.ContainsKey(token.TokenId))
+        {
+            return false;
+        }
+
         var monotonicNowUtc = GetMonotonicUtcNow();
         var effectiveNowUtc = currentTimeUtc > monotonicNowUtc ? currentTimeUtc : monotonicNowUtc;
 
@@ -113,6 +120,33 @@ public sealed class DefaultProtectionTransitionGuard : IProtectionTransitionGuar
         HMACSHA256.HashData(_secretKey, Encoding.UTF8.GetBytes(payload), expectedSignature);
 
         return CryptographicOperations.FixedTimeEquals(providedSignature, expectedSignature);
+    }
+
+    public bool TryConsumeTransitionToken(ProtectionTransitionToken token, DateTimeOffset currentTimeUtc)
+    {
+        if (!ValidateTransitionToken(token, currentTimeUtc))
+        {
+            return false;
+        }
+
+        PruneExpiredConsumedTokens(currentTimeUtc);
+        return _consumedTokens.TryAdd(token.TokenId, token.ExpiresAtUtc);
+    }
+
+    private void PruneExpiredConsumedTokens(DateTimeOffset nowUtc)
+    {
+        if (_consumedTokens.Count < 64)
+        {
+            return;
+        }
+
+        foreach (var entry in _consumedTokens)
+        {
+            if (entry.Value <= nowUtc)
+            {
+                _consumedTokens.TryRemove(entry.Key, out _);
+            }
+        }
     }
 
     private DateTimeOffset GetMonotonicUtcNow()

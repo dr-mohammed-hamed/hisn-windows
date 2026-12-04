@@ -45,7 +45,8 @@
                                TargetPageType="{x:Type views:AppManagementPage}" />
         <ui:NavigationViewItem Content="{DynamicResource NavAccountability}"
                                Icon="{ui:SymbolIcon People24}"
-                               TargetPageType="{x:Type views:AccountabilityPage}" />
+                               TargetPageType="{x:Type views:AccountabilityPage}"
+                               Visibility="Collapsed" />
       </ui:NavigationView.MenuItems>
 
       <ui:NavigationView.FooterMenuItems>

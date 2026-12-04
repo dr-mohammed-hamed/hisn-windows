@@ -305,7 +305,10 @@ public sealed class GuardianLockService : IDisposable
         }
     }
 
-    public async Task<UninstallStatusDto> RequestUninstallAsync(string reason, CancellationToken ct = default)
+    public Task<UninstallStatusDto> RequestUninstallAsync(string reason, CancellationToken ct = default) =>
+        RequestUninstallAsync(reason, pin: null, ct);
+
+    public async Task<UninstallStatusDto> RequestUninstallAsync(string reason, string? pin, CancellationToken ct = default)
     {
         await _stateLock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -317,6 +320,42 @@ public sealed class GuardianLockService : IDisposable
             if (existing is not null)
             {
                 return BuildUninstallStatus(existing, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
+            }
+
+            var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
+            if (settings.HasPin)
+            {
+                var nowUptimeMs = Environment.TickCount64;
+                var lockoutSeconds = GetRemainingPinLockoutSeconds(settings, nowUtc, nowUptimeMs);
+                if (lockoutSeconds > 0)
+                {
+                    return BuildUninstallStatus(null, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime) with
+                    {
+                        ErrorCode = "PinLockedOut",
+                        ErrorMessage = $"Too many failed Guardian PIN attempts. Try again in {lockoutSeconds}s."
+                    };
+                }
+
+                if (!VerifyPin(pin, settings.PinHashBase64, settings.PinSaltBase64))
+                {
+                    await RecordFailedPinAttemptAsync(settings, nowUtc, nowUptimeMs, ct).ConfigureAwait(false);
+                    await _recorder.RecordTamperAttemptAsync(
+                        "GuardianLockService",
+                        "Rejected unauthorized uninstall request due to missing or invalid Guardian PIN.",
+                        cancellationToken: ct).ConfigureAwait(false);
+                    return BuildUninstallStatus(null, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime) with
+                    {
+                        ErrorCode = "InvalidPin",
+                        ErrorMessage = "Valid Guardian PIN is required to start the 48-hour uninstall timer."
+                    };
+                }
+
+                if (settings.FailedPinAttempts > 0 || settings.PinLockoutUntilUtc is not null)
+                {
+                    await _authRepository.SaveLockSettingsAsync(
+                        settings with { FailedPinAttempts = 0, PinLockoutUntilUtc = null, PinLockoutUntilUptimeMs = 0, UpdatedAtUtc = nowUtc },
+                        ct).ConfigureAwait(false);
+                }
             }
 
             var safeReason = string.IsNullOrWhiteSpace(reason) ? "User requested uninstall" : reason.Trim();

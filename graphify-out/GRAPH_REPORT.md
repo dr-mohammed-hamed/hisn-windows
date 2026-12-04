@@ -1,30 +1,30 @@
 # Graph Report - hisn_pc  (2026-12-04)
 
 ## Corpus Check
-- 371 files · ~417,727 words
+- 371 files · ~419,750 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 15 file(s) not represented in the graph (top: (none) 8, .toml 2, .props 2)
 
 ## Summary
-- 5958 nodes · 13516 edges · 312 communities (265 shown, 47 thin omitted)
-- Extraction: 92% EXTRACTED · 8% INFERRED · 0% AMBIGUOUS · INFERRED: 1081 edges (avg confidence: 0.8)
+- 5977 nodes · 13768 edges · 304 communities (252 shown, 52 thin omitted)
+- Extraction: 92% EXTRACTED · 8% INFERRED · 0% AMBIGUOUS · INFERRED: 1147 edges (avg confidence: 0.82)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `c9aaf218`
+- Built from commit: `da400c26`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - live-browser.js
 - checks.mjs
-- CancellationToken
+- Task
 - index.mjs
 - setLiveState
 - resumeSession
 - SelfControlViewModel
 - modern-screenshot.umd.js
-- ILogger
+- IDisposable
 - manual-apply.mjs
 - design-system.mjs
 - live-commit-manual-edits.mjs
@@ -34,7 +34,7 @@
 - impeccable-config.mjs
 - svelte-component.mjs
 - detect-antipatterns-browser.js
-- SelfControlViewModel
+- LocalizationService.GetString
 - hook-admin.mjs
 - SQLite Database Expert
 - detect-antipatterns.mjs
@@ -59,17 +59,17 @@
 - live-poll.mjs
 - live-manual-edit-evidence.mjs
 - speckit-analyze/SKILL.md
-- Fact
+- SqliteSchemaMigrator
 - compact_packer.py
 - document.md
 - handleManualEditActivity
 - live-inject.mjs
 - WpfStaTestFixture
 - onboard.md
-- Fact
+- ProtectionEngine
 - DnsEndpointConfig
 - UX Writing
-- MainViewModel
+- HomeViewModel
 - WindowsNetworkGateway
 - steps
 - engine.ts
@@ -78,7 +78,7 @@
 - context.mjs
 - parseAnyColor
 - captureElementToBlob
-- SystemAdapterDnsEngine
+- SystemAdapterDnsEngine.ActivateDnsProtectionAsync
 - SQLite Security Examples
 - steps
 - Polish Systematically
@@ -87,13 +87,13 @@
 - with
 - Delight Techniques
 - detect-text.mjs
-- NamedPipeServerHost.RouteCommandAsync
+- UninstallDelayAndHardeningTests
 - SQLite Advanced Patterns
-- LocalDnsProxyServer
+- Codex: Visual Direction & Asset Production
 - Phase2Tests.cs
 - engine.ts
 - AI Failure Modes — the unique value of this skill
-- ref_node_fs
+- DependencyInjectionNavigationViewPageProvider
 - UiFlowDirectionGuardrailTests.cs
 - clean-code-guard
 - Interaction Design
@@ -107,7 +107,7 @@
 - Typography
 - Multi-Agent Reviewers (نظام المراجعة والتدقيق متعدد الوكلاء لحِصْن ويندوز)
 - Execution Steps
-- WindowsWfpGateway.IsOwnedByHisnFilter
+- Fact
 - README.md
 - render.ts
 - SOLID — the five principles
@@ -132,7 +132,7 @@
 - ADHD
 - Formatting
 - Review-Mode Checklist
-- context-signals.mjs
+- DateTimeOffset
 - scheduleLazyVisualContrast
 - collectBrowserFindings
 - normalizeIgnoreValueEntries
@@ -165,7 +165,7 @@
 - Per-problem verdicts
 - Meaningful names
 - ⚡ Execution Instructions for the Agent
-- Hisn.Core.Models
+- Hisn.Data.Repositories
 - WindowsPlatformTamperMonitor
 - palette.mjs
 - Generate Combined Critique Report
@@ -186,8 +186,8 @@
 - AppRowViewModel
 - Install
 - When to use ADHD (and when not to)
-- UpstreamDnsForwarder
-- craft.md
+- LocalDnsProxyServer
+- Craft Flow
 - Persona-Based Design Testing
 - IWindowsTeardownManager
 - Init Flow
@@ -205,7 +205,7 @@
 - IOtaUpdater.DownloadUpdatePackageAsync
 - Cognitive Load Assessment
 - steps
-- HomeViewModel
+- hisn_core_models
 - Generate Report
 - 🚀 مهارة التشغيل والتحديث الذكي للبيئة المعزولة (`run` / `/run`)
 - speckit-clarify/SKILL.md
@@ -230,14 +230,14 @@
 - Test Guard — PHP / PHPUnit / Pest Patterns
 - Test Guard — Python / pytest Patterns
 - Hisn.sln
-- Color & Contrast
+- applyDeferredSvelteComponentAccepts
 - sveltekit-adapter.mjs
 - Evals
 - caveman/SKILL.md
 - interface
 - 🌐 Universal Compact Code Packer - Multi-Stack Technical Reference
 - interface
-- حِصْن للويندوز (Hisn for Windows)
+- IWindowsTeardownManager
 - acceptedDomAlreadyClean
 - WPF-UI & Windows 11 Fluent Design Standards for Hisn Windows
 - enableInlineEdit
@@ -248,90 +248,74 @@
 - Heuristics Scoring Guide
 - writeAuditLog
 - interface
+- HisnServiceMetadata
 - Page
 - Accidental Data Loss Prevention
-- Fact
+- FakeAppIpcClient
 - CLAUDE.md
 - Verify-Protection.ps1
 - Strings.ar.xaml
 - Strings.en.xaml
 - feature_request.yml
-- event-validation.mjs
 - App
-- AppSignatureInfo
-- SettingsViewModel
+- Page
 - UiFlowDirectionGuardrailTests.MainWindow_InitialArabicStartupAndLanguageSwitching_KeepsPagesAlignedWithLanguageFlowDirection
 - AppSignatureInfo
 - Hisn.UI.csproj
 - MainWindow
 - Contributor Covenant Code of Conduct
-- DevicePolicyBundle.cs
-- llm.ts
 - critique-storage.mjs
 - ProtectionTransitionToken
 - LocalDnsProxyServer.ProcessQueryPacketAsync
 - IPAddress
-- AppFirewallConfig
+- AppSignatureInfo
 - ISafeIpcPipeFactory.CreateServerPipe
 - WindowsAppSignatureVerifier
-- WindowsServiceControlGateway
 - Hisn for Windows («حِصْن»)
 - Guid
-- List
-- pin.mjs
+- Extract Flow
+- ref_node_fs
 - 🏛️ الباب الأول: المبادئ الحاكمة غير القابلة للتفاوض (Immutable Core Laws)
 - Contributor License Agreement (CLA) — Hisn for Windows
 - Contributing to Hisn for Windows («حِصْن»)
 - ISafeProcessGuardGateway.GetRunningProcesses
 - Responsible Disclosure Policy
 - ServiceRecoveryOutcome
-- Responsive Design
-- Craft Flow
 - live.mjs
-- Technical Implementation
-- DnsWireCodec.TryParseQuestion
-- Amplify the Design
-- CodeRabbit Audit Pipeline Details for Hisn Windows (.NET 10)
-- $impeccable hooks
-- DiscoveredEntry
-- SingleInstanceAndLocalizationTests
-- KnownBypassEndpoints.FilterAllowedIps
+- isGeneratedFile
 - GuardianPinBox
 - animate.md
 - typeset.md
-- IPAddress
-- HISN WINDOWS — AI AGENT CONSTITUTION & RULES (`AGENTS.md`)
-- DnsProtectionMode
 - AppFirewallDefaults
 
 ## God Nodes (most connected - your core abstractions)
-1. `AppManagementViewModel` - 65 edges
+1. `AppManagementViewModel` - 67 edges
 2. `Page` - 57 edges
-3. `DevicePolicyBundle` - 51 edges
+3. `DevicePolicyBundle` - 50 edges
 4. `Page` - 48 edges
-5. `SettingsViewModel` - 48 edges
-6. `Hisn.Core.Models` - 45 edges
-7. `Page` - 44 edges
-8. `FakeAppIpcClient` - 42 edges
-9. `Hisn.Platform.Windows.Gateways` - 42 edges
+5. `Hisn.Platform.Windows.Gateways` - 45 edges
+6. `ProtectionEngine` - 43 edges
+7. `FakeAppIpcClient` - 42 edges
+8. `Hisn.Core.Models` - 40 edges
+9. `DefaultProtectionTransitionGuard` - 38 edges
 10. `WindowsPlatformTamperMonitor` - 37 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `5. التحايل على التوقيت والتلاعب بساعة النظام (Wall-Clock Manipulation Bypass)` --references--> `ITrustedTimeProvider`  [INFERRED]
-  .agents/rules/WINDOWS_CONSTITUTION.md → src/Hisn.Core/Contracts/ITrustedTimeProvider.cs
-- `5. التلاعب بساعة النظام لتخطي الحظر (Wall-Clock Manipulation Bypass)` --references--> `ITrustedTimeProvider`  [INFERRED]
-  .specify/memory/constitution.md → src/Hisn.Core/Contracts/ITrustedTimeProvider.cs
-- `المرحلة الثالثة (Phase 3): التحصين ضد حيل المدير المحلي (Local Admin Anti-Tamper)` --references--> `ITrustedTimeProvider`  [INFERRED]
-  خريطه الوصول لاول نسخه جاهزه للنشر.md → src/Hisn.Core/Contracts/ITrustedTimeProvider.cs
-- `Phase 1: Immediate v1.0 MVP (Current Phase — Un-Bypassable Family DNS without Local Proxy)` --references--> `SystemAdapterDnsEngine`  [INFERRED]
-  HISN_WINDOWS_CONTEXT.md → src/Hisn.Service/Strategies/SystemAdapterDnsEngine.cs
-- `Phase 3: Zero-Allocation Local DNS Proxy, Curfew & Waqfa 2.0` --references--> `IDnsProtectionStrategy`  [INFERRED]
-  HISN_WINDOWS_CONTEXT.md → src/Hisn.Core/Contracts/IDnsProtectionStrategy.cs
+- `🏛️ الباب الأول: القوانين المعمارية الحديدية العشرة (The 10 Iron Architectural Rules)` --references--> `IWindowsTeardownManager`  [INFERRED]
+  .agents/rules/WINDOWS_CONSTITUTION.md → src/Hisn.Platform.Windows/Gateways/IWindowsTeardownManager.cs
+- `1. Safe Windows Filtering Platform (WFP) Checks` --references--> `IWindowsTeardownManager`  [INFERRED]
+  .agents/skills/coderabbit-guard/references/csharp-windows-checks.md → src/Hisn.Platform.Windows/Gateways/IWindowsTeardownManager.cs
+- `Workflow` --references--> `IWindowsTeardownManager`  [INFERRED]
+  .agents/skills/coderabbit-guard/SKILL.md → src/Hisn.Platform.Windows/Gateways/IWindowsTeardownManager.cs
+- `B. Exception Propagation & Native Handle Cleanup Audit` --references--> `IWindowsTeardownManager`  [INFERRED]
+  .agents/skills/deep-analysis/SKILL.md → src/Hisn.Platform.Windows/Gateways/IWindowsTeardownManager.cs
+- `Phase 2: Subagent 2 (Lead Neutral CodeRabbit Guard Auditor)` --references--> `IWindowsTeardownManager`  [INFERRED]
+  .agents/skills/multi-agent-orchestrator/SKILL.md → src/Hisn.Platform.Windows/Gateways/IWindowsTeardownManager.cs
 
 ## Import Cycles
 - None detected.
 
-## Communities (312 total, 47 thin omitted)
+## Communities (304 total, 52 thin omitted)
 
 ### Community 0 - "live-browser.js"
 Cohesion: 0.03
@@ -339,11 +323,11 @@ Nodes (130): addManualContextText(), applyGlobalBarLabelState(), applyPlaceholde
 
 ### Community 1 - "checks.mjs"
 Cohesion: 0.04
-Nodes (84): parseStaticColor(), borderColorsFromStyle(), borderWidthsFromStyle(), checkBorders(), checkClippedOverflow(), checkCreamPalette(), checkElementBorders(), checkElementBordersDOM() (+76 more)
+Nodes (84): borderColorsFromStyle(), borderWidthsFromStyle(), checkBorders(), checkClippedOverflow(), checkCreamPalette(), checkElementBorders(), checkElementBordersDOM(), checkElementClippedOverflow() (+76 more)
 
-### Community 2 - "CancellationToken"
-Cohesion: 0.05
-Nodes (25): IOtaIntegrityVerifier, IDnsProtectionStrategy, StrategyName, IProtectionShield, Name, NetworkShieldConfig, Default, ShieldResult (+17 more)
+### Community 2 - "Task"
+Cohesion: 0.04
+Nodes (21): IOtaIntegrityVerifier, NetworkShieldConfig, Default, ShieldResult, IIpcServer, ISafeAppFirewallWfpGateway, ISafeBrowserPolicyGateway, ISafeNetworkGateway (+13 more)
 
 ### Community 3 - "index.mjs"
 Cohesion: 0.06
@@ -365,21 +349,21 @@ Nodes (30): SelfControlViewModel, AddAllowedDomainCommand, AddBlockedDomainComma
 Cohesion: 0.09
 Nodes (53): ae(), be(), bt(), Ce(), Ct(), de(), dt(), _e() (+45 more)
 
-### Community 8 - "ILogger"
-Cohesion: 0.12
-Nodes (11): DiagnosticEvent, DiagnosticSeverity, CriticalTamper, Error, Info, Warning, IDiagnosticRepository, SqliteDiagnosticRepository (+3 more)
+### Community 8 - "IDisposable"
+Cohesion: 0.16
+Nodes (11): HealTrigger, All, BrowserPolicies, NetworkAdapters, None, ProcessGuard, WfpFilters, IPlatformTamperMonitor (+3 more)
 
 ### Community 9 - "manual-apply.mjs"
-Cohesion: 0.08
-Nodes (53): addOpToManualApplyChunk(), APPLY_EVENT_HARD_TIMEOUT_MS, APPLY_EVENT_SOFT_DEADLINE_MS, buildManualApplyAgentAction(), clearManualApplyTransaction(), collectManualApplyFiles(), compactManualApplyBatch(), compactManualApplyCandidates() (+45 more)
+Cohesion: 0.09
+Nodes (49): addOpToManualApplyChunk(), APPLY_EVENT_HARD_TIMEOUT_MS, APPLY_EVENT_SOFT_DEADLINE_MS, buildManualApplyAgentAction(), clearManualApplyTransaction(), collectManualApplyFiles(), compactManualApplyBatch(), compactManualApplyCandidates() (+41 more)
 
 ### Community 10 - "design-system.mjs"
 Cohesion: 0.09
-Nodes (52): addColorObject(), addDesignColor(), addRoundedScale(), addRoundedToken(), addSidecarColors(), addSidecarRadii(), addTypographyFonts(), canonicalDesignFindingKey() (+44 more)
+Nodes (51): addColorObject(), addDesignColor(), addRoundedScale(), addRoundedToken(), addSidecarColors(), addSidecarRadii(), addTypographyFonts(), canonicalDesignFindingKey() (+43 more)
 
 ### Community 11 - "live-commit-manual-edits.mjs"
-Cohesion: 0.11
-Nodes (48): allEntryIds(), argVal(), buildRepairBatch(), candidatesForEntry(), changedFilesSinceSnapshot(), clearAppliedEntries(), collectApplyOwnedFiles(), collectRollbackFiles() (+40 more)
+Cohesion: 0.10
+Nodes (49): allEntryIds(), argVal(), buildRepairBatch(), candidatesForEntry(), changedFilesSinceSnapshot(), clearAppliedEntries(), collectApplyOwnedFiles(), collectRollbackFiles() (+41 more)
 
 ### Community 12 - "el"
 Cohesion: 0.08
@@ -398,16 +382,16 @@ Cohesion: 0.10
 Nodes (47): applyDetectionConfigSource(), clampByte(), cleanIgnoreValueDisplay(), cloneDetectionConfig(), cloneRawDetectionConfig(), colorIgnoreKey(), DEFAULT_DETECTION_CONFIG, DETECTOR_CONFIG_KEYS (+39 more)
 
 ### Community 16 - "svelte-component.mjs"
-Cohesion: 0.09
-Nodes (47): applyLegacyDeferredAcceptsOnStartup(), appendCssToSvelteStyle(), appendSanitizedCssRule(), applyDeferredSvelteComponentAccepts(), bakeParamValuesInCss(), buildInsertVariantStub(), buildPropContract(), buildPropsScript() (+39 more)
+Cohesion: 0.11
+Nodes (40): appendCssToSvelteStyle(), appendSanitizedCssRule(), bakeParamValuesInCss(), buildInsertVariantStub(), buildPropContract(), buildPropsScript(), buildVariantStub(), componentSessionDir() (+32 more)
 
 ### Community 17 - "detect-antipatterns-browser.js"
 Cohesion: 0.07
 Nodes (40): checkBorders(), checkClippedOverflow(), checkElementBorders(), checkElementBordersDOM(), checkElementClippedOverflow(), checkElementClippedOverflowDOM(), checkElementItalicSerif(), checkElementItalicSerifDOM() (+32 more)
 
-### Community 18 - "SelfControlViewModel"
-Cohesion: 0.13
-Nodes (7): DnsProviderOption, SelfControlViewModel, AllowedDomains, BlockedDomains, DnsProviders, YouTubeLevels, YouTubeLevelOption
+### Community 18 - "LocalizationService.GetString"
+Cohesion: 0.07
+Nodes (17): LocalizationService, CurrentLanguage, SupportedLanguage, Arabic, English, AccountabilityViewModel, MainViewModel, DnsProviderOption (+9 more)
 
 ### Community 19 - "hook-admin.mjs"
 Cohesion: 0.14
@@ -418,32 +402,32 @@ Cohesion: 0.05
 Nodes (39): 0. Mandatory Reading Protocol, 13. Pre-Implementation Checklist, 14. Summary, 1. Overview, 2.1 Security-First Database Operations, 2.2 Data Integrity Principles, 2. Core Responsibilities, 3.1 Version Recommendations (+31 more)
 
 ### Community 21 - "detect-antipatterns.mjs"
-Cohesion: 0.08
-Nodes (34): candidates, detectorPath, __dirname, confirm(), detectCli(), formatFindings(), handleStdin(), printUsage() (+26 more)
+Cohesion: 0.09
+Nodes (32): confirm(), detectCli(), formatFindings(), handleStdin(), printUsage(), createBrowserDetector(), buildImportGraph(), detectFrameworkConfig() (+24 more)
 
 ### Community 22 - "initPageChat"
 Cohesion: 0.11
 Nodes (36): armPageChatForTyping(), buildSteerProcessingDots(), clearSteerAwaitTimer(), collapsePageChat(), expandPageChat(), finishVoiceSession(), focusPageChatInput(), initPageChat() (+28 more)
 
 ### Community 23 - "live-wrap.mjs"
-Cohesion: 0.13
-Nodes (35): argVal(), buildInsertWrapperLines(), computeInsertLine(), INSERT_POSITIONS, insertCli(), isInsertPosition(), resolveElementMatch(), buildSvelteComponentCssAuthoring() (+27 more)
+Cohesion: 0.14
+Nodes (34): argVal(), buildInsertWrapperLines(), computeInsertLine(), INSERT_POSITIONS, insertCli(), isInsertPosition(), resolveElementMatch(), buildSvelteComponentCssAuthoring() (+26 more)
 
 ### Community 24 - "hook-before-edit.mjs"
 Cohesion: 0.12
 Nodes (35): allow(), bumpCursorDenial(), deny(), done(), escapeRegExp(), findingSignature(), firstMatch(), firstString() (+27 more)
 
 ### Community 25 - "package.json"
-Cohesion: 0.08
-Nodes (27): author, bin, adhd, bugs, url, description, devDependencies, tsx@^4.19.0 (+19 more)
+Cohesion: 0.07
+Nodes (34): author, bin, adhd, bugs, url, dependencies, @anthropic-ai/claude-agent-sdk@^0.1.0, p-limit@^5.0.0 (+26 more)
 
 ### Community 26 - "design-parser.mjs"
 Cohesion: 0.15
 Nodes (33): buildColor(), CANONICAL_SECTIONS, collectBullets(), collectColorValues(), collectParagraphs(), detectFormat(), extractColors(), extractComponents() (+25 more)
 
 ### Community 27 - "BrowserShieldConfig"
-Cohesion: 0.15
-Nodes (9): 7. Phase 1 Implementation Status (Real OS Enforcement & Event-Driven Self-Healing), BrowserShieldConfig, Default, YouTubeRestrictedLevel, Disabled, Moderate, Strict, KnownVpnExtensions (+1 more)
+Cohesion: 0.14
+Nodes (10): 7. Phase 1 Implementation Status (Real OS Enforcement & Event-Driven Self-Healing), BrowserShieldConfig, Default, YouTubeRestrictedLevel, Disabled, Moderate, Strict, KnownVpnExtensions (+2 more)
 
 ### Community 28 - "steps"
 Cohesion: 0.06
@@ -451,19 +435,19 @@ Nodes (33): name, permissions, runs-on, steps, strategy, build-mode, language, j
 
 ### Community 29 - "css-cascade.mjs"
 Cohesion: 0.11
-Nodes (30): applyStaticDeclaration(), buildBorderOverrideMap(), parseShorthand(), resolveVar(), buildStaticStyleMap(), collectStaticCssRules(), compareStaticPriority(), cssPropToCamel() (+22 more)
+Nodes (31): applyStaticDeclaration(), buildBorderOverrideMap(), parseShorthand(), resolveVar(), buildStaticStyleMap(), collectStaticCssRules(), compareStaticPriority(), cssPropToCamel() (+23 more)
 
 ### Community 30 - "live-accept.mjs"
-Cohesion: 0.14
-Nodes (32): acceptCli(), argVal(), buildCarbonizeReplacement(), decodeHtmlAttr(), deindentContent(), detectCommentSyntax(), escapeRegExp(), expandReplaceRange() (+24 more)
+Cohesion: 0.13
+Nodes (34): acceptCli(), argVal(), buildCarbonizeReplacement(), decodeHtmlAttr(), deindentContent(), detectCommentSyntax(), escapeRegExp(), expandReplaceRange() (+26 more)
 
 ### Community 31 - "live-copy-edit-agent.mjs"
 Cohesion: 0.13
 Nodes (31): applyMockWrites(), buildCopyEditBatchPrompt(), checkFrameworkSourceSyntax(), chooseCopyEditAgent(), COMMAND_AUTH_CACHE, commandAuthed(), commandExists(), compactBatchForPrompt() (+23 more)
 
 ### Community 32 - "Improve Copy Systematically"
-Cohesion: 0.12
-Nodes (15): Apply Clarity Principles, Assess Current Copy, Button & CTA Text, Confirmation Dialogs, Empty States, Error Messages, Form Labels & Instructions, Help Text & Tooltips (+7 more)
+Cohesion: 0.20
+Nodes (10): Button & CTA Text, Confirmation Dialogs, Empty States, Error Messages, Form Labels & Instructions, Help Text & Tooltips, Improve Copy Systematically, Loading States (+2 more)
 
 ### Community 33 - "parseRgb"
 Cohesion: 0.13
@@ -486,28 +470,28 @@ Cohesion: 0.14
 Nodes (24): CRITIQUE_DIR, firstExisting(), getDesignSidecarCandidates(), getDesignSidecarPath(), getImpeccableDir(), getLegacyLiveConfigPath(), getLegacyLiveServerPath(), getLiveAnnotationsDir() (+16 more)
 
 ### Community 38 - "manual-edits-buffer.mjs"
-Cohesion: 0.22
-Nodes (17): args, buffer, cwd, pageUrlFilter, remaining, createManualEditRoutes(), sendJson(), summarizePendingManualEditBatch() (+9 more)
+Cohesion: 0.19
+Nodes (21): args, buffer, cwd, pageUrlFilter, remaining, compactManualLogText(), summarizeManualApplyFailures(), summarizeManualDiagnostics() (+13 more)
 
 ### Community 39 - "insert-ui.mjs"
-Cohesion: 0.10
-Nodes (12): clampPlaceholderSize(), computeInsertPosition(), groupSiblingRows(), hitSiblingInsertGap(), horizontalOverlap(), insertCreateDisabledReason(), insertLineCoords(), PLACEHOLDER_DEFAULT_HEIGHT (+4 more)
+Cohesion: 0.08
+Nodes (23): FORBIDDEN_MANUAL_EDIT_TEXT_CHARS, INSERT_POSITIONS, isValidId(), isValidVariantId(), validateAnnotationFields(), validateEvent(), validateInsertGenerate(), validateManualEditEvent() (+15 more)
 
 ### Community 40 - "live-poll.mjs"
 Cohesion: 0.16
 Nodes (24): completionAckForAcceptResult(), completionTypeForAcceptResult(), augmentEventWithAcceptHandling(), buildAcceptScriptArgs(), buildPollReplyPayload(), DEFAULT_EVENT_LEASE_MS, EVENT_TYPES_NEEDING_AGENT_REPLY, fetchNextEvent() (+16 more)
 
 ### Community 41 - "live-manual-edit-evidence.mjs"
-Cohesion: 0.12
-Nodes (31): hasGeneratedHeader(), HEADER_MARKERS, isGeneratedFile(), isGitIgnored(), scanRollbackDir(), analyzeSourceHint(), buildCandidatesForOp(), buildContextHintsByRef() (+23 more)
+Cohesion: 0.15
+Nodes (26): analyzeSourceHint(), buildCandidatesForOp(), buildContextHintsByRef(), buildManualEditEvidence(), collectSearchFiles(), countOps(), decodeBasicHtml(), escapeRegExp() (+18 more)
 
 ### Community 42 - "speckit-analyze/SKILL.md"
 Cohesion: 0.08
 Nodes (25): 1. Initialize Analysis Context, 2. Load Artifacts (Progressive Disclosure), 3. Build Semantic Models, 4. Detection Passes (Token-Efficient Analysis), 5. Severity Assignment, 6. Produce Compact Analysis Report, 7. Provide Next Actions, 8. Offer Remediation (+17 more)
 
-### Community 43 - "Fact"
-Cohesion: 0.06
-Nodes (15): 8. Phase 2 Implementation Status (Friends & Family Beta-Ready), SqliteConnectionFactory, DatabasePath, SqliteSchemaMigrator, TargetVersion, GuardianLockSettings, IGuardianAuthRepository, PendingUnlockRequest (+7 more)
+### Community 43 - "SqliteSchemaMigrator"
+Cohesion: 0.04
+Nodes (25): DiagnosticEvent, DiagnosticSeverity, CriticalTamper, Error, Info, Warning, SqliteConnectionFactory, DatabasePath (+17 more)
 
 ### Community 44 - "compact_packer.py"
 Cohesion: 0.16
@@ -522,32 +506,32 @@ Cohesion: 0.18
 Nodes (25): clearStoredManualApplyState(), fetchPendingCount(), handleManualEditActivity(), hidePendingApplyDock(), manualApplyLoadingText(), manualApplyStateKey(), manualEditEventForCurrentPage(), numberOrNull() (+17 more)
 
 ### Community 47 - "live-inject.mjs"
-Cohesion: 0.14
-Nodes (25): appendOriginToDirective(), buildTagBlock(), commentClose(), commentOpen(), CONFIG_PATH, detectLineEnding(), __dirname, ensureLiveGitIgnores() (+17 more)
+Cohesion: 0.15
+Nodes (24): appendOriginToDirective(), buildTagBlock(), commentClose(), commentOpen(), CONFIG_PATH, detectLineEnding(), __dirname, ensureLiveGitIgnores() (+16 more)
 
 ### Community 48 - "WpfStaTestFixture"
-Cohesion: 0.09
-Nodes (5): DependencyInjectionNavigationViewPageProvider, SinglePageProvider, UiScrollingGuardrailTests, WpfStaTestFixture, WpfStaTestSuite
+Cohesion: 0.11
+Nodes (4): SinglePageProvider, UiScrollingGuardrailTests, WpfStaTestFixture, WpfStaTestSuite
 
 ### Community 49 - "onboard.md"
 Cohesion: 0.09
 Nodes (22): Assess Onboarding Needs, Context Over Ceremony, Contextual Help, Design Onboarding Experiences, Documentation & Help, Empty State Design, Feature Discovery & Adoption, Guided Tours & Walkthroughs (+14 more)
 
-### Community 50 - "Fact"
-Cohesion: 0.04
-Nodes (32): IProtectionTransitionGuard, IsTransitionActive, SettleWindow, ProtectionEngine, CurrentPolicy, ProtectionTransitionToken, ProtectionSelfHealService, DefaultProtectionTransitionGuard (+24 more)
+### Community 50 - "ProtectionEngine"
+Cohesion: 0.05
+Nodes (32): 11. v1.0 Stable Release Hardening, IProtectionTransitionGuard, IsTransitionActive, SettleWindow, ProtectionEngine, CurrentPolicy, ProtectionTransitionToken, DefaultProtectionTransitionGuard (+24 more)
 
 ### Community 51 - "DnsEndpointConfig"
-Cohesion: 0.13
-Nodes (12): DnsEndpointConfig, AdGuardFamily, CleanBrowsingFamily, CloudflareFamily, ControlDFamily, FamilyDnsProvider, AdGuardFamily, CleanBrowsingFamily (+4 more)
+Cohesion: 0.10
+Nodes (16): DnsEndpointConfig, AdGuardFamily, CleanBrowsingFamily, CloudflareFamily, ControlDFamily, DnsProtectionMode, Custom, FamilyEnforced (+8 more)
 
 ### Community 52 - "UX Writing"
 Cohesion: 0.12
 Nodes (16): Avoid Redundant Copy, Confirmation Dialogs: Use Sparingly, Consistency: The Terminology Problem, Don't Blame the User, Empty States Are Opportunities, Error Message Templates, Error Messages: The Formula, Form Instructions (+8 more)
 
-### Community 53 - "MainViewModel"
-Cohesion: 0.12
-Nodes (10): PairingStatus, LocalizationService, CurrentLanguage, SupportedLanguage, Arabic, English, AccountabilityViewModel, MainViewModel (+2 more)
+### Community 53 - "HomeViewModel"
+Cohesion: 0.20
+Nodes (9): ShieldState, Active, Degraded, Disabled, Error, Inactive, HomeViewModel, ShieldStatuses (+1 more)
 
 ### Community 55 - "steps"
 Cohesion: 0.10
@@ -566,8 +550,8 @@ Cohesion: 0.10
 Nodes (20): Animate complex properties, Assess What "Extraordinary" Means Here, For data-heavy interfaces, For functional UI, For performance-critical UI, For visual/marketing surfaces, Implement with Discipline, Interact with the device (+12 more)
 
 ### Community 59 - "context.mjs"
-Cohesion: 0.16
-Nodes (18): buildUpdateDirective(), cli(), compareSemver(), computeUpdateDirective(), DESIGN_NAMES, extractRegister(), FALLBACK_DIRS, fetchLatestSkillVersion() (+10 more)
+Cohesion: 0.10
+Nodes (29): buildUpdateDirective(), cli(), compareSemver(), computeUpdateDirective(), DESIGN_NAMES, extractRegister(), FALLBACK_DIRS, fetchLatestSkillVersion() (+21 more)
 
 ### Community 60 - "parseAnyColor"
 Cohesion: 0.13
@@ -577,8 +561,8 @@ Nodes (21): borderColorsFromStyle(), borderWidthsFromStyle(), browserColorsClose
 Cohesion: 0.12
 Nodes (20): averageRgb01(), captureChromeNodes(), captureElementFromRenderedAncestor(), captureElementToBlob(), compileShader(), cssColorToRgb01(), dominantRgb01(), findBackdropAncestor() (+12 more)
 
-### Community 62 - "SystemAdapterDnsEngine"
-Cohesion: 0.11
+### Community 62 - "SystemAdapterDnsEngine.ActivateDnsProtectionAsync"
+Cohesion: 0.16
 Nodes (13): AppliedSnapshot, SpyBrowserPolicyGateway, PoliciesEnforced, SpyNetworkGateway, CurrentDns, FailNextSet, LastIpv4, LastIpv6 (+5 more)
 
 ### Community 63 - "SQLite Security Examples"
@@ -599,7 +583,7 @@ Nodes (20): checkElementHeroEyebrow(), checkElementHeroEyebrowDOM(), checkElemen
 
 ### Community 67 - "ProtectionTransitionToken"
 Cohesion: 0.04
-Nodes (21): IIpcClient, CancelUninstallRequest, DiagnosticsExportResultDto, ExportDiagnosticsRequest, GetGuardianStatusRequest, GetSnapshotRequest, GetUninstallStatusRequest, GuardianStatusDto (+13 more)
+Nodes (20): IIpcClient, CancelUninstallRequest, DiagnosticsExportResultDto, ExportDiagnosticsRequest, GetGuardianStatusRequest, GetSnapshotRequest, GetUninstallStatusRequest, RequestUninstallRequest (+12 more)
 
 ### Community 68 - "with"
 Cohesion: 0.11
@@ -610,36 +594,32 @@ Cohesion: 0.11
 Nodes (18): Appropriate to Context, Assess Delight Opportunities, Celebration Moments, Compound Over Time, Delight Amplifies, Never Blocks, Delight Principles, Delight Techniques, Easter Eggs & Hidden Delights (+10 more)
 
 ### Community 70 - "detect-text.mjs"
-Cohesion: 0.07
-Nodes (43): createBrowserDetector(), detectUrl(), runVisualContrastFallback(), serializeDesignSystemForBrowser(), CSS_IN_JS_EXTENSIONS, detectText(), extFromFilePath(), extractCSSinJS() (+35 more)
+Cohesion: 0.06
+Nodes (43): detectUrl(), runVisualContrastFallback(), serializeDesignSystemForBrowser(), CSS_IN_JS_EXTENSIONS, detectText(), extFromFilePath(), extractCSSinJS(), extractStyleBlocks() (+35 more)
 
-### Community 71 - "NamedPipeServerHost.RouteCommandAsync"
-Cohesion: 0.07
-Nodes (13): 3. Anti-Patterns to Flag, 11. v1.0 Stable Release Hardening, Phase 0: Foundation & Constitution (Completed), Phase 2: Full Tamper Shield, Forensic Telemetry & Safe Mode Hardening, IBlackBoxRecorder, ITrustedTimeProvider, HasVerifiedNetworkTime, GuardianLockService (+5 more)
+### Community 71 - "UninstallDelayAndHardeningTests"
+Cohesion: 0.06
+Nodes (19): 🔬 المرحلة 4: VERIFY EXISTING CODE (التأكد الجراحي من الكود الحالي), 10. v1.0 Production Hardening, PingRequest, ISafeServiceControlGateway, StubServiceControlGateway, WindowsServiceControlGateway, ProtectionOrchestratorService, WatchdogPeerMonitorService (+11 more)
 
 ### Community 72 - "SQLite Advanced Patterns"
 Cohesion: 0.11
 Nodes (18): Advanced FTS5 Queries, Advanced Query Patterns, Common Table Expressions (CTEs), Complex FTS5 Setup, Connection Pooling, Database Migrations, FTS5 Maintenance, Full-Text Search (FTS5) Advanced (+10 more)
 
-### Community 73 - "LocalDnsProxyServer"
-Cohesion: 0.09
-Nodes (8): IIpcServer, LocalDnsProxyServer, BlockedQueriesCount, BoundPort, IsIpv6Bound, IsRunning, TotalQueriesCount, LocalDnsProxyLoopbackTests
+### Community 73 - "Codex: Visual Direction & Asset Production"
+Cohesion: 0.22
+Nodes (9): After This File, Codex: Visual Direction & Asset Production, Four stop points before code, Step A: Explore Directions with the User, Step B: Generate the Brand Palette First, Step C: Generate 1-3 Visual Mocks Against the Palette, Step D: Approval Loop, Step E: Mock Fidelity Inventory (+1 more)
 
 ### Community 75 - "engine.ts"
-Cohesion: 0.44
-Nodes (9): judge(), clusterIdeas(), deepenIdea(), divergeBranch(), reframeProblem(), run(), scoreIdeas(), callLLM() (+1 more)
+Cohesion: 0.22
+Nodes (12): problem, judge(), clusterIdeas(), deepenIdea(), divergeBranch(), reframeProblem(), run(), scoreIdeas() (+4 more)
 
 ### Community 76 - "AI Failure Modes — the unique value of this skill"
 Cohesion: 0.11
 Nodes (18): 10. Inconsistency with surrounding code, 11. Dead code, unused imports, half-implementations, 12. "Declares success" — mock fallbacks in production code, 13. Plausible-but-wrong code, 14. YAGNI violations — speculative configurability, 1. Catch-all error handling that swallows failures, 2. Defensive guards for impossible cases, 3. Premature abstraction (+10 more)
 
-### Community 77 - "ref_node_fs"
-Cohesion: 0.20
-Nodes (10): detectCsp(), INLINE_HEADER_SIGNALS, LAYOUT_EXTS, MONOREPO_HELPER_SIGNALS, NUXT_ROUTE_RULES_SIGNALS, NUXT_SECURITY_SIGNALS, SCAN_EXTS, SKIP_DIRS (+2 more)
-
 ### Community 78 - "UiFlowDirectionGuardrailTests.cs"
-Cohesion: 0.07
-Nodes (11): Hisn.UI.ViewModels, Hisn.UI, Hisn.UI.Services, Hisn.Ipc.Contracts, Hisn.Ipc.Dtos, Hisn.Ipc.Constants, Hisn.UI.Views, Hisn.Architecture.Tests (+3 more)
+Cohesion: 0.09
+Nodes (4): Hisn.UI.ViewModels, Hisn.UI, Hisn.UI.Views, Hisn.Architecture.Tests
 
 ### Community 79 - "clean-code-guard"
 Cohesion: 0.12
@@ -670,8 +650,8 @@ Cohesion: 0.12
 Nodes (16): AI-specific YAGNI traps, Contents, DRY — Don't Repeat Yourself, DRY, KISS, YAGNI, Fowler's four cost categories, KISS — Keep It Simple, Stupid, Operationalizing KISS for code review, Ranked list — where AI agents over-engineer (+8 more)
 
 ### Community 86 - "Responsive Design"
-Cohesion: 0.12
-Nodes (15): Assess Adaptation Challenge, Content Adaptation, Desktop Adaptation (Mobile → Desktop), Email Adaptation (Web → Email), Implement Adaptations, Layout Adaptation Techniques, Mobile Adaptation (Desktop → Mobile), Navigation Adaptation (+7 more)
+Cohesion: 0.08
+Nodes (25): Assess Adaptation Challenge, Breakpoints: Content-Driven, Content Adaptation, Desktop Adaptation (Mobile → Desktop), Detect Input Method, Not Just Screen Size, Email Adaptation (Web → Email), Implement Adaptations, Layout Adaptation Patterns (+17 more)
 
 ### Community 87 - "Phase 1: Discovery Interview"
 Cohesion: 0.12
@@ -688,6 +668,10 @@ Nodes (12): الـ Prompt المعتمد للفاحص التشكيكي (Subagent
 ### Community 90 - "Execution Steps"
 Cohesion: 0.12
 Nodes (15): 1. Initialize Convergence Context, 2. Load Artifacts (Progressive Disclosure), 3. Build the Intent Inventory, 4. Assess the Codebase and Classify Findings, 5. Assign Severity, 6. Present the In-Session Findings Summary, 7. Append Convergence Tasks (or report converged), 8. Provide Next Actions (Handoff) (+7 more)
+
+### Community 91 - "Fact"
+Cohesion: 0.08
+Nodes (7): BoundaryGuardrailTests, SingleInstanceAndLocalizationTests, AppFirewallPolicyTests, DevicePolicyBundleTests, AppFirewallWfpGatewayTests, ProcessGuardTests, WindowsWfpGatewayTests
 
 ### Community 92 - "README.md"
 Cohesion: 0.18
@@ -706,12 +690,12 @@ Cohesion: 0.13
 Nodes (14): 1. The 5-Tier Surgical Tool Hierarchy (Strict Execution Order), 2. Exhaustive End-to-End Tracing Across Hisn Layers, 3. Dynamic Runtime & Async Auditing Protocol, 4. Adversarial Red-Teaming (The Mandatory 3-Failure-Mode Gate), 5. Output Deliverables & PM-Aligned Reporting, A. Async Gap & Zero-Polling Analysis, B. Exception Propagation & Native Handle Cleanup Audit, C. State vs. SQLite Synchronization Audit (+6 more)
 
 ### Community 96 - "parseRgb"
-Cohesion: 0.22
-Nodes (21): checkColors(), checkElementAIPaletteDOM(), checkElementColors(), checkElementColorsDOM(), checkElementGlowDOM(), checkElementIconTile(), checkElementIconTileDOM(), checkGlow() (+13 more)
+Cohesion: 0.20
+Nodes (22): checkColors(), checkElementAIPaletteDOM(), checkElementColors(), checkElementColorsDOM(), checkElementGlow(), checkElementGlowDOM(), checkElementIconTile(), checkElementIconTileDOM() (+14 more)
 
 ### Community 97 - "colorize.md"
-Cohesion: 0.11
-Nodes (17): Accent Color Application, Accessibility, Assess Color Opportunity, Background & Surfaces, Balance & Refinement, Borders & Accents, Cohesion, Data Visualization (+9 more)
+Cohesion: 0.06
+Nodes (32): Accent Color Application, Accessibility, Alpha Is A Design Smell, Assess Color Opportunity, Background & Surfaces, Balance & Refinement, Borders & Accents, Building Functional Palettes (+24 more)
 
 ### Community 98 - "sampleCssBackground"
 Cohesion: 0.20
@@ -742,12 +726,12 @@ Cohesion: 0.14
 Nodes (13): Common Skill Categories, Find Skills, How to Help Users Find Skills, Step 1: Understand What They Need, Step 2: Check the Leaderboard First, Step 3: Search for Skills, Step 4: Verify Quality Before Recommending, Step 5: Present Options to the User (+5 more)
 
 ### Community 105 - "Brand register"
-Cohesion: 0.14
+Cohesion: 0.13
 Nodes (14): Brand bans (on top of the shared absolute bans), Brand permissions, Brand register, Color, Font selection procedure, Imagery, Layout, Motion (+6 more)
 
 ### Community 106 - "layout.md"
-Cohesion: 0.14
-Nodes (13): Assess Current Layout, Break Card Grid Monotony, Choose the Right Layout Tool, Create Visual Rhythm, Establish a Spacing System, Improve Layout Systematically, Live-mode signature params, Manage Depth & Elevation (+5 more)
+Cohesion: 0.08
+Nodes (21): Apply Clarity Principles, Assess Current Copy, Plan Copy Improvements, Reference Material, Verify Improvements, Assess Current Layout, Break Card Grid Monotony, Choose the Right Layout Tool (+13 more)
 
 ### Community 107 - "live.md"
 Cohesion: 0.08
@@ -758,16 +742,12 @@ Cohesion: 0.14
 Nodes (13): Animation Performance, Assess Performance Issues, Core Web Vitals Optimization, Cumulative Layout Shift (CLS < 0.1), First Input Delay (FID < 100ms) / INP (< 200ms), Largest Contentful Paint (LCP < 2.5s), Loading Performance, Network Optimization (+5 more)
 
 ### Community 109 - "DevicePolicyBundle"
-Cohesion: 0.05
-Nodes (17): ICloudSyncClient, DevicePolicyBundle, CurfewConfig, Default, EffectiveAppFirewall, EffectiveBrowserShield, EffectiveLocalDns, EffectiveNetworkShield (+9 more)
-
-### Community 110 - "StaticElement"
-Cohesion: 0.11
-Nodes (3): StaticDocument, StaticElement, checkStaticPageTypography()
+Cohesion: 0.04
+Nodes (29): ICloudSyncClient, IDnsProtectionStrategy, StrategyName, CurfewConfig, Default, DevicePolicyBundle, CurfewConfig, Default (+21 more)
 
 ### Community 111 - "Program.Main"
-Cohesion: 0.03
-Nodes (12): PingRequest, ISafeServiceControlGateway, StubServiceControlGateway, NamedPipeServerHost, ProtectionOrchestratorService, WatchdogPeerMonitorService, Program, WatchdogMonitoringService (+4 more)
+Cohesion: 0.04
+Nodes (6): NamedPipeServerHost, ProtectionSelfHealService, Program, AppFirewallIpcTests, StubShield, Name
 
 ### Community 112 - "Contributor Covenant Code of Conduct"
 Cohesion: 0.15
@@ -785,9 +765,9 @@ Nodes (13): C1. Acceptable comments, C2. Banned comments, C3. Docstring discipli
 Cohesion: 0.15
 Nodes (13): Contents, Output format, Pre-flight: is this a refactor or a rewrite?, Review-Mode Checklist, Section A — naming and functions, Section B — comments and formatting, Section C — SOLID, Section D — DRY, KISS, YAGNI (+5 more)
 
-### Community 116 - "context-signals.mjs"
-Cohesion: 0.23
-Nodes (11): cli(), COMMON_DEV_PORTS, devServerSignals(), gatherSignals(), gitSignals(), hasCode(), latestCritique(), probePort() (+3 more)
+### Community 116 - "DateTimeOffset"
+Cohesion: 0.10
+Nodes (12): 8. Phase 2 Implementation Status (Friends & Family Beta-Ready), Phase 0: Foundation & Constitution (Completed), Phase 2: Full Tamper Shield, Forensic Telemetry & Safe Mode Hardening, IBlackBoxRecorder, IProtectionShield, Name, ITrustedTimeProvider, HasVerifiedNetworkTime (+4 more)
 
 ### Community 117 - "scheduleLazyVisualContrast"
 Cohesion: 0.18
@@ -801,10 +781,6 @@ Nodes (13): browserDesignSystemConfig(), browserFindingsFromMap(), browserHasDir
 Cohesion: 0.24
 Nodes (13): cleanIgnoreValueDisplay(), extractFindingIgnoreValue(), extractFindingIgnoreValueRaw(), extractMotionIgnoreValue(), filterFindings(), findingMatchesScopedIgnoreFile(), formatFindingIgnoreCommand(), globToRegex() (+5 more)
 
-### Community 120 - "WindowsWfpGateway"
-Cohesion: 0.19
-Nodes (4): WfpNativeException, ErrorCode, Operation, WindowsWfpGateway
-
 ### Community 121 - "Diagnose"
 Cohesion: 0.17
 Nodes (11): Diagnose, Iterate on the loop itself, Non-deterministic bugs, Phase 1 — Build a feedback loop, Phase 2 — Reproduce, Phase 3 — Hypothesise, Phase 4 — Instrument, Phase 5 — Fix + regression test (+3 more)
@@ -814,12 +790,12 @@ Cohesion: 0.17
 Nodes (11): 🧭 End-to-End Workflow Architecture, 🧹 Git Worktree Janitor & Antigravity UI Sanitizer, 🚫 The Iron Rules (القوانين الحديدية), 🔍 المرحلة 1: الاكتشاف الشامل (Discovery Phase), 🔬 المرحلة 2: التدقيق الجراحي ومقارنة الفروع (Surgical Diff & Classification), 📋 المرحلة 3: خطة العمل وبوابة إذن المستخدم (Approval Gate), ⚡ المرحلة 4: التنفيذ الجراحي ثلاثي المستويات (3-Tier Execution), 🎯 المرحلة 5: التحقق الإثباتي وتوجيه الإنعاش (Verification) (+3 more)
 
 ### Community 123 - "RoutedEventArgs"
-Cohesion: 0.12
-Nodes (6): GuardianPinBox, AppManagementPage, PasswordBox, HomePage, SelfControlPage, SettingsPage
+Cohesion: 0.10
+Nodes (8): PairingStatus, Page, AccountabilityPage, GuardianPinBox, AppManagementPage, PasswordBox, HomePage, SelfControlPage
 
 ### Community 124 - "Phase2Tests.cs"
-Cohesion: 0.10
-Nodes (8): Hisn.Watchdog.HostedServices, Hisn.Core.Tests, Hisn.Service.HostedServices, Hisn.Watchdog, Hisn.Tests, Hisn.Service.Services, Hisn.Service, Hisn.Core.Engine
+Cohesion: 0.13
+Nodes (8): Hisn.Watchdog.HostedServices, Hisn.Core.Contracts, Hisn.Service.HostedServices, Hisn.Watchdog, Hisn.Tests, Hisn.Service.Services, Hisn.Service, Hisn.Core.Engine
 
 ### Community 125 - "Simplify the Design"
 Cohesion: 0.17
@@ -830,8 +806,8 @@ Cohesion: 0.17
 Nodes (11): Accessibility Resilience, Assess Hardening Needs, Edge Cases & Boundary Conditions, Error Handling, Hardening Dimensions, Input Validation & Sanitization, Internationalization (i18n), Performance Resilience (+3 more)
 
 ### Community 127 - "WinTrustNative"
-Cohesion: 0.12
-Nodes (9): Hisn.Platform.Windows.Native, DnsApiNative, CatalogInfo, CertContext, CryptProviderCert, WinTrustCatalogInfo, WinTrustData, WinTrustNative (+1 more)
+Cohesion: 0.11
+Nodes (10): Hisn.Platform.Windows.Native, DnsApiNative, CatalogInfo, CertContext, CryptProviderCert, WinTrustCatalogInfo, WinTrustData, WinTrustFileInfo (+2 more)
 
 ### Community 128 - "🛑 Stop, Think, Search and Plan (توقف، فكّر، ابحث وخطّط - نظام حِصْن ويندوز)"
 Cohesion: 0.17
@@ -913,13 +889,9 @@ Nodes (10): Contents, Meaningful names, N1. Intention-revealing, N2. No disinfor
 Cohesion: 0.20
 Nodes (9): ⚡ Execution Instructions for the Agent, 🚫 The Iron Rules (القوانين الحديدية), 📦 Universal Compact Codebase Packer (Token-Minimized AI Context Generator), 🧭 Workflow Architecture, الخطوة 1: تحديد مسار المشروع وموقع السكريبت, الخطوة 2: تنفيذ أمر الحزم, الخطوة 3: التحقق من الحماية ضد التسريب إلى GitHub, الخطوة 4: تقديم التقرير للمستخدم (+1 more)
 
-### Community 149 - "Hisn.Core.Models"
-Cohesion: 0.09
-Nodes (10): Hisn.Data.Tests, Hisn.Service.Shields, Hisn.Data.Repositories, Hisn.Data.Migrations, Hisn.Core.Models, Hisn.Core.Contracts, Hisn.Data.Database, Hisn.Service.Strategies (+2 more)
-
-### Community 150 - "WindowsPlatformTamperMonitor"
-Cohesion: 0.07
-Nodes (12): HealTrigger, All, BrowserPolicies, NetworkAdapters, None, ProcessGuard, WfpFilters, IPlatformTamperMonitor (+4 more)
+### Community 149 - "Hisn.Data.Repositories"
+Cohesion: 0.17
+Nodes (6): Hisn.Data.Tests, Hisn.Data.Repositories, Hisn.Data.Migrations, Hisn.Data.Database, ISchemaMigrator, TargetVersion
 
 ### Community 151 - "palette.mjs"
 Cohesion: 0.21
@@ -966,23 +938,23 @@ Cohesion: 0.25
 Nodes (9): buildSelectorSegment(), generateSelector(), isElementHidden(), isLikelyHashedClass(), postSerializedFindings(), renderBrowserFindings(), scanResultMeta(), serializeFindings() (+1 more)
 
 ### Community 163 - "IReadOnlyList"
-Cohesion: 0.11
-Nodes (11): 9. Per-App Network Firewall & Application Management, ISafeAppFirewallWfpGateway, StubAppFirewallWfpGateway, AppFirewallShield, Name, AppFirewallShieldTests, RecordingBlackBoxRecorder, Events (+3 more)
+Cohesion: 0.08
+Nodes (12): Hisn.Ipc.Constants, 9. Per-App Network Firewall & Application Management, AppFirewallConfig, Default, Rules, IpcConstants, KnownBypassEndpoints, WfpNativeException (+4 more)
 
 ### Community 164 - "WindowsAppFirewallWfpGateway"
-Cohesion: 0.20
+Cohesion: 0.21
 Nodes (4): WfpNativeException, ErrorCode, Operation, WindowsAppFirewallWfpGateway
 
 ### Community 165 - "Hisn.Platform.Windows.Gateways"
-Cohesion: 0.10
-Nodes (4): Hisn.Platform.Windows.Data, Hisn.Platform.Windows.Implementations, Hisn.Platform.Windows.Gateways, KnownBypassProcesses
+Cohesion: 0.07
+Nodes (7): Hisn.Service.Shields, Hisn.Platform.Windows.Data, Hisn.Core.Models, Hisn.Platform.Windows.Implementations, Hisn.Platform.Windows.Gateways, Hisn.Service.Strategies, KnownBypassProcesses
 
 ### Community 166 - "HISN FOR WINDOWS («حِصْن») — ARCHITECTURE CONTEXT & SYSTEM CONSTITUTION"
 Cohesion: 0.14
 Nodes (14): 1. Project Vision & Philosophy, 2. Phased Roadmap, 3. Solution Architecture & Security Topology, 4. The 10 Immutable Architectural Laws (دستور النظام), 5. Storage & Database Schema Architecture, 6. Project Reference Matrix, Core Objectives:, Forward-Only Schema Version 1 Tables: (+6 more)
 
 ### Community 167 - "AppRowViewModel"
-Cohesion: 0.11
+Cohesion: 0.10
 Nodes (18): AppRowViewModel, DisplayName, HasTrustBadge, IsDefaultWarning, IsImmutable, IsManuallyAdded, IsRunning, IsSigned (+10 more)
 
 ### Community 168 - "Install"
@@ -993,17 +965,21 @@ Nodes (8): As a CLI (terminal usage, no agent needed), As a library (inside your
 Cohesion: 0.25
 Nodes (8): Cost & speed, Don't use it for, Rule of thumb, Substrate matters more than call count, The honest cost formula, Use it for, When to use ADHD (and when not to), Why it shines on creative and interdisciplinary work
 
-### Community 171 - "craft.md"
-Cohesion: 0.17
-Nodes (9): After This File, Codex: Visual Direction & Asset Production, Four stop points before code, Step A: Explore Directions with the User, Step B: Generate the Brand Palette First, Step C: Generate 1-3 Visual Mocks Against the Palette, Step D: Approval Loop, Step E: Mock Fidelity Inventory (+1 more)
+### Community 170 - "LocalDnsProxyServer"
+Cohesion: 0.04
+Nodes (14): LocalDnsProxyServer, BlockedQueriesCount, BoundPort, IsIpv6Bound, IsRunning, TotalQueriesCount, CacheEntry, UpstreamDnsForwarder (+6 more)
+
+### Community 171 - "Craft Flow"
+Cohesion: 0.20
+Nodes (10): Craft Flow, Gates: do not compress, Production bar, Step 0: Project Foundation, Step 1: Shape the Design, Step 2: Load References, Step 3: Visual Direction & Assets (Harness-Gated), Step 4: Build to Production Quality (+2 more)
 
 ### Community 172 - "Persona-Based Design Testing"
 Cohesion: 0.25
 Nodes (8): 1. Impatient Power User: "Alex", 2. Confused First-Timer: "Jordan", 3. Accessibility-Dependent User: "Sam", 4. Deliberate Stress Tester: "Riley", 5. Distracted Mobile User: "Casey", Persona-Based Design Testing, Project-Specific Personas, Selecting Personas
 
 ### Community 173 - "IWindowsTeardownManager"
-Cohesion: 0.10
-Nodes (17): 1. Safe Windows Filtering Platform (WFP) Checks, 2. Windows Service & Session 0 Isolation, 3. SQLite & Microsoft.Data.Sqlite Checks, 4. Monotonic Hardware Clock Checks, C# & Windows NT Specific Checks for Hisn Windows, Specialized Subagent Roles & Prompts for Hisn Windows (.NET 10), Subagent A: Security, Native Gateways & Teardown-First, Subagent B: Concurrency, Thread Safety & Zero-Polling (+9 more)
+Cohesion: 0.09
+Nodes (18): CodeRabbit Audit Pipeline Details for Hisn Windows (.NET 10), Stage 1: Diff Retrieval & Layer Chunking, Stage 2: Mechanical Static Analysis & Architecture Gates, Stage 3: Roslyn Diagnostics & Graphify Impact Mapping, Stage 4: Subagent Review Passes, Stage 5: Noise Reduction & Severity Rating, 1. Safe Windows Filtering Platform (WFP) Checks, 2. Windows Service & Session 0 Isolation (+10 more)
 
 ### Community 174 - "Init Flow"
 Cohesion: 0.13
@@ -1034,8 +1010,8 @@ Cohesion: 0.25
 Nodes (8): Adapt to the project first, References, Reporting format, Severity guide, Test Guard, What this skill does NOT do, What to do, When this skill activates
 
 ### Community 181 - "GetManagedAppsResponseDto"
-Cohesion: 0.12
-Nodes (7): GetManagedAppsRequest, GetManagedAppsResponseDto, Apps, BlockNewAppsByDefault, InspectAppFileRequest, InspectAppFileResponseDto, ManagedAppItemDto
+Cohesion: 0.10
+Nodes (11): GetManagedAppsResponseDto, Apps, BlockNewAppsByDefault, InspectAppFileResponseDto, ManagedAppItemDto, DiscoveredEntry, DisplayName, IsRunning (+3 more)
 
 ### Community 182 - "Hisn.Watchdog.csproj"
 Cohesion: 0.25
@@ -1065,9 +1041,9 @@ Nodes (7): Cognitive Load Assessment, Cognitive Load Checklist, Extraneous Load:
 Cohesion: 0.12
 Nodes (16): name, runs-on, steps, jobs, build-and-test, name, on, pull_request (+8 more)
 
-### Community 190 - "HomeViewModel"
-Cohesion: 0.19
-Nodes (9): ShieldState, Active, Degraded, Disabled, Error, Inactive, HomeViewModel, ShieldStatuses (+1 more)
+### Community 190 - "hisn_core_models"
+Cohesion: 0.12
+Nodes (6): Hisn.UI.Services, Hisn.Ipc.Contracts, Hisn.Ipc.Dtos, Hisn.Core.Tests, GetManagedAppsRequest, InspectAppFileRequest
 
 ### Community 191 - "Generate Report"
 Cohesion: 0.13
@@ -1086,8 +1062,8 @@ Cohesion: 0.29
 Nodes (6): Completion Report, Done When, Mandatory Post-Execution Hooks, Outline, Pre-Execution Checks, User Input
 
 ### Community 195 - "2. Essential Testing Patterns"
-Cohesion: 0.29
-Nodes (6): 1. Test Architecture & Boundaries, 2. Essential Testing Patterns, A. Testing Asynchronous Methods with CancellationToken, B. Testing Immutability & Record Equality, C. Testing SQLite Operations (WAL & Transactions), xUnit & .NET 10 Testing Patterns for Hisn Windows
+Cohesion: 0.25
+Nodes (7): 1. Test Architecture & Boundaries, 2. Essential Testing Patterns, 3. Anti-Patterns to Flag, A. Testing Asynchronous Methods with CancellationToken, B. Testing Immutability & Record Equality, C. Testing SQLite Operations (WAL & Transactions), xUnit & .NET 10 Testing Patterns for Hisn Windows
 
 ### Community 196 - "ProcessGuardConfig"
 Cohesion: 0.12
@@ -1165,9 +1141,9 @@ Nodes (6): pytest-specific smells, Rule 2: Mock boundaries in Python, Rule 3: Pa
 Cohesion: 0.25
 Nodes (4): net10.0, Microsoft.NET.Sdk, net10.0, Microsoft.NET.Sdk
 
-### Community 215 - "Color & Contrast"
-Cohesion: 0.13
-Nodes (15): Alpha Is A Design Smell, Building Functional Palettes, Color & Contrast, Color Spaces: Use OKLCH, Contrast & Accessibility, Dangerous Color Combinations, Dark Mode Is Not Inverted Light Mode, Palette Structure (+7 more)
+### Community 215 - "applyDeferredSvelteComponentAccepts"
+Cohesion: 0.60
+Nodes (5): applyLegacyDeferredAcceptsOnStartup(), applyDeferredSvelteComponentAccepts(), deferredAcceptsPath(), readDeferredAccepts(), writeDeferredAccept()
 
 ### Community 217 - "sveltekit-adapter.mjs"
 Cohesion: 0.18
@@ -1193,9 +1169,9 @@ Nodes (4): 1. Supported Ecosystems & File Mappings, 2. Token-Minimization Techni
 Cohesion: 0.40
 Nodes (4): interface, default_prompt, display_name, short_description
 
-### Community 223 - "حِصْن للويندوز (Hisn for Windows)"
-Cohesion: 0.25
-Nodes (8): البناء والاختبار, الترخيص والترخيص التجاري, المتطلبات الأساسية, المساهمة والأمان, تحذير أمان حرج, حِصْن للويندوز (Hisn for Windows), رؤية المشروع والأهداف الأساسية, نظرة عامة على المعمارية
+### Community 223 - "IWindowsTeardownManager"
+Cohesion: 0.11
+Nodes (18): 1. The Core Bible, 2. The 10 Iron Architectural Rules, 3. Technology Stack & Packages, 4. Pre-Commit Checklist, HISN WINDOWS — AI AGENT CONSTITUTION & RULES (`AGENTS.md`), Pre-Submission Checklist, Summary, Type of Change (+10 more)
 
 ### Community 224 - "acceptedDomAlreadyClean"
 Cohesion: 0.53
@@ -1241,29 +1217,21 @@ Nodes (3): interface, display_name, short_description
 Cohesion: 0.06
 Nodes (31): AddAllowedDomainCommand, AddBlockedDomainCommand, AddCommonTriggersPresetCommand, AllowedDomains, BlockedDomains, DataContext.RemoveAllowedDomainCommand, DataContext.RemoveBlockedDomainCommand, DnsProviders (+23 more)
 
-### Community 237 - "Fact"
-Cohesion: 0.06
-Nodes (12): BoundaryGuardrailTests, AppFirewallPolicyTests, DevicePolicyBundleTests, AppManagementViewModelTests, FakeAppIpcClient, FailPolicyUpdate, GuardianStatus, InspectedApp (+4 more)
+### Community 237 - "FakeAppIpcClient"
+Cohesion: 0.21
+Nodes (9): AppManagementViewModelTests, FakeAppIpcClient, FailPolicyUpdate, GuardianStatus, InspectedApp, RequireTokenOnWeakening, ReturnNullSnapshot, UnlockResult (+1 more)
 
 ### Community 248 - "feature_request.yml"
 Cohesion: 0.14
 Nodes (13): description, label, value, body, attributes, id, type, validations (+5 more)
 
-### Community 249 - "event-validation.mjs"
-Cohesion: 0.32
-Nodes (11): FORBIDDEN_MANUAL_EDIT_TEXT_CHARS, INSERT_POSITIONS, isValidId(), isValidVariantId(), validateAnnotationFields(), validateEvent(), validateInsertGenerate(), validateManualEditEvent() (+3 more)
-
-### Community 251 - "AppSignatureInfo"
-Cohesion: 0.18
-Nodes (9): AppSignatureStatus, InvalidOrTampered, NotChecked, Unsigned, ValidSigned, AppSignatureInfo, ISafeAppSignatureVerifier, StubAppSignatureVerifier (+1 more)
-
-### Community 252 - "SettingsViewModel"
-Cohesion: 0.05
-Nodes (53): CancelUninstallCommand, CanRequestUninstall, BoolToVisibility, CooldownOptions, DiagnosticsExportStatus, ExportDiagnosticsCommand, GuardianActionMessage, GuardianStatusSummary (+45 more)
+### Community 252 - "Page"
+Cohesion: 0.07
+Nodes (28): CancelUninstallCommand, CanRequestUninstall, BoolToVisibility, CooldownOptions, DiagnosticsExportStatus, ExportDiagnosticsCommand, GuardianActionMessage, GuardianStatusSummary (+20 more)
 
 ### Community 254 - "AppSignatureInfo"
-Cohesion: 0.29
-Nodes (3): DiscoveredAppInfo, ISafeInstalledAppsDiscoveryGateway, StubInstalledAppsDiscoveryGateway
+Cohesion: 0.15
+Nodes (11): AppNetworkRule, DisplayName, NormalizedPath, PinnedPublisher, AppTrustTier, DefaultAllowedWithWarning, ImmutableLifeline, UserManaged (+3 more)
 
 ### Community 255 - "Hisn.UI.csproj"
 Cohesion: 0.29
@@ -1277,45 +1245,41 @@ Nodes (12): MainViewModel, IsServiceOnline, SwitchLanguageCommand, Title, MainWi
 Cohesion: 0.17
 Nodes (12): 1. Correction, 2. Warning, 3. Temporary Ban, 4. Permanent Ban, Attribution, Contributor Covenant Code of Conduct, Enforcement, Enforcement Guidelines (+4 more)
 
-### Community 259 - "DevicePolicyBundle.cs"
-Cohesion: 0.17
-Nodes (10): CurfewConfig, Default, LocalDnsConfig, Default, TamperProtectionLevel, Hardened, Standard, StrictGuardian (+2 more)
-
-### Community 260 - "llm.ts"
-Cohesion: 0.15
-Nodes (10): problem, dependencies, @anthropic-ai/claude-agent-sdk@^0.1.0, p-limit@^5.0.0, zod@^3.23.0, buildQueryOptions(), LLMOptions, @anthropic-ai/claude-agent-sdk (+2 more)
-
 ### Community 261 - "critique-storage.mjs"
 Cohesion: 0.32
 Nodes (11): kebab(), listSnapshotsForSlug(), main(), nowFilenameStamp(), parseFrontmatter(), readLatestSnapshot(), readTrend(), serializeFrontmatter() (+3 more)
 
 ### Community 262 - "ProtectionTransitionToken"
-Cohesion: 0.29
-Nodes (6): الخلاصة: كيف ترتب أولوياتك الآن؟, المرحلة الأولى (Phase 1): بناء الدروع الحقيقية الأساسية (Network + WFP + Browser Policies), المرحلة الثالثة (Phase 3): التحصين ضد حيل المدير المحلي (Local Admin Anti-Tamper), المرحلة الثانية (Phase 2): النقلة النوعية — "محلل DNS محلي مدمج" + حارس العمليات, المرحلة الخامسة (Phase 5): الجاهزية للنشر الحقيقي على أجهزة الناس (Production Readiness), المرحلة الرابعة (Phase 4): السلاح الحقيقي — "السلوك + رفيق الدرب" (Accountability & Behavioral Layer)
+Cohesion: 0.33
+Nodes (5): الخلاصة: كيف ترتب أولوياتك الآن؟, المرحلة الأولى (Phase 1): بناء الدروع الحقيقية الأساسية (Network + WFP + Browser Policies), المرحلة الثالثة (Phase 3): التحصين ضد حيل المدير المحلي (Local Admin Anti-Tamper), المرحلة الثانية (Phase 2): النقلة النوعية — "محلل DNS محلي مدمج" + حارس العمليات, المرحلة الخامسة (Phase 5): الجاهزية للنشر الحقيقي على أجهزة الناس (Production Readiness)
 
-### Community 265 - "AppFirewallConfig"
-Cohesion: 0.11
-Nodes (11): AppFirewallConfig, Default, Rules, AppNetworkRule, DisplayName, NormalizedPath, PinnedPublisher, AppTrustTier (+3 more)
+### Community 263 - "LocalDnsProxyServer.ProcessQueryPacketAsync"
+Cohesion: 0.23
+Nodes (4): DnsQuestion, DnsWireCodec, DnsTestPacketBuilder, DnsWireCodecTests
+
+### Community 265 - "AppSignatureInfo"
+Cohesion: 0.16
+Nodes (13): AppSignatureStatus, InvalidOrTampered, NotChecked, Unsigned, ValidSigned, AppSignatureInfo, ISafeAppSignatureVerifier, StubAppSignatureVerifier (+5 more)
 
 ### Community 267 - "ISafeIpcPipeFactory.CreateServerPipe"
-Cohesion: 0.39
-Nodes (3): ISafeIpcPipeFactory, StubIpcPipeFactory, WindowsIpcPipeFactory
-
-### Community 270 - "WindowsAppSignatureVerifier"
-Cohesion: 0.26
-Nodes (3): SignatureCacheKey, WindowsAppSignatureVerifier, AppSignatureAndDiscoveryTests
+Cohesion: 0.33
+Nodes (4): ISafeIpcPipeFactory, StubIpcPipeFactory, WindowsIpcPipeFactory, NonElevatedIpcPipeFactory
 
 ### Community 272 - "Hisn for Windows («حِصْن»)"
-Cohesion: 0.25
-Nodes (8): Architecture Overview, Build & Test, Contributing & Security, CRITICAL SAFETY WARNING, Hisn for Windows («حِصْن»), License & Commercial Licensing, Prerequisites, Project Vision & Core Objectives
+Cohesion: 0.29
+Nodes (7): Architecture Overview, Build & Test, Contributing & Security, CRITICAL SAFETY WARNING, Hisn for Windows («حِصْن»), License & Commercial Licensing, Prerequisites
 
 ### Community 273 - "Guid"
-Cohesion: 0.24
-Nodes (5): IpcEnvelope, IpcEnvelope, IpcResponse, IpcResponse, WinTrustFileInfo
+Cohesion: 0.25
+Nodes (4): IpcEnvelope, IpcEnvelope, IpcResponse, IpcResponse
 
-### Community 275 - "pin.mjs"
-Cohesion: 0.22
-Nodes (11): __dirname, findHarnessDirs(), generatePinnedSkill(), HARNESS_DIRS, loadCommandMetadata(), pin(), root, unpin() (+3 more)
+### Community 274 - "Extract Flow"
+Cohesion: 0.12
+Nodes (13): Extract Flow, Step 1: Discover the Design System, Step 2: Identify Patterns, Step 3: Plan Extraction, Step 4: Extract & Enrich, Step 5: Migrate, Step 6: Document, Constraints (+5 more)
+
+### Community 275 - "ref_node_fs"
+Cohesion: 0.08
+Nodes (24): candidates, detectCsp(), INLINE_HEADER_SIGNALS, LAYOUT_EXTS, MONOREPO_HELPER_SIGNALS, NUXT_ROUTE_RULES_SIGNALS, NUXT_SECURITY_SIGNALS, SCAN_EXTS (+16 more)
 
 ### Community 276 - "🏛️ الباب الأول: المبادئ الحاكمة غير القابلة للتفاوض (Immutable Core Laws)"
 Cohesion: 0.12
@@ -1341,77 +1305,45 @@ Nodes (6): How to Report a Vulnerability, Response Expectations, Responsible Dis
 Cohesion: 0.29
 Nodes (6): ServiceRecoveryOutcome, AlreadyRunning, Failed, NotInstalled, OtherState, Restarted
 
-### Community 284 - "Responsive Design"
-Cohesion: 0.20
-Nodes (10): Breakpoints: Content-Driven, Detect Input Method, Not Just Screen Size, Layout Adaptation Patterns, Mobile-First: Write It Right, Picture Element for Art Direction, Responsive Design, Responsive Images: Get It Right, Safe Areas: Handle the Notch (+2 more)
-
-### Community 285 - "Craft Flow"
-Cohesion: 0.20
-Nodes (10): Craft Flow, Gates: do not compress, Production bar, Step 0: Project Foundation, Step 1: Shape the Design, Step 2: Load References, Step 3: Visual Direction & Assets (Harness-Gated), Step 4: Build to Production Quality (+2 more)
-
 ### Community 286 - "live.mjs"
-Cohesion: 0.42
-Nodes (7): __dirname, ensureServerRunning(), globToRegex(), liveCli(), runScript(), safeParse(), scanForDrift()
+Cohesion: 0.44
+Nodes (8): __dirname, ensureServerRunning(), globToRegex(), resolveFiles(), liveCli(), runScript(), safeParse(), scanForDrift()
 
-### Community 287 - "Technical Implementation"
-Cohesion: 0.25
-Nodes (8): Accessibility, CSS Animations, JavaScript Animation, Motion Materials, Perceived Performance, Performance, Technical Implementation, Timing & Easing
-
-### Community 289 - "Amplify the Design"
-Cohesion: 0.29
-Nodes (7): Amplify the Design, Color Intensification, Composition Boldness, Motion & Animation, Spatial Drama, Typography Amplification, Visual Effects
-
-### Community 290 - "CodeRabbit Audit Pipeline Details for Hisn Windows (.NET 10)"
-Cohesion: 0.33
-Nodes (6): CodeRabbit Audit Pipeline Details for Hisn Windows (.NET 10), Stage 1: Diff Retrieval & Layer Chunking, Stage 2: Mechanical Static Analysis & Architecture Gates, Stage 3: Roslyn Diagnostics & Graphify Impact Mapping, Stage 4: Subagent Review Passes, Stage 5: Noise Reduction & Severity Rating
-
-### Community 291 - "$impeccable hooks"
-Cohesion: 0.29
-Nodes (6): Constraints, Failure modes, Flow, $impeccable hooks, Intentional findings, Routing
-
-### Community 292 - "DiscoveredEntry"
-Cohesion: 0.33
-Nodes (6): DiscoveredEntry, DisplayName, IsRunning, NormalizedPath, TrustTier, WarningReasonKey
+### Community 287 - "isGeneratedFile"
+Cohesion: 0.47
+Nodes (5): hasGeneratedHeader(), HEADER_MARKERS, isGeneratedFile(), isGitIgnored(), searchDir()
 
 ### Community 296 - "GuardianPinBox"
 Cohesion: 0.50
 Nodes (3): SelfControlPage, GuardianPinBox, PasswordBox
 
 ### Community 297 - "animate.md"
-Cohesion: 0.17
-Nodes (11): Assess Animation Opportunities, Delight Moments, Entrance Animations, Feedback & Guidance, Implement Animations, Micro-interactions, Navigation & Flow, Plan Animation Strategy (+3 more)
+Cohesion: 0.10
+Nodes (19): Accessibility, Assess Animation Opportunities, CSS Animations, Delight Moments, Entrance Animations, Feedback & Guidance, Implement Animations, JavaScript Animation (+11 more)
 
 ### Community 298 - "typeset.md"
-Cohesion: 0.07
-Nodes (25): Assess Current State, Plan Amplification, Register, Verify Quality, Extract Flow, Step 1: Discover the Design System, Step 2: Identify Patterns, Step 3: Plan Extraction (+17 more)
-
-### Community 300 - "HISN WINDOWS — AI AGENT CONSTITUTION & RULES (`AGENTS.md`)"
-Cohesion: 0.40
-Nodes (5): 1. The Core Bible, 2. The 10 Iron Architectural Rules, 3. Technology Stack & Packages, 4. Pre-Commit Checklist, HISN WINDOWS — AI AGENT CONSTITUTION & RULES (`AGENTS.md`)
-
-### Community 303 - "DnsProtectionMode"
-Cohesion: 0.50
-Nodes (4): DnsProtectionMode, Custom, FamilyEnforced, Off
+Cohesion: 0.08
+Nodes (22): Amplify the Design, Assess Current State, Color Intensification, Composition Boldness, Motion & Animation, Plan Amplification, Register, Spatial Drama (+14 more)
 
 ## Knowledge Gaps
-- **329 isolated node(s):** `HasVerifiedNetworkTime`, `CurrentPolicy`, `HasVerifiedNetworkTime`, `NormalizedPath`, `DisplayName` (+324 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 2052 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **47 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **324 isolated node(s):** `HasVerifiedNetworkTime`, `CooldownOptions`, `HomePage`, `ErrorCode`, `Operation` (+319 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 2053 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **52 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Routing rules` connect `pin.mjs` to `initGlobalBar`?**
-  _High betweenness centrality (0.192) - this node is a cross-community bridge._
-- **What connects `HasVerifiedNetworkTime`, `CurrentPolicy`, `HasVerifiedNetworkTime` to the rest of the system?**
-  _329 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Why does `Routing rules` connect `ref_node_fs` to `initGlobalBar`?**
+  _High betweenness centrality (0.259) - this node is a cross-community bridge._
+- **What connects `HasVerifiedNetworkTime`, `CooldownOptions`, `HomePage` to the rest of the system?**
+  _324 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `live-browser.js` be split into smaller, more focused modules?**
   _Cohesion score 0.030514096185737978 - nodes in this community are weakly interconnected._
-- **Why does `8. Phase 2 Implementation Status (Friends & Family Beta-Ready)` connect `Fact` to `DevicePolicyBundle.cs`, `ProcessGuardConfig`, `HISN FOR WINDOWS («حِصْن») — ARCHITECTURE CONTEXT & SYSTEM CONSTITUTION`, `NamedPipeServerHost.RouteCommandAsync`, `LocalDnsProxyServer.ProcessQueryPacketAsync`, `LocalDnsProxyServer`, `UpstreamDnsForwarder`, `IPAddress`, `DevicePolicyBundle`, `Fact`, `WpfStaTestFixture`, `Fact`, `WindowsPlatformTamperMonitor`, `engine.ts`, `WindowsWfpGateway.IsOwnedByHisnFilter`, `WindowsWfpGateway`, `UiFlowDirectionGuardrailTests.MainWindow_InitialArabicStartupAndLanguageSwitching_KeepsPagesAlignedWithLanguageFlowDirection`?**
-  _High betweenness centrality (0.172) - this node is a cross-community bridge._
+- **Why does `run()` connect `engine.ts` to `🚀 مهارة التشغيل والتحديث الذكي للبيئة المعزولة (`run` / `/run`)`, `run-evals.ts`, `CLI & Library reference`, `DateTimeOffset`, `engine.ts`, `render.ts`?**
+  _High betweenness centrality (0.183) - this node is a cross-community bridge._
 - **Should `checks.mjs` be split into smaller, more focused modules?**
-  _Cohesion score 0.04258098223615465 - nodes in this community are weakly interconnected._
-- **Why does `run()` connect `engine.ts` to `🚀 مهارة التشغيل والتحديث الذكي للبيئة المعزولة (`run` / `/run`)`, `run-evals.ts`, `NamedPipeServerHost.RouteCommandAsync`, `CLI & Library reference`, `engine.ts`, `render.ts`?**
-  _High betweenness centrality (0.161) - this node is a cross-community bridge._
-- **Should `CancellationToken` be split into smaller, more focused modules?**
-  _Cohesion score 0.046880446148483794 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.044409613375130615 - nodes in this community are weakly interconnected._
+- **Why does `8. Phase 2 Implementation Status (Friends & Family Beta-Ready)` connect `DateTimeOffset` to `IReadOnlyList`, `ProcessGuardConfig`, `HISN FOR WINDOWS («حِصْن») — ARCHITECTURE CONTEXT & SYSTEM CONSTITUTION`, `LocalDnsProxyServer.ProcessQueryPacketAsync`, `IPAddress`, `LocalDnsProxyServer`, `SqliteSchemaMigrator`, `DevicePolicyBundle`, `Program.Main`, `WpfStaTestFixture`, `ProtectionEngine`, `WindowsPlatformTamperMonitor`, `engine.ts`, `Fact`, `WindowsWfpGateway`, `UiFlowDirectionGuardrailTests.MainWindow_InitialArabicStartupAndLanguageSwitching_KeepsPagesAlignedWithLanguageFlowDirection`?**
+  _High betweenness centrality (0.177) - this node is a cross-community bridge._
+- **Should `Task` be split into smaller, more focused modules?**
+  _Cohesion score 0.03915973529233198 - nodes in this community are weakly interconnected._

@@ -75,4 +75,6 @@ public sealed record UninstallStatusDto(
     DateTimeOffset? UnlockAtUtc,
     long RemainingSeconds,
     bool IsReadyToUninstall,
-    bool ClockTamperDetected);
+    bool ClockTamperDetected,
+    string? ErrorCode = null,
+    string? ErrorMessage = null);

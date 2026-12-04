@@ -8,19 +8,23 @@ public sealed class ProtectionEngine : IDisposable
     private readonly IEnumerable<IProtectionShield> _shields;
     private readonly IProtectionTransitionGuard _transitionGuard;
     private readonly IBlackBoxRecorder _recorder;
+    private readonly ITrustedTimeProvider? _trustedTimeProvider;
     private readonly SemaphoreSlim _policyLock = new(1, 1);
     private DevicePolicyBundle _currentPolicy;
+    private int _bootstrapped;
 
     public ProtectionEngine(
         IEnumerable<IProtectionShield> shields,
         IProtectionTransitionGuard transitionGuard,
         IBlackBoxRecorder recorder,
-        DevicePolicyBundle? initialPolicy = null)
+        DevicePolicyBundle? initialPolicy = null,
+        ITrustedTimeProvider? trustedTimeProvider = null)
     {
         _shields = shields ?? throw new ArgumentNullException(nameof(shields));
         _transitionGuard = transitionGuard ?? throw new ArgumentNullException(nameof(transitionGuard));
         _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
         _currentPolicy = initialPolicy ?? DevicePolicyBundle.Default;
+        _trustedTimeProvider = trustedTimeProvider;
     }
 
     public DevicePolicyBundle CurrentPolicy => Volatile.Read(ref _currentPolicy);
@@ -165,6 +169,35 @@ public sealed class ProtectionEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Applies the persisted startup policy once during service boot without treating
+    /// deviations from <see cref="DevicePolicyBundle.Default"/> as unauthorized weakening.
+    /// Subsequent calls throw <see cref="InvalidOperationException"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<ShieldResult>> BootstrapPolicyAsync(
+        DevicePolicyBundle persistedPolicy,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(persistedPolicy);
+
+        if (Interlocked.CompareExchange(ref _bootstrapped, 1, 0) != 0)
+        {
+            throw new InvalidOperationException("ProtectionEngine.BootstrapPolicyAsync may only be invoked once during startup.");
+        }
+
+        await _policyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            Volatile.Write(ref _currentPolicy, persistedPolicy);
+            using var transition = _transitionGuard.BeginTransition("BootstrapPolicy");
+            return await ApplyShieldsCoreAsync(persistedPolicy, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _policyLock.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<ShieldResult>> ApplyPolicyAsync(
         DevicePolicyBundle newPolicy,
         ProtectionTransitionToken? token = null,
@@ -176,7 +209,7 @@ public sealed class ProtectionEngine : IDisposable
         try
         {
             if (IsWeakeningTransition(_currentPolicy, newPolicy) &&
-                (token is null || !_transitionGuard.ValidateTransitionToken(token, DateTimeOffset.UtcNow)))
+                (token is null || !_transitionGuard.TryConsumeTransitionToken(token, await GetNowUtcAsync(cancellationToken).ConfigureAwait(false))))
             {
                 await _recorder.RecordTamperAttemptAsync(
                     "ProtectionEngine",
@@ -187,39 +220,7 @@ public sealed class ProtectionEngine : IDisposable
             }
 
             using var transition = _transitionGuard.BeginTransition("ApplyPolicy");
-            var results = new List<ShieldResult>();
-
-            foreach (var shield in _shields)
-            {
-                try
-                {
-                    var result = await shield.ApplyAsync(newPolicy, cancellationToken).ConfigureAwait(false);
-                    results.Add(result);
-
-                    if (!result.Success)
-                    {
-                        await _recorder.RecordEventAsync(
-                            DiagnosticSeverity.Error,
-                            shield.Name,
-                            $"Failed to apply shield policy: {result.ErrorMessage}",
-                            cancellationToken: cancellationToken).ConfigureAwait(false);
-                    }
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    var failure = ShieldResult.Fail(shield.Name, ex.Message);
-                    results.Add(failure);
-                    await _recorder.RecordEventAsync(
-                        DiagnosticSeverity.Error,
-                        shield.Name,
-                        $"Unhandled exception applying shield: {ex}",
-                        cancellationToken: cancellationToken).ConfigureAwait(false);
-                }
-            }
+            var results = await ApplyShieldsCoreAsync(newPolicy, cancellationToken).ConfigureAwait(false);
 
             if (results.All(r => r.Success))
             {
@@ -232,6 +233,47 @@ public sealed class ProtectionEngine : IDisposable
         {
             _policyLock.Release();
         }
+    }
+
+    private async Task<IReadOnlyList<ShieldResult>> ApplyShieldsCoreAsync(
+        DevicePolicyBundle targetPolicy,
+        CancellationToken cancellationToken)
+    {
+        var results = new List<ShieldResult>();
+
+        foreach (var shield in _shields)
+        {
+            try
+            {
+                var result = await shield.ApplyAsync(targetPolicy, cancellationToken).ConfigureAwait(false);
+                results.Add(result);
+
+                if (!result.Success)
+                {
+                    await _recorder.RecordEventAsync(
+                        DiagnosticSeverity.Error,
+                        shield.Name,
+                        $"Failed to apply shield policy: {result.ErrorMessage}",
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                var failure = ShieldResult.Fail(shield.Name, ex.Message);
+                results.Add(failure);
+                await _recorder.RecordEventAsync(
+                    DiagnosticSeverity.Error,
+                    shield.Name,
+                    $"Unhandled exception applying shield: {ex}",
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        return results;
     }
 
     public async Task<IReadOnlyList<ShieldStatus>> GetShieldStatusesAsync(CancellationToken cancellationToken = default)
@@ -276,7 +318,7 @@ public sealed class ProtectionEngine : IDisposable
         await _policyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (token is null || !_transitionGuard.ValidateTransitionToken(token, DateTimeOffset.UtcNow))
+            if (token is null || !_transitionGuard.TryConsumeTransitionToken(token, await GetNowUtcAsync(cancellationToken).ConfigureAwait(false)))
             {
                 await _recorder.RecordTamperAttemptAsync(
                     "ProtectionEngine",
@@ -329,4 +371,9 @@ public sealed class ProtectionEngine : IDisposable
     {
         _policyLock.Dispose();
     }
+
+    private Task<DateTimeOffset> GetNowUtcAsync(CancellationToken cancellationToken) =>
+        _trustedTimeProvider is not null
+            ? _trustedTimeProvider.GetCurrentTimeUtcAsync(cancellationToken)
+            : Task.FromResult(DateTimeOffset.UtcNow);
 }

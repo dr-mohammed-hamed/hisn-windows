@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using Hisn.Core.Contracts;
 using Microsoft.Extensions.Logging;
 
@@ -6,10 +8,21 @@ namespace Hisn.Service.Services;
 
 public sealed class TrustedTimeProvider : ITrustedTimeProvider, IDisposable
 {
-    private static readonly Uri[] TimeEndpoints =
+    private static readonly HttpRequestOptionsKey<IReadOnlyList<string>> FallbackIpsOptionKey = new("HisnTimeFallbackIps");
+
+    private sealed record TimeEndpoint(Uri Uri, IReadOnlyList<string> FallbackIps);
+
+    private static readonly TimeEndpoint[] TimeEndpoints =
     [
-        new Uri("https://www.cloudflare.com", UriKind.Absolute),
-        new Uri("https://www.microsoft.com", UriKind.Absolute)
+        new(
+            new Uri("https://family.cloudflare-dns.com", UriKind.Absolute),
+            ["1.1.1.3", "1.0.0.3", "2606:4700:4700::1113", "2606:4700:4700::1003"]),
+        new(
+            new Uri("https://www.cloudflare.com", UriKind.Absolute),
+            ["104.16.132.229", "104.16.133.229"]),
+        new(
+            new Uri("https://www.microsoft.com", UriKind.Absolute),
+            [])
     ];
 
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(10);
@@ -37,7 +50,13 @@ public sealed class TrustedTimeProvider : ITrustedTimeProvider, IDisposable
         }
         else
         {
-            _httpClient = new HttpClient
+            var handler = new SocketsHttpHandler
+            {
+                ConnectTimeout = RequestTimeout,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                ConnectCallback = ConnectWithDirectIpFallbackAsync
+            };
+            _httpClient = new HttpClient(handler)
             {
                 Timeout = RequestTimeout
             };
@@ -67,7 +86,11 @@ public sealed class TrustedTimeProvider : ITrustedTimeProvider, IDisposable
                     using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     timeoutCts.CancelAfter(RequestTimeout);
 
-                    using var request = new HttpRequestMessage(HttpMethod.Head, endpoint);
+                    using var request = new HttpRequestMessage(HttpMethod.Head, endpoint.Uri);
+                    if (endpoint.FallbackIps.Count > 0)
+                    {
+                        request.Options.Set(FallbackIpsOptionKey, endpoint.FallbackIps);
+                    }
                     using var response = await _httpClient.SendAsync(
                         request,
                         HttpCompletionOption.ResponseHeadersRead,
@@ -134,6 +157,71 @@ public sealed class TrustedTimeProvider : ITrustedTimeProvider, IDisposable
 
         timeUtc = default;
         return false;
+    }
+
+    private static async ValueTask<Stream> ConnectWithDirectIpFallbackAsync(
+        SocketsHttpConnectionContext context,
+        CancellationToken cancellationToken)
+    {
+        var port = context.DnsEndPoint.Port > 0 ? context.DnsEndPoint.Port : 443;
+
+        // 1. Try normal OS DNS first (works in normal operation and behind corporate proxies)
+        try
+        {
+            var dnsSocket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await dnsSocket.ConnectAsync(context.DnsEndPoint.Host, port, cancellationToken).ConfigureAwait(false);
+                return new NetworkStream(dnsSocket, ownsSocket: true);
+            }
+            catch
+            {
+                dnsSocket.Dispose();
+                throw;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Fall through to direct-IP fallback when local DNS proxy (127.0.0.1:53) is stopped during --teardown
+        }
+
+        if (!context.InitialRequestMessage.Options.TryGetValue(FallbackIpsOptionKey, out var fallbackIps) ||
+            fallbackIps.Count == 0)
+        {
+            throw new SocketException((int)SocketError.HostNotFound);
+        }
+
+        Exception? lastException = null;
+        foreach (var rawIp in fallbackIps)
+        {
+            if (!IPAddress.TryParse(rawIp, out var ip))
+            {
+                continue;
+            }
+
+            var socket = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(new IPEndPoint(ip, port), cancellationToken).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                socket.Dispose();
+                throw;
+            }
+            catch (Exception ex)
+            {
+                socket.Dispose();
+                lastException = ex;
+            }
+        }
+
+        throw lastException ?? new SocketException((int)SocketError.HostUnreachable);
     }
 
     public void Dispose()

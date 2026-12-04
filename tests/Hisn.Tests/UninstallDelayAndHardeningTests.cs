@@ -1,9 +1,18 @@
+using System.IO.Pipes;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Hisn.Core.Contracts;
+using Hisn.Core.Engine;
 using Hisn.Core.Models;
 using Hisn.Data.Repositories;
+using Hisn.Ipc.Constants;
+using Hisn.Ipc.Dtos;
 using Hisn.Platform.Windows.Gateways;
 using Hisn.Platform.Windows.Implementations;
+using Hisn.Service.HostedServices;
 using Hisn.Service.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Hisn.Tests;
@@ -457,5 +466,154 @@ public sealed class UninstallDelayAndHardeningTests
 
         public Task<bool> AreSafeBootServicesRegisteredAsync(IEnumerable<string> serviceNames, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
+    }
+
+    [Fact]
+    public async Task TrustedTimeProvider_SetsFallbackIpOptions_AndReadsServerDateHeader()
+    {
+        var expectedServerUtc = new DateTimeOffset(2026, 12, 4, 15, 0, 0, TimeSpan.Zero);
+        Uri? capturedUri = null;
+        IReadOnlyList<string>? capturedFallbackIps = null;
+
+        using var handler = new StubHttpMessageHandler(request =>
+        {
+            capturedUri = request.RequestUri;
+            request.Options.TryGetValue(
+                new HttpRequestOptionsKey<IReadOnlyList<string>>("HisnTimeFallbackIps"),
+                out capturedFallbackIps);
+
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+            response.Headers.Date = expectedServerUtc;
+            return response;
+        });
+
+        using var httpClient = new HttpClient(handler);
+        using var provider = new TrustedTimeProvider(httpClient: httpClient);
+
+        Assert.False(provider.HasVerifiedNetworkTime);
+
+        var actualUtc = await provider.GetCurrentTimeUtcAsync();
+
+        Assert.True(provider.HasVerifiedNetworkTime);
+        Assert.Equal(expectedServerUtc, actualUtc);
+        Assert.Equal("https://family.cloudflare-dns.com/", capturedUri?.AbsoluteUri);
+        Assert.NotNull(capturedFallbackIps);
+        Assert.Contains("1.1.1.3", capturedFallbackIps);
+    }
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(handler(request));
+    }
+
+    [Fact]
+    public async Task RequestUninstallAsync_WhenGuardianPinIsSet_RejectsWithoutValidPin_AndSucceedsWithValidPin()
+    {
+        var repo = new InMemoryGuardianAuthRepository();
+        var timeProvider = new FakeTrustedTimeProvider(DateTimeOffset.UtcNow);
+        using var service = CreateGuardianLockService(repo, timeProvider);
+
+        var setResult = await service.SetGuardianLockAsync(newPin: "4321", cooldownMinutes: 0, currentPin: null);
+        Assert.True(setResult.Success);
+
+        var missingPin = await service.RequestUninstallAsync("Unauthorized attempt", pin: null);
+        Assert.False(missingPin.HasPendingUninstall);
+        Assert.Equal("InvalidPin", missingPin.ErrorCode);
+
+        var wrongPin = await service.RequestUninstallAsync("Unauthorized attempt", pin: "0000");
+        Assert.False(wrongPin.HasPendingUninstall);
+        Assert.Equal("InvalidPin", wrongPin.ErrorCode);
+
+        var validPin = await service.RequestUninstallAsync("Authorized attempt", pin: "4321");
+        Assert.True(validPin.HasPendingUninstall);
+        Assert.Null(validPin.ErrorCode);
+    }
+
+    [Fact]
+    public async Task NamedPipeServerHost_CommandPrepareUninstall_RejectsNonElevatedClient_WithAdminRequired()
+    {
+        var pipeName = $"Hisn_NonAdmin_Test_{Guid.NewGuid():N}";
+        var repo = new InMemoryGuardianAuthRepository();
+        var timeProvider = new FakeTrustedTimeProvider(DateTimeOffset.UtcNow);
+        using var guardian = CreateGuardianLockService(repo, timeProvider);
+        var guard = new DefaultProtectionTransitionGuard(secretKey: RandomNumberGenerator.GetBytes(32));
+        var recorder = new NoOpBlackBoxRecorder();
+        using var engine = new ProtectionEngine([], guard, recorder, DevicePolicyBundle.Default);
+        var teardown = new SafeWindowsTeardownManager(
+            new StubWfpGateway(),
+            new StubNetworkGateway(),
+            new StubBrowserPolicyGateway(),
+            new StubAppFirewallWfpGateway(),
+            new SpySystemAclGateway(),
+            @"C:\Program Files\Hisn");
+
+        using var server = new NamedPipeServerHost(
+            engine,
+            new StubPolicyRepository(),
+            recorder,
+            new NonElevatedIpcPipeFactory(),
+            NullLogger<NamedPipeServerHost>.Instance,
+            pipeName,
+            guardianLockService: guardian,
+            teardownManager: teardown);
+
+        await server.StartAsync(CancellationToken.None);
+        try
+        {
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            await client.ConnectAsync(5000);
+
+            using var ioCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var envelope = IpcEnvelope.Create<object?>(IpcConstants.CommandPrepareUninstall, null);
+            var json = JsonSerializer.Serialize(envelope);
+
+            var writer = new StreamWriter(client, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), bufferSize: 4096, leaveOpen: true) { AutoFlush = true };
+            await using (writer.ConfigureAwait(false))
+            {
+                using var reader = new StreamReader(client, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+
+                await writer.WriteLineAsync(json.AsMemory(), ioCts.Token);
+                await writer.FlushAsync(ioCts.Token);
+                var responseLine = await reader.ReadLineAsync(ioCts.Token);
+                Assert.NotNull(responseLine);
+
+                var response = JsonSerializer.Deserialize<IpcResponse<UnlockTokenResultDto>>(
+                    responseLine,
+                    CaseInsensitiveJsonOptions);
+
+                Assert.NotNull(response);
+                Assert.True(response.Success);
+                Assert.NotNull(response.Data);
+                Assert.False(response.Data.Success);
+                Assert.Equal("AdminRequired", response.Data.Status);
+            }
+        }
+        finally
+        {
+            await server.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private static readonly JsonSerializerOptions CaseInsensitiveJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private sealed class NonElevatedIpcPipeFactory : ISafeIpcPipeFactory
+    {
+        public NamedPipeServerStream CreateServerPipe(string pipeName) =>
+            new(pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, inBufferSize: 4096, outBufferSize: 4096);
+
+        public bool IsCallerElevatedAdministrator(NamedPipeServerStream pipe) => false;
+    }
+
+    private sealed class StubPolicyRepository : IPolicyRepository
+    {
+        public Task<DevicePolicyBundle> GetActivePolicyAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(DevicePolicyBundle.Default);
+
+        public Task SavePolicyAsync(DevicePolicyBundle policy, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 }

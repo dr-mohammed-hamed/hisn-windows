@@ -33,7 +33,7 @@ public sealed record RequestUnlockTokenRequest(
 
 public sealed record GetUninstallStatusRequest();
 
-public sealed record RequestUninstallRequest(string Reason);
+public sealed record RequestUninstallRequest(string Reason, string? Pin = null);
 
 public sealed record CancelUninstallRequest();
 

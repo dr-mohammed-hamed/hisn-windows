@@ -541,3 +541,63 @@ public sealed class ProcessGuardThrottleTests
             => Task.CompletedTask;
     }
 }
+
+public sealed class DiagnosticsBundleExporterHardeningTests
+{
+    [Fact]
+    public async Task ExportAsync_RejectsBlockedRoot_AndProducesUniqueZipFiles()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"HisnDiagExportTest_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var guard = new DefaultProtectionTransitionGuard(secretKey: RandomNumberGenerator.GetBytes(32));
+            var recorder = new NoOpRecorder();
+            using var engine = new ProtectionEngine([], guard, recorder, DevicePolicyBundle.Default);
+            using var forwarder = new UpstreamDnsForwarder(NullLogger<UpstreamDnsForwarder>.Instance);
+            await using var proxy = new LocalDnsProxyServer(forwarder, NullLogger<LocalDnsProxyServer>.Instance, listenPort: 0);
+            var exporter = new DiagnosticsBundleExporter(engine, new StubDiagnosticRepo(), new StubEnvironmentAuditor(), proxy);
+
+            var windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            var blockedResult = await exporter.ExportAsync(windowsDir);
+            Assert.False(blockedResult.Success);
+            Assert.Null(blockedResult.ZipFilePath);
+
+            var first = await exporter.ExportAsync(tempRoot);
+            var second = await exporter.ExportAsync(tempRoot);
+
+            Assert.True(first.Success);
+            Assert.True(second.Success);
+            Assert.NotNull(first.ZipFilePath);
+            Assert.NotNull(second.ZipFilePath);
+            Assert.NotEqual(first.ZipFilePath, second.ZipFilePath);
+            Assert.True(File.Exists(first.ZipFilePath));
+            Assert.True(File.Exists(second.ZipFilePath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    private sealed class NoOpRecorder : IBlackBoxRecorder
+    {
+        public Task RecordEventAsync(DiagnosticSeverity severity, string source, string message, string? metadataJson = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RecordTamperAttemptAsync(string source, string description, string? forensicPayload = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class StubDiagnosticRepo : IDiagnosticRepository
+    {
+        public Task AppendEventAsync(DiagnosticEvent evt, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<DiagnosticEvent>> GetRecentEventsAsync(int maxCount = 50, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<DiagnosticEvent>>([]);
+    }
+
+    private sealed class StubEnvironmentAuditor : IOsEnvironmentAuditor
+    {
+        public OsEnvironmentReport AuditEnvironment() =>
+            new("Windows Test", new Version(10, 0, 22621), true, false, false, "TestUser");
+    }
+}

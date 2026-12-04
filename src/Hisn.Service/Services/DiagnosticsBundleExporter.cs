@@ -42,18 +42,23 @@ public sealed class DiagnosticsBundleExporter
                 return new DiagnosticsExportResultDto(false, null, validationError);
             }
 
+            if (HasAnyReparsePointInHierarchy(targetDir))
+            {
+                return new DiagnosticsExportResultDto(false, null, "Export directory or an ancestor path cannot be a symlink or junction.");
+            }
+
             if (!Directory.Exists(targetDir))
             {
                 Directory.CreateDirectory(targetDir);
             }
 
-            if (new DirectoryInfo(targetDir).Attributes.HasFlag(FileAttributes.ReparsePoint))
+            if (HasAnyReparsePointInHierarchy(targetDir))
             {
-                return new DiagnosticsExportResultDto(false, null, "Export directory cannot be a symlink or junction.");
+                return new DiagnosticsExportResultDto(false, null, "Export directory or an ancestor path cannot be a symlink or junction.");
             }
 
             var timestamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-            var zipPath = Path.Combine(targetDir, $"Hisn-Diagnostics-{timestamp}.zip");
+            var zipPath = Path.Combine(targetDir, $"Hisn-Diagnostics-{timestamp}-{Guid.NewGuid().ToString("N")[..6]}.zip");
 
             var statuses = await _protectionEngine.GetShieldStatusesAsync(ct).ConfigureAwait(false);
             var policy = _protectionEngine.CurrentPolicy;
@@ -74,7 +79,7 @@ public sealed class DiagnosticsBundleExporter
             var envReport = _environmentAuditor.AuditEnvironment();
             var recentEvents = await _diagnosticRepository.GetRecentEventsAsync(100, ct).ConfigureAwait(false);
 
-            var zipStream = new FileStream(zipPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+            var zipStream = new FileStream(zipPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             await using (zipStream.ConfigureAwait(false))
             {
                 using var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: false);
@@ -124,6 +129,22 @@ public sealed class DiagnosticsBundleExporter
         {
             return new DiagnosticsExportResultDto(false, null, ex.Message);
         }
+    }
+
+    internal static bool HasAnyReparsePointInHierarchy(string path)
+    {
+        var current = new DirectoryInfo(path);
+        while (current is not null)
+        {
+            if (current.Exists && current.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return true;
+            }
+
+            current = current.Parent;
+        }
+
+        return false;
     }
 
     public static bool TryResolveSafeOutputDirectory(string? outputDirectory, out string resolvedDir, out string? error)
