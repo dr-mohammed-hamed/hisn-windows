@@ -34,6 +34,7 @@ public sealed class NamedPipeServerHost : BackgroundService
     private readonly ISafeInstalledAppsDiscoveryGateway? _appDiscoveryGateway;
     private readonly IWindowsTeardownManager? _teardownManager;
     private readonly WatchdogPeerMonitorService? _watchdogPeerMonitor;
+    private readonly SelfUpdateOrchestrator? _updateOrchestrator;
     private readonly ILogger<NamedPipeServerHost> _logger;
     private readonly string _pipeName;
     private readonly SemaphoreSlim _clientConcurrencyGate = new(32, 32);
@@ -51,8 +52,9 @@ public sealed class NamedPipeServerHost : BackgroundService
         ILogger<NamedPipeServerHost> logger,
         ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null,
         IWindowsTeardownManager? teardownManager = null,
-        WatchdogPeerMonitorService? watchdogPeerMonitor = null)
-        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway, teardownManager, watchdogPeerMonitor)
+        WatchdogPeerMonitorService? watchdogPeerMonitor = null,
+        SelfUpdateOrchestrator? updateOrchestrator = null)
+        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway, teardownManager, watchdogPeerMonitor, updateOrchestrator)
     {
     }
 
@@ -78,7 +80,8 @@ public sealed class NamedPipeServerHost : BackgroundService
         DiagnosticsBundleExporter? diagnosticsExporter = null,
         ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null,
         IWindowsTeardownManager? teardownManager = null,
-        WatchdogPeerMonitorService? watchdogPeerMonitor = null)
+        WatchdogPeerMonitorService? watchdogPeerMonitor = null,
+        SelfUpdateOrchestrator? updateOrchestrator = null)
     {
         _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
         _policyRepository = policyRepository ?? throw new ArgumentNullException(nameof(policyRepository));
@@ -92,6 +95,7 @@ public sealed class NamedPipeServerHost : BackgroundService
         _appDiscoveryGateway = appDiscoveryGateway;
         _teardownManager = teardownManager;
         _watchdogPeerMonitor = watchdogPeerMonitor;
+        _updateOrchestrator = updateOrchestrator;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -615,6 +619,66 @@ public sealed class NamedPipeServerHost : BackgroundService
                 return JsonSerializer.Serialize(
                     IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(true, item, null)),
                     JsonOptions);
+            }
+
+            case IpcConstants.CommandGetUpdateStatus:
+            {
+                if (_updateOrchestrator is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UpdateStatusDto>(envelope.CorrelationId, "Self-update orchestrator is not configured."),
+                        JsonOptions);
+                }
+
+                var status = await _updateOrchestrator.GetStatusAsync(cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, status), JsonOptions);
+            }
+
+            case IpcConstants.CommandCheckForUpdates:
+            {
+                if (_updateOrchestrator is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UpdateStatusDto>(envelope.CorrelationId, "Self-update orchestrator is not configured."),
+                        JsonOptions);
+                }
+
+                var status = await _updateOrchestrator.CheckForUpdatesAsync(cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, status), JsonOptions);
+            }
+
+            case IpcConstants.CommandApplyLocalUpdate:
+            {
+                if (_updateOrchestrator is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UpdateActionResultDto>(envelope.CorrelationId, "Self-update orchestrator is not configured."),
+                        JsonOptions);
+                }
+
+                if (!_pipeFactory.IsCallerElevatedAdministrator(pipe))
+                {
+                    await _recorder.RecordTamperAttemptAsync(
+                        "NamedPipeServerHost",
+                        "Rejected CommandApplyLocalUpdate from non-elevated IPC client.",
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(
+                            envelope.CorrelationId,
+                            new UpdateActionResultDto(false, "Administrator privileges are required to apply updates.", null, false)),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<ApplyLocalUpdateRequestDto>(JsonOptions);
+                if (req is null || string.IsNullOrWhiteSpace(req.PackagePath))
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UpdateActionResultDto>(envelope.CorrelationId, "Invalid ApplyLocalUpdateRequestDto payload."),
+                        JsonOptions);
+                }
+
+                var result = await _updateOrchestrator.ApplyLocalUpdateAsync(req.PackagePath, cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
             }
 
             default:

@@ -56,6 +56,17 @@ public interface IIpcClient : IAsyncDisposable
         RequestUninstallAsync(reason, cancellationToken);
 
     Task<UninstallStatusDto?> CancelUninstallAsync(CancellationToken cancellationToken = default);
+
+    Task<UpdateStatusDto?> GetUpdateStatusAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<UpdateStatusDto?>(null);
+
+    Task<UpdateStatusDto?> CheckForUpdatesAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<UpdateStatusDto?>(null);
+
+    Task<UpdateActionResultDto?> ApplyLocalUpdateAsync(
+        string packagePath,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<UpdateActionResultDto?>(null);
 }
 
 public interface IIpcServer : IAsyncDisposable

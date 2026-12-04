@@ -142,6 +142,49 @@
         </StackPanel>
       </ui:Card>
 
+      <!-- 5. Hisn Updates Card -->
+      <ui:Card Margin="0,12,0,0">
+        <StackPanel>
+          <ui:TextBlock Text="{DynamicResource UpdatesTitle}" FontTypography="BodyStrong" />
+
+          <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+            <ui:TextBlock Text="{DynamicResource UpdatesCurrentVersionLabel}"
+                          Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <ui:TextBlock Text="{Binding CurrentAppVersion}"
+                          FlowDirection="LeftToRight"
+                          FontWeight="SemiBold"
+                          Margin="6,0,0,0" />
+          </StackPanel>
+
+          <ui:TextBlock Text="{Binding UpdateStatusMessage}"
+                        TextWrapping="Wrap"
+                        Margin="0,6,0,10">
+            <ui:TextBlock.Style>
+              <Style TargetType="ui:TextBlock">
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsUpdateAvailable}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </ui:TextBlock.Style>
+          </ui:TextBlock>
+
+          <StackPanel Orientation="Horizontal">
+            <ui:Button Command="{Binding CheckForUpdatesCommand}"
+                       Content="{DynamicResource BtnCheckForUpdates}"
+                       Icon="{ui:SymbolIcon ArrowSync24}"
+                       Appearance="Primary"
+                       Margin="0,0,8,0" />
+            <ui:Button Command="{Binding InstallLocalUpdatePackageCommand}"
+                       Content="{DynamicResource BtnInstallLocalUpdate}"
+                       Icon="{ui:SymbolIcon Open24}"
+                       Appearance="Secondary" />
+          </StackPanel>
+        </StackPanel>
+      </ui:Card>
+
       <!-- Version Card -->
       <ui:Card Margin="0,12,0,0">
         <StackPanel Orientation="Horizontal">

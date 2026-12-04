@@ -177,6 +177,79 @@ public sealed class UninstallDelayAndHardeningTests
     }
 
     [Fact]
+    public void ComputeRemainingMilliseconds_AfterReboot_WhenPostBootUptimeExceedsRequestedUptime_WithNetworkTime_CompletesAfter48Hours()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var request = new PendingUnlockRequest(
+            Id: "reboot-uptime-catchup",
+            RequestedAtUtc: now.AddHours(-49),
+            UnlockAtUtc: now.AddHours(-1),
+            RequestedUptimeMs: 3_600_000, // 1h uptime when requested
+            RequiredWaitMs: GuardianLockService.MandatoryUninstallDelayMs,
+            Reason: "Reboot uptime catchup test",
+            Status: "Pending",
+            RequestedWithNetworkTime: true);
+
+        // Post-reboot uptime (2h) > RequestedUptimeMs (1h), so uptimeDelta >= 0 even though a reboot occurred
+        var remainingMs = GuardianLockService.ComputeRemainingMilliseconds(
+            request,
+            now,
+            nowUptimeMs: 7_200_000,
+            hasVerifiedNetworkTime: true);
+
+        Assert.Equal(0L, remainingMs);
+    }
+
+    [Fact]
+    public void ComputeRemainingMilliseconds_AfterReboot_WithRebootObserved_AndNetworkTime_CompletesAfter48Hours()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var request = new PendingUnlockRequest(
+            Id: "reboot-observed-legacy",
+            RequestedAtUtc: now.AddHours(-49),
+            UnlockAtUtc: now.AddHours(-1),
+            RequestedUptimeMs: 3_600_000,
+            RequiredWaitMs: GuardianLockService.MandatoryUninstallDelayMs,
+            Reason: "Legacy reboot observed test",
+            Status: "Pending",
+            RequestedWithNetworkTime: false,
+            RebootObserved: true);
+
+        var remainingMs = GuardianLockService.ComputeRemainingMilliseconds(
+            request,
+            now,
+            nowUptimeMs: 7_200_000,
+            hasVerifiedNetworkTime: true);
+
+        Assert.Equal(0L, remainingMs);
+    }
+
+    [Fact]
+    public void ComputeRemainingMilliseconds_OfflineSpoofedPastClock_WithoutReboot_StillRequiresFullWait()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var request = new PendingUnlockRequest(
+            Id: "offline-clock-spoof",
+            RequestedAtUtc: now.AddHours(-49),
+            UnlockAtUtc: now.AddHours(-1),
+            RequestedUptimeMs: 3_600_000,
+            RequiredWaitMs: GuardianLockService.MandatoryUninstallDelayMs,
+            Reason: "Offline clock spoof test",
+            Status: "Pending",
+            RequestedWithNetworkTime: false,
+            RebootObserved: false);
+
+        // Only 10 seconds elapsed monotonically without a reboot
+        var remainingMs = GuardianLockService.ComputeRemainingMilliseconds(
+            request,
+            now,
+            nowUptimeMs: 3_610_000,
+            hasVerifiedNetworkTime: true);
+
+        Assert.Equal(GuardianLockService.MandatoryUninstallDelayMs - 10_000L, remainingMs);
+    }
+
+    [Fact]
     public async Task TryClaimUninstallAuthorizationAsync_RejectsWhenOfflineWithoutNetworkAnchor()
     {
         var repo = new InMemoryGuardianAuthRepository();

@@ -55,3 +55,9 @@ uncommitted_changes.patch
 خريطه الوصول لاول نسخه جاهزه للنشر.md
 HisnSandbox.generated.wsb
 sandbox/HisnSandbox.generated.wsb
+
+# Signing Secrets & Update Packages
+.secrets/
+*.pem
+*.key
+*.hisnup

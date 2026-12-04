@@ -367,6 +367,82 @@ public sealed class NamedPipeIpcClient : IIpcClient
         }
     }
 
+    public async Task<UpdateStatusDto?> GetUpdateStatusAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<object, UpdateStatusDto>(
+                IpcConstants.CommandGetUpdateStatus,
+                new object(),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true } ? response.Data : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<UpdateStatusDto?> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<object, UpdateStatusDto>(
+                IpcConstants.CommandCheckForUpdates,
+                new object(),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true } ? response.Data : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<UpdateActionResultDto?> ApplyLocalUpdateAsync(
+        string packagePath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packagePath);
+
+        try
+        {
+            var response = await SendRequestAsync<ApplyLocalUpdateRequestDto, UpdateActionResultDto>(
+                IpcConstants.CommandApplyLocalUpdate,
+                new ApplyLocalUpdateRequestDto(packagePath),
+                cancellationToken).ConfigureAwait(false);
+
+            if (response is { Success: true, Data: not null })
+            {
+                return response.Data;
+            }
+
+            return new UpdateActionResultDto(
+                false,
+                response?.ErrorMessage ?? "Failed to apply update.",
+                null,
+                false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new UpdateActionResultDto(false, ex.Message, null, false);
+        }
+    }
+
     private async Task<IpcResponse<TResponse>?> SendRequestAsync<TRequest, TResponse>(
         string commandName,
         TRequest payload,

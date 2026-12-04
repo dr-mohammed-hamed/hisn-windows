@@ -140,6 +140,20 @@
   <sys:String x:Key="UninstallPinLockedOut">Too many failed Guardian PIN attempts. Please wait and try again.</sys:String>
   <sys:String x:Key="VersionLabel">System Version:</sys:String>
 
+  <!-- Self-Update Card -->
+  <sys:String x:Key="UpdatesTitle">Hisn Updates</sys:String>
+  <sys:String x:Key="UpdatesCurrentVersionLabel">Current Version:</sys:String>
+  <sys:String x:Key="BtnCheckForUpdates">Check for Updates</sys:String>
+  <sys:String x:Key="BtnInstallLocalUpdate">Install Signed Update (.hisnup)</sys:String>
+  <sys:String x:Key="UpdateFileDialogFilter">Hisn Signed Update (*.hisnup)|*.hisnup</sys:String>
+  <sys:String x:Key="UpdateChecking">Checking for updates...</sys:String>
+  <sys:String x:Key="UpdateUpToDate">Hisn is up to date.</sys:String>
+  <sys:String x:Key="UpdateCloudNotConfigured">Cloud OTA is not configured yet; you can install a signed update package (.hisnup) locally.</sys:String>
+  <sys:String x:Key="UpdateAvailableFormat">New update available: version {0}</sys:String>
+  <sys:String x:Key="UpdateApplying">Verifying signature and applying update...</sys:String>
+  <sys:String x:Key="UpdateAppliedRestarting">Update verified; applying and restarting protection...</sys:String>
+  <sys:String x:Key="UpdateApplyFailed">Failed to apply update.</sys:String>
+
   <!-- System Tray -->
   <sys:String x:Key="TrayOpen">Open Hisn</sys:String>
   <sys:String x:Key="TrayExit">Exit</sys:String>

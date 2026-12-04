@@ -146,7 +146,8 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
             await using (command.ConfigureAwait(false))
             {
                 command.CommandText = $@"
-                    SELECT id, requested_at_utc, unlock_at_utc, requested_uptime_ms, required_wait_ms, reason, status
+                    SELECT id, requested_at_utc, unlock_at_utc, requested_uptime_ms, required_wait_ms, reason, status,
+                           requested_with_network_time, reboot_observed
                     FROM {safeTable}
                     WHERE status = 'Pending'
                     ORDER BY requested_at_utc DESC
@@ -172,8 +173,19 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                     var requiredWaitMs = reader.GetInt64(4);
                     var reason = reader.GetString(5);
                     var status = reader.GetString(6);
+                    var requestedWithNetworkTime = !reader.IsDBNull(7) && reader.GetInt64(7) != 0;
+                    var rebootObserved = !reader.IsDBNull(8) && reader.GetInt64(8) != 0;
 
-                    return new PendingUnlockRequest(id, requestedAt, unlockAt, requestedUptimeMs, requiredWaitMs, reason, status);
+                    return new PendingUnlockRequest(
+                        id,
+                        requestedAt,
+                        unlockAt,
+                        requestedUptimeMs,
+                        requiredWaitMs,
+                        reason,
+                        status,
+                        requestedWithNetworkTime,
+                        rebootObserved);
                 }
             }
         }
@@ -214,9 +226,11 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                         command.Transaction = transaction;
                         command.CommandText = $@"
                             INSERT OR REPLACE INTO {safeTable}
-                                (id, requested_at_utc, unlock_at_utc, requested_uptime_ms, required_wait_ms, reason, status)
+                                (id, requested_at_utc, unlock_at_utc, requested_uptime_ms, required_wait_ms, reason, status,
+                                 requested_with_network_time, reboot_observed)
                             VALUES
-                                ($id, $requestedAt, $unlockAt, $requestedUptimeMs, $requiredWaitMs, $reason, $status);
+                                ($id, $requestedAt, $unlockAt, $requestedUptimeMs, $requiredWaitMs, $reason, $status,
+                                 $requestedWithNetworkTime, $rebootObserved);
                         ";
 
                         command.Parameters.AddWithValue("$id", request.Id);
@@ -226,6 +240,8 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                         command.Parameters.AddWithValue("$requiredWaitMs", request.RequiredWaitMs);
                         command.Parameters.AddWithValue("$reason", request.Reason);
                         command.Parameters.AddWithValue("$status", request.Status);
+                        command.Parameters.AddWithValue("$requestedWithNetworkTime", request.RequestedWithNetworkTime ? 1 : 0);
+                        command.Parameters.AddWithValue("$rebootObserved", request.RebootObserved ? 1 : 0);
 
                         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                     }

@@ -14,7 +14,7 @@ public sealed class SqliteSchemaMigrator : ISchemaMigrator, IDisposable
         _connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
     }
 
-    public int TargetVersion => 4;
+    public int TargetVersion => 5;
 
     public async Task<int> GetCurrentVersionAsync(CancellationToken cancellationToken = default)
     {
@@ -97,6 +97,11 @@ public sealed class SqliteSchemaMigrator : ISchemaMigrator, IDisposable
                         if (currentVersion < 4)
                         {
                             await ApplyMigrationV4Async(connection, transaction, cancellationToken).ConfigureAwait(false);
+                        }
+
+                        if (currentVersion < 5)
+                        {
+                            await ApplyMigrationV5Async(connection, transaction, cancellationToken).ConfigureAwait(false);
                         }
 
                         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -301,6 +306,32 @@ public sealed class SqliteSchemaMigrator : ISchemaMigrator, IDisposable
         {
             command.Transaction = transaction;
             command.CommandText = v4Sql;
+            command.Parameters.AddWithValue("$appliedAt", DateTimeOffset.UtcNow.ToString("O"));
+
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ApplyMigrationV5Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        const string v5Sql = @"
+            ALTER TABLE unlock_requests ADD COLUMN requested_with_network_time INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE unlock_requests ADD COLUMN reboot_observed INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE uninstall_requests ADD COLUMN requested_with_network_time INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE uninstall_requests ADD COLUMN reboot_observed INTEGER NOT NULL DEFAULT 0;
+
+            INSERT OR REPLACE INTO schema_migrations (version, applied_at_utc)
+            VALUES (5, $appliedAt);
+        ";
+
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = v5Sql;
             command.Parameters.AddWithValue("$appliedAt", DateTimeOffset.UtcNow.ToString("O"));
 
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

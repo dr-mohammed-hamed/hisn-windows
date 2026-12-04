@@ -7,4 +7,7 @@ public sealed record OtaManifestDto(
     string ExpectedAuthenticodeSubject,
     long PackageSizeBytes,
     DateTimeOffset ReleasedAtUtc,
-    bool IsMandatorySecurityUpdate);
+    bool IsMandatorySecurityUpdate,
+    string? SignatureBase64 = null,
+    string? SignatureAlgorithm = null,
+    string? ReleaseNotes = null);

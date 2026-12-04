@@ -162,7 +162,9 @@ public sealed class GuardianLockService : IDisposable
                     ClockTamperDetected: !clockOk);
             }
 
-            var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64, _trustedTimeProvider.HasVerifiedNetworkTime);
+            var nowUptimeMs = Environment.TickCount64;
+            pending = await MarkRebootObservedIfNeededAsync(pending, nowUptimeMs, _authRepository.SaveUnlockRequestAsync, ct).ConfigureAwait(false);
+            var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, nowUptimeMs, _trustedTimeProvider.HasVerifiedNetworkTime);
             var remainingSeconds = (long)Math.Ceiling(remainingMs / 1000.0);
 
             return new GuardianStatusDto(
@@ -262,12 +264,14 @@ public sealed class GuardianLockService : IDisposable
                         RequestedUptimeMs: nowUptimeMs,
                         RequiredWaitMs: waitMs,
                         Reason: safeReason,
-                        Status: "Pending");
+                        Status: "Pending",
+                        RequestedWithNetworkTime: _trustedTimeProvider.HasVerifiedNetworkTime);
 
                     await _authRepository.SaveUnlockRequestAsync(newRequest, ct).ConfigureAwait(false);
                     return new UnlockTokenResultDto(false, "CooldownStarted", null, null, settings.CooldownMinutes * 60L);
                 }
 
+                existing = await MarkRebootObservedIfNeededAsync(existing, nowUptimeMs, _authRepository.SaveUnlockRequestAsync, ct).ConfigureAwait(false);
                 var remainingMs = ComputeRemainingMilliseconds(existing, nowUtc, nowUptimeMs, _trustedTimeProvider.HasVerifiedNetworkTime);
                 if (remainingMs == 0)
                 {
@@ -296,6 +300,14 @@ public sealed class GuardianLockService : IDisposable
             var pending = await _authRepository.GetActiveUninstallRequestAsync(ct).ConfigureAwait(false);
             var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
             var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
+            if (pending is not null)
+            {
+                pending = await MarkRebootObservedIfNeededAsync(
+                    pending,
+                    Environment.TickCount64,
+                    _authRepository.SaveUninstallRequestAsync,
+                    ct).ConfigureAwait(false);
+            }
 
             return BuildUninstallStatus(pending, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
         }
@@ -319,6 +331,11 @@ public sealed class GuardianLockService : IDisposable
 
             if (existing is not null)
             {
+                existing = await MarkRebootObservedIfNeededAsync(
+                    existing,
+                    Environment.TickCount64,
+                    _authRepository.SaveUninstallRequestAsync,
+                    ct).ConfigureAwait(false);
                 return BuildUninstallStatus(existing, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
             }
 
@@ -366,7 +383,8 @@ public sealed class GuardianLockService : IDisposable
                 RequestedUptimeMs: Environment.TickCount64,
                 RequiredWaitMs: MandatoryUninstallDelayMs,
                 Reason: safeReason,
-                Status: "Pending");
+                Status: "Pending",
+                RequestedWithNetworkTime: _trustedTimeProvider.HasVerifiedNetworkTime);
 
             await _authRepository.SaveUninstallRequestAsync(newRequest, ct).ConfigureAwait(false);
             await _recorder.RecordEventAsync(
@@ -455,7 +473,9 @@ public sealed class GuardianLockService : IDisposable
         var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
         var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
         var hasNetworkTime = _trustedTimeProvider.HasVerifiedNetworkTime;
-        var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64, hasNetworkTime);
+        var nowUptimeMs = Environment.TickCount64;
+        pending = await MarkRebootObservedIfNeededAsync(pending, nowUptimeMs, _authRepository.SaveUninstallRequestAsync, ct).ConfigureAwait(false);
+        var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, nowUptimeMs, hasNetworkTime);
 
         if (!hasNetworkTime)
         {
@@ -547,15 +567,24 @@ public sealed class GuardianLockService : IDisposable
         bool hasVerifiedNetworkTime = false)
     {
         var trustedRemainingMs = (long)Math.Ceiling((request.UnlockAtUtc - nowUtc).TotalMilliseconds);
-        var uptimeDelta = nowUptimeMs - request.RequestedUptimeMs;
 
-        if (uptimeDelta >= 0)
+        // When both request creation and current evaluation are backed by verified HTTPS network time,
+        // wall-clock spoofing is impossible and reboots must never reset or extend the countdown.
+        if (hasVerifiedNetworkTime && request.RequestedWithNetworkTime)
+        {
+            return Math.Max(0L, trustedRemainingMs);
+        }
+
+        var uptimeDelta = nowUptimeMs - request.RequestedUptimeMs;
+        var hasRebooted = request.RebootObserved || uptimeDelta < 0;
+
+        if (!hasRebooted)
         {
             var monotonicRemainingMs = request.RequiredWaitMs - uptimeDelta;
             return Math.Max(0L, Math.Max(trustedRemainingMs, monotonicRemainingMs));
         }
 
-        // A reboot reset Environment.TickCount64 (uptimeDelta < 0).
+        // A reboot reset Environment.TickCount64 (either observed earlier or uptimeDelta < 0).
         // If we have verified HTTPS network time, trust it so normal daily reboots
         // do not trap users in an endless 48h continuous-uptime requirement.
         // If offline (no verified network anchor), fall back to post-boot uptime to block wall-clock spoofing.
@@ -566,6 +595,22 @@ public sealed class GuardianLockService : IDisposable
 
         var offlineMonotonicRemainingMs = Math.Max(0L, request.RequiredWaitMs - Math.Max(0L, nowUptimeMs));
         return Math.Max(0L, Math.Max(trustedRemainingMs, offlineMonotonicRemainingMs));
+    }
+
+    private static async Task<PendingUnlockRequest> MarkRebootObservedIfNeededAsync(
+        PendingUnlockRequest pending,
+        long nowUptimeMs,
+        Func<PendingUnlockRequest, CancellationToken, Task> saveAsync,
+        CancellationToken ct)
+    {
+        if (pending.RebootObserved || nowUptimeMs >= pending.RequestedUptimeMs)
+        {
+            return pending;
+        }
+
+        var updated = pending with { RebootObserved = true };
+        await saveAsync(updated, ct).ConfigureAwait(false);
+        return updated;
     }
 
     private static long GetRemainingPinLockoutSeconds(GuardianLockSettings settings, DateTimeOffset nowUtc, long nowUptimeMs)

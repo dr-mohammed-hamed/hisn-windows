@@ -17,7 +17,9 @@ public sealed record PendingUnlockRequest(
     long RequestedUptimeMs,
     long RequiredWaitMs,
     string Reason,
-    string Status);
+    string Status,
+    bool RequestedWithNetworkTime = false,
+    bool RebootObserved = false);
 
 public interface IGuardianAuthRepository
 {

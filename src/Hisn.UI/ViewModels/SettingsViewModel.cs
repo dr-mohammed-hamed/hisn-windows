@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using Hisn.Ipc.Contracts;
 using Hisn.Ipc.Dtos;
 using Hisn.UI.Services;
+using Microsoft.Win32;
 
 namespace Hisn.UI.ViewModels;
 
@@ -18,6 +19,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly LocalizationService _localizationService;
     private GuardianStatusDto? _lastGuardianStatus;
     private UninstallStatusDto? _lastUninstallStatus;
+    private UpdateStatusDto? _lastUpdateStatus;
 
     public event EventHandler? PinInputsCleared;
 
@@ -79,6 +81,25 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _isBusy;
 
+    // Self-Update
+    [ObservableProperty]
+    private string _currentAppVersion = ResolveUiVersion();
+
+    [ObservableProperty]
+    private string? _availableUpdateVersion;
+
+    [ObservableProperty]
+    private string _updateStatusMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _isCheckingForUpdates;
+
+    [ObservableProperty]
+    private bool _isApplyingUpdate;
+
+    [ObservableProperty]
+    private bool _isUpdateAvailable;
+
     public ObservableCollection<CooldownOption> CooldownOptions { get; } = [];
 
     public SettingsViewModel(IIpcClient ipcClient, LocalizationService localizationService)
@@ -91,6 +112,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             RebuildCooldownOptions();
             RenderGuardianStatusSummary();
             RenderUninstallStatus();
+            RenderUpdateStatus();
         };
     }
 
@@ -113,13 +135,16 @@ public sealed partial class SettingsViewModel : ObservableObject
             var statusTask = _ipcClient.GetGuardianStatusAsync(cancellationToken);
             var snapshotTask = _ipcClient.GetProtectionSnapshotAsync(cancellationToken);
             var uninstallTask = _ipcClient.GetUninstallStatusAsync(cancellationToken);
-            await Task.WhenAll(statusTask, snapshotTask, uninstallTask).ConfigureAwait(true);
+            var updateTask = _ipcClient.GetUpdateStatusAsync(cancellationToken);
+            await Task.WhenAll(statusTask, snapshotTask, uninstallTask, updateTask).ConfigureAwait(true);
 
             _lastGuardianStatus = await statusTask.ConfigureAwait(true);
             _lastUninstallStatus = await uninstallTask.ConfigureAwait(true);
+            _lastUpdateStatus = await updateTask.ConfigureAwait(true);
             if (await snapshotTask.ConfigureAwait(true) is { ServiceVersion: { Length: > 0 } svcVersion })
             {
                 Version = svcVersion;
+                CurrentAppVersion = svcVersion;
             }
 
             if (_lastGuardianStatus is { } status)
@@ -130,6 +155,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             RenderGuardianStatusSummary();
             RenderUninstallStatus();
+            RenderUpdateStatus();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -412,6 +438,128 @@ public sealed partial class SettingsViewModel : ObservableObject
             _localizationService.GetString("UninstallRemainingFormat"),
             hours,
             minutes);
+    }
+
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync(CancellationToken cancellationToken)
+    {
+        if (IsCheckingForUpdates || IsApplyingUpdate)
+        {
+            return;
+        }
+
+        IsCheckingForUpdates = true;
+        UpdateStatusMessage = _localizationService.GetString("UpdateChecking");
+        try
+        {
+            _lastUpdateStatus = await _ipcClient.CheckForUpdatesAsync(cancellationToken).ConfigureAwait(true);
+            RenderUpdateStatus();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusMessage = ex.Message;
+        }
+        finally
+        {
+            IsCheckingForUpdates = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task InstallLocalUpdatePackageAsync(CancellationToken cancellationToken)
+    {
+        if (IsApplyingUpdate || IsCheckingForUpdates)
+        {
+            return;
+        }
+
+        var dialog = new OpenFileDialog
+        {
+            Filter = _localizationService.GetString("UpdateFileDialogFilter"),
+            CheckFileExists = true,
+            Multiselect = false
+        };
+
+        if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.FileName))
+        {
+            return;
+        }
+
+        IsApplyingUpdate = true;
+        UpdateStatusMessage = _localizationService.GetString("UpdateApplying");
+        try
+        {
+            var result = await _ipcClient.ApplyLocalUpdateAsync(dialog.FileName, cancellationToken).ConfigureAwait(true);
+            if (result is { Success: true })
+            {
+                UpdateStatusMessage = result.RestartInitiated
+                    ? _localizationService.GetString("UpdateAppliedRestarting")
+                    : (string.IsNullOrWhiteSpace(result.Message)
+                        ? _localizationService.GetString("UpdateAppliedRestarting")
+                        : result.Message);
+            }
+            else
+            {
+                UpdateStatusMessage = result?.Message ?? _localizationService.GetString("UpdateApplyFailed");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusMessage = ex.Message;
+        }
+        finally
+        {
+            IsApplyingUpdate = false;
+        }
+    }
+
+    private void RenderUpdateStatus()
+    {
+        if (_lastUpdateStatus is not { } status)
+        {
+            IsUpdateAvailable = false;
+            AvailableUpdateVersion = null;
+            UpdateStatusMessage = _localizationService.GetString("StatusServiceOffline");
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(status.CurrentVersion))
+        {
+            CurrentAppVersion = status.CurrentVersion;
+        }
+
+        if (!string.IsNullOrWhiteSpace(status.LastError))
+        {
+            IsUpdateAvailable = false;
+            AvailableUpdateVersion = null;
+            UpdateStatusMessage = status.LastError;
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(status.AvailableVersion))
+        {
+            IsUpdateAvailable = true;
+            AvailableUpdateVersion = status.AvailableVersion;
+            UpdateStatusMessage = string.Format(
+                CultureInfo.CurrentCulture,
+                _localizationService.GetString("UpdateAvailableFormat"),
+                status.AvailableVersion);
+            return;
+        }
+
+        IsUpdateAvailable = false;
+        AvailableUpdateVersion = null;
+        UpdateStatusMessage = status.IsCloudConfigured
+            ? _localizationService.GetString("UpdateUpToDate")
+            : _localizationService.GetString("UpdateCloudNotConfigured");
     }
 
     [RelayCommand]

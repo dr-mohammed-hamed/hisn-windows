@@ -23,4 +23,7 @@ public static class IpcConstants
     public const string CommandRequestUninstall = "RequestUninstall";
     public const string CommandCancelUninstall = "CancelUninstall";
     public const string CommandPrepareUninstall = "PrepareUninstall";
+    public const string CommandGetUpdateStatus = "GetUpdateStatus";
+    public const string CommandCheckForUpdates = "CheckForUpdates";
+    public const string CommandApplyLocalUpdate = "ApplyLocalUpdate";
 }

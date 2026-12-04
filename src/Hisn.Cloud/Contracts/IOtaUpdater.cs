@@ -15,3 +15,12 @@ public interface IOtaIntegrityVerifier
 
     Task<bool> VerifyAuthenticodeSignatureAsync(string packageFilePath, string expectedSubjectName, CancellationToken cancellationToken = default);
 }
+
+public interface ISignedUpdateVerifier
+{
+    Task<VerifiedUpdateResult> VerifyAndExtractPackageAsync(
+        string packagePath,
+        string currentVersion,
+        string extractDirectory,
+        CancellationToken cancellationToken = default);
+}

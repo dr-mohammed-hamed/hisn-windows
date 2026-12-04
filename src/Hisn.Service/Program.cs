@@ -2,6 +2,8 @@ using System.Globalization;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
+using Hisn.Cloud.Contracts;
+using Hisn.Cloud.Services;
 using Hisn.Core.Contracts;
 using Hisn.Core.Engine;
 using Hisn.Data.Database;
@@ -40,6 +42,8 @@ public static class Program
         {
             var isTeardown = args.Any(a => string.Equals(a, "--teardown", StringComparison.OrdinalIgnoreCase));
             var isPrepareUninstall = args.Any(a => string.Equals(a, "--prepare-uninstall", StringComparison.OrdinalIgnoreCase));
+            var isApplyUpdate = args.Any(a => string.Equals(a, "--apply-update", StringComparison.OrdinalIgnoreCase));
+            var isInstallUpdate = args.Any(a => string.Equals(a, "--install-update", StringComparison.OrdinalIgnoreCase));
             var isDryRun = args.Any(a => string.Equals(a, "--dry-run", StringComparison.OrdinalIgnoreCase));
 
             var host = Host.CreateDefaultBuilder(args)
@@ -76,6 +80,7 @@ public static class Program
                         services.AddSingleton<ISafeAppFirewallWfpGateway, StubAppFirewallWfpGateway>();
                         services.AddSingleton<ISafeAppSignatureVerifier, StubAppSignatureVerifier>();
                         services.AddSingleton<ISafeInstalledAppsDiscoveryGateway, StubInstalledAppsDiscoveryGateway>();
+                        services.AddSingleton<ISafeUpdateApplierGateway, StubUpdateApplierGateway>();
                     }
                     else
 #endif
@@ -91,6 +96,7 @@ public static class Program
                         services.AddSingleton<ISafeAppFirewallWfpGateway, WindowsAppFirewallWfpGateway>();
                         services.AddSingleton<ISafeAppSignatureVerifier, WindowsAppSignatureVerifier>();
                         services.AddSingleton<ISafeInstalledAppsDiscoveryGateway, WindowsInstalledAppsDiscoveryGateway>();
+                        services.AddSingleton<ISafeUpdateApplierGateway, WindowsUpdateApplierGateway>();
                     }
 
                     services.AddSingleton<IWindowsTeardownManager>(sp => new SafeWindowsTeardownManager(
@@ -120,7 +126,16 @@ public static class Program
                     services.AddSingleton<GuardianLockService>();
                     services.AddSingleton<DiagnosticsBundleExporter>();
 
-                    if (!isTeardown && !isPrepareUninstall)
+                    // Self-Update & OTA Services
+                    services.AddSingleton(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
+                    services.AddSingleton<IOtaUpdater>(sp => new CloudflareR2OtaUpdater(
+                        sp.GetRequiredService<HttpClient>(),
+                        Environment.GetEnvironmentVariable("HISN_OTA_MANIFEST_URL")));
+                    services.AddSingleton<ISignedUpdateVerifier, SignedUpdateVerifier>();
+                    services.AddSingleton<SelfUpdateOrchestrator>();
+                    services.AddSingleton<AtomicUpdateApplier>();
+
+                    if (!isTeardown && !isPrepareUninstall && !isApplyUpdate && !isInstallUpdate)
                     {
                         // Hosted Background Services
                         services.AddHostedService<ProtectionOrchestratorService>();
@@ -131,6 +146,51 @@ public static class Program
                     }
                 })
                 .Build();
+
+            if (isApplyUpdate)
+            {
+                if (!AtomicUpdateApplier.TryParseArgs(args, out var applierOptions) || applierOptions is null)
+                {
+                    await Console.Error.WriteLineAsync(
+                        "Invalid --apply-update arguments. Expected: --apply-update --staging <dir> --target <dir> --backup <dir> --prev-version <v> --target-version <v>").ConfigureAwait(false);
+                    return 1;
+                }
+
+                var applier = host.Services.GetRequiredService<AtomicUpdateApplier>();
+                return await applier.RunAsync(applierOptions).ConfigureAwait(false);
+            }
+
+            if (isInstallUpdate)
+            {
+                if (!TryGetOptionValue(args, "--install-update", out var packagePath) || string.IsNullOrWhiteSpace(packagePath))
+                {
+                    await Console.Error.WriteLineAsync("Missing package path. Usage: --install-update <path-to-package.hisnup>").ConfigureAwait(false);
+                    return 1;
+                }
+
+                var fullPackagePath = Path.GetFullPath(packagePath);
+                if (!File.Exists(fullPackagePath))
+                {
+                    await Console.Error.WriteLineAsync($"Update package file not found: '{fullPackagePath}'.").ConfigureAwait(false);
+                    return 1;
+                }
+
+                var updateResult = await TryApplyLocalUpdateViaPipeAsync(fullPackagePath).ConfigureAwait(false);
+                if (updateResult is null)
+                {
+                    await Console.Error.WriteLineAsync("Failed to communicate with running HisnProtectionService via Named Pipe.").ConfigureAwait(false);
+                    return 1;
+                }
+
+                if (!updateResult.Success)
+                {
+                    await Console.Error.WriteLineAsync($"Update rejected: {updateResult.Message}").ConfigureAwait(false);
+                    return 1;
+                }
+
+                Console.WriteLine(updateResult.Message ?? $"Update to {updateResult.TargetVersion} initiated.");
+                return 0;
+            }
 
             if (isPrepareUninstall)
             {
@@ -315,6 +375,60 @@ public static class Program
             }
 
             return response.Data ?? new UnlockTokenResultDto(response.Success, response.Success ? "Verified" : "PipeError", response.ErrorMessage, null, 0);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    private static bool TryGetOptionValue(string[] args, string optionName, out string? value)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], optionName, StringComparison.OrdinalIgnoreCase))
+            {
+                value = args[i + 1];
+                return true;
+            }
+        }
+
+        value = null;
+        return false;
+    }
+
+    private static async Task<UpdateActionResultDto?> TryApplyLocalUpdateViaPipeAsync(
+        string packagePath,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var pipe = new NamedPipeClientStream(".", IpcConstants.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            await pipe.ConnectAsync(IpcConstants.ConnectTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+
+            using var writer = new StreamWriter(pipe, new UTF8Encoding(false), bufferSize: 1024, leaveOpen: true) { AutoFlush = true };
+            using var reader = new StreamReader(pipe, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
+
+            var envelope = IpcEnvelope.Create(IpcConstants.CommandApplyLocalUpdate, new ApplyLocalUpdateRequestDto(packagePath));
+            await writer.WriteLineAsync(JsonSerializer.Serialize(envelope, PipeJsonOptions)).ConfigureAwait(false);
+
+            var responseLine = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(responseLine))
+            {
+                return null;
+            }
+
+            var response = JsonSerializer.Deserialize<IpcResponse<UpdateActionResultDto>>(responseLine, PipeJsonOptions);
+            if (response is null)
+            {
+                return null;
+            }
+
+            return response.Data ?? new UpdateActionResultDto(response.Success, response.ErrorMessage, null, false);
         }
         catch (TimeoutException)
         {

@@ -14,8 +14,19 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $DistRoot = Join-Path $RepoRoot "dist\Hisn-Beta-win-x64"
 $BinDir = Join-Path $DistRoot "bin"
 
+$BuildPropsPath = Join-Path $RepoRoot "Directory.Build.props"
+if (-not (Test-Path $BuildPropsPath)) {
+    throw "Directory.Build.props not found at: $BuildPropsPath"
+}
+[xml]$buildProps = Get-Content -Path $BuildPropsPath -Encoding UTF8
+$Version = ($buildProps.Project.PropertyGroup.Version | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    throw "Could not read <Version> from Directory.Build.props."
+}
+$Version = $Version.Trim()
+
 Write-Host "`n======================================================================" -ForegroundColor Cyan
-Write-Host "      حِصْن للويندوز — بناء حزمة النسخة التجريبية للأهل والأصدقاء        " -ForegroundColor Yellow
+Write-Host "      حِصْن للويندوز v$Version — بناء حزمة النسخة التجريبية للأهل والأصدقاء" -ForegroundColor Yellow
 Write-Host "======================================================================`n" -ForegroundColor Cyan
 
 if (Test-Path $DistRoot) {
@@ -24,7 +35,7 @@ if (Test-Path $DistRoot) {
 New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
 
 if (-not $SkipPublish) {
-    Write-Host "[1/3] تجميع ونشر التطبيقات (win-x64 Self-Contained)..." -ForegroundColor Cyan
+    Write-Host "[1/4] تجميع ونشر التطبيقات (win-x64 Self-Contained)..." -ForegroundColor Cyan
 
     $projects = @(
         "src\Hisn.Service\Hisn.Service.csproj",
@@ -44,7 +55,30 @@ if (-not $SkipPublish) {
     Write-Host "    [✓] تم تجميع جميع الملفات بنجاح في: $BinDir" -ForegroundColor Green
 }
 
-Write-Host "`n[2/3] إنشاء سكربتات التثبيت وإزالة التثبيت الآمنة..." -ForegroundColor Cyan
+$PrivateKeyPath = Join-Path $RepoRoot ".secrets\hisn-signing-private.pem"
+$SignScriptPath = Join-Path $PSScriptRoot "Sign-HisnUpdate.ps1"
+if ((Test-Path $PrivateKeyPath -PathType Leaf) -and (Test-Path $SignScriptPath -PathType Leaf)) {
+    Write-Host "`n[2/4] توقيع حزمة التحديث الرقمية (ECDSA P-384 + SHA-384)..." -ForegroundColor Cyan
+    $SignedPackagePath = Join-Path $DistRoot "Hisn-Update-v$Version.hisnup"
+    $ManifestPath = Join-Path $DistRoot "version.json"
+    & $SignScriptPath `
+        -SourceDir $BinDir `
+        -OutputPackagePath $SignedPackagePath `
+        -Version $Version `
+        -ManifestOutputPath $ManifestPath `
+        -DownloadUrl "https://updates.hisn.app/Hisn-Update-v$Version.hisnup" `
+        -ReleaseNotes "Hisn for Windows v$Version" `
+        -PrivateKeyPath $PrivateKeyPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "فشل توقيع حزمة التحديث عبر Sign-HisnUpdate.ps1."
+    }
+    Write-Host "    [✓] تم توليد حزمة التحديث الموقّعة: $SignedPackagePath" -ForegroundColor Green
+    Write-Host "    [✓] تم توليد بيان الإصدار: $ManifestPath" -ForegroundColor Green
+} else {
+    Write-Host "`n[2/4] تخطي التوقيع الرقمي (لم يتم العثور على .secrets\hisn-signing-private.pem)." -ForegroundColor Yellow
+}
+
+Write-Host "`n[3/4] إنشاء سكربتات التثبيت وإزالة التثبيت الآمنة..." -ForegroundColor Cyan
 
 $InstallPs1 = @'
 # ==============================================================================
@@ -80,36 +114,81 @@ try {
 
     $InstallDir = "C:\Program Files\Hisn"
     $SourceBin = Join-Path $PSScriptRoot "bin"
+    $uiExe = Join-Path $InstallDir "Hisn.UI.exe"
+    $installedServiceExe = Join-Path $InstallDir "Hisn.Service.exe"
 
     if (-not (Test-Path (Join-Path $SourceBin "Hisn.Service.exe"))) {
         throw "لم يتم العثور على ملفات البرنامج في $SourceBin"
     }
 
-    # 2. Check for existing hardened installation & stop previous services cleanly
-    Write-Host "[1/5] إيقاف أي نسخ سابقة من الحصن..." -ForegroundColor White
+    # 2. Check for existing hardened installation (Scenario A vs Scenario B)
+    Write-Host "[1/5] التحقق من وجود نسخة سابقة من الحصن..." -ForegroundColor White
     $existingProtection = Get-Service -Name "HisnProtectionService" -ErrorAction SilentlyContinue
-    if ($existingProtection -and $existingProtection.Status -ne "Stopped") {
-        try {
-            Stop-Service -Name "HisnProtectionService" -Force -ErrorAction Stop
-        } catch {
-            Write-Host "`n[X] توجد نسخة محصّنة من حِصْن تعمل حالياً ولا يمكن استبدالها مباشرة." -ForegroundColor Red
-            Write-Host "    يرجى تنفيذ الإزالة المصرح بها أولاً (الإعدادات -> طلب إزالة الحصن -> مهلة 48 ساعة ثم تشغيل Uninstall-Hisn.cmd)، أو التحديث عبر التحديث السحابي الموقّع مستقبلاً." -ForegroundColor Yellow
-            Write-Host "[X] An active hardened Hisn installation is protected against direct overwrite." -ForegroundColor Red
-            Write-Host "    Complete authorized uninstall first (Settings -> Request Uninstall -> 48h delay, then run Uninstall-Hisn.cmd) before reinstalling." -ForegroundColor Yellow
-            Read-Host "اضغط Enter للإغلاق"
-            exit 1
-        }
-    }
+    $isProtectionRunning = $existingProtection -and ($existingProtection.Status -eq "Running")
 
+    $isAclProtected = $false
     if (Test-Path $InstallDir) {
         $probeFile = Join-Path $InstallDir ".write_probe"
         try {
             [System.IO.File]::WriteAllText($probeFile, "probe")
             Remove-Item -Path $probeFile -Force -ErrorAction SilentlyContinue
         } catch {
+            $isAclProtected = $true
+        }
+    }
+
+    $isActiveHardened = $isProtectionRunning -or $isAclProtected
+    if ($isActiveHardened) {
+        $updatePackage = Get-ChildItem -Path $PSScriptRoot -Filter "Hisn-Update-v*.hisnup" -File -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            Select-Object -First 1
+
+        if ($updatePackage -and (Test-Path $installedServiceExe)) {
+            Write-Host "`n[*] تم اكتشاف نسخة محصّنة نشطة من حِصْن؛ جاري الترقية الفورية عبر الحزمة الموقّعة:" -ForegroundColor Cyan
+            Write-Host "    $($updatePackage.Name)" -ForegroundColor White
+            Write-Host "[*] Active hardened Hisn detected; applying signed update package immediately..." -ForegroundColor Cyan
+
+            & $installedServiceExe --install-update $updatePackage.FullName
+            $updateExit = $LASTEXITCODE
+            if ($updateExit -eq 0) {
+                Write-Host "`n[✓] تم ترقية حِصْن فوراً عبر التحديث الموقّع بنجاح دون الحاجة لمهلة الـ 48 ساعة!" -ForegroundColor Green
+                Write-Host "[✓] Hisn was upgraded immediately via signed update without needing the 48-hour delay!" -ForegroundColor Green
+                Start-Sleep -Seconds 3
+                try {
+                    & runas.exe /trustlevel:0x20000 "$uiExe" | Out-Null
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "    [!] يرجى فتح حِصْن من اختصار سطح المكتب." -ForegroundColor Yellow
+                    }
+                } catch {
+                    Write-Host "    [!] يرجى فتح حِصْن من اختصار سطح المكتب." -ForegroundColor Yellow
+                }
+                Read-Host "اضغط Enter للإغلاق"
+                exit 0
+            } else {
+                Write-Host "`n[X] فشل تطبيق التحديث الموقّع (رمز الخروج: $updateExit). قد يكون التوقيع غير صالح أو الإصدار أقدم/مساوٍ للنسخة المثبتة." -ForegroundColor Red
+                Write-Host "[X] Signed update failed (exit code: $updateExit). The signature may be invalid or the version is older/equal to the installed version." -ForegroundColor Red
+                Read-Host "اضغط Enter للإغلاق"
+                exit 1
+            }
+        }
+
+        if ($isProtectionRunning) {
+            try {
+                Stop-Service -Name "HisnProtectionService" -Force -ErrorAction Stop
+            } catch {
+                Write-Host "`n[X] توجد نسخة محصّنة من حِصْن تعمل حالياً ولا يمكن استبدالها مباشرة." -ForegroundColor Red
+                Write-Host "    يرجى تنفيذ الإزالة المصرح بها أولاً (الإعدادات -> طلب إزالة الحصن -> مهلة 48 ساعة ثم تشغيل Uninstall-Hisn.cmd)، أو التحديث عبر حزمة .hisnup الموقّعة." -ForegroundColor Yellow
+                Write-Host "[X] An active hardened Hisn installation is protected against direct overwrite." -ForegroundColor Red
+                Write-Host "    Complete authorized uninstall first (Settings -> Request Uninstall -> 48h delay, then run Uninstall-Hisn.cmd) or provide a signed .hisnup package." -ForegroundColor Yellow
+                Read-Host "اضغط Enter للإغلاق"
+                exit 1
+            }
+        }
+
+        if ($isAclProtected) {
             Write-Host "`n[X] مجلد التثبيت ($InstallDir) محمي بصلاحيات النظام (Read-Only for Admins)." -ForegroundColor Red
-            Write-Host "    يرجى إزالة النسخة الحالية عبر Uninstall-Hisn.cmd بعد إتمام مهلة الـ 48 ساعة ثم إعادة التثبيت." -ForegroundColor Yellow
-            Write-Host "[X] Install directory ($InstallDir) is ACL-protected. Run authorized Uninstall-Hisn.cmd before reinstalling." -ForegroundColor Red
+            Write-Host "    يرجى إزالة النسخة الحالية عبر Uninstall-Hisn.cmd بعد إتمام مهلة الـ 48 ساعة ثم إعادة التثبيت، أو توفير حزمة تحديث موقّعة (.hisnup)." -ForegroundColor Yellow
+            Write-Host "[X] Install directory ($InstallDir) is ACL-protected. Run authorized Uninstall-Hisn.cmd before reinstalling or provide a signed .hisnup package." -ForegroundColor Red
             Read-Host "اضغط Enter للإغلاق"
             exit 1
         }
@@ -136,68 +215,126 @@ try {
     Get-Process -Name "Hisn.UI", "Hisn.Service", "Hisn.Watchdog" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 600
 
-    # 3. Copy files to Program Files
-    Write-Host "[2/5] نسخ ملفات البرنامج إلى $InstallDir..." -ForegroundColor White
-    if (-not (Test-Path $InstallDir)) {
-        New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    }
-    Copy-Item -Path (Join-Path $SourceBin "*") -Destination $InstallDir -Recurse -Force
-    Copy-Item -Path (Join-Path $PSScriptRoot "Uninstall-Hisn.ps1") -Destination (Join-Path $InstallDir "Uninstall-Hisn.ps1") -Force
-    Copy-Item -Path (Join-Path $PSScriptRoot "Uninstall-Hisn.cmd") -Destination (Join-Path $InstallDir "Uninstall-Hisn.cmd") -Force
-
-    # 4. Register Windows Services
-    Write-Host "[3/5] تسجيل وتشغيل خدمات الحماية في الخلفية..." -ForegroundColor White
-    $serviceExe = Join-Path $InstallDir "Hisn.Service.exe"
-    $watchdogExe = Join-Path $InstallDir "Hisn.Watchdog.exe"
-
-    & sc.exe create HisnProtectionService binPath= "`"$serviceExe`"" start= auto obj= LocalSystem DisplayName= "Hisn Protection Service" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "تعذّر تسجيل خدمة HisnProtectionService (رمز الخروج: $LASTEXITCODE)." }
-    & sc.exe description HisnProtectionService "Tamper-resistant family DNS and safety enforcement service for Hisn for Windows." | Out-Null
-    & sc.exe failure HisnProtectionService reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
-
-    & sc.exe create HisnWatchdogService binPath= "`"$watchdogExe`"" start= auto obj= LocalSystem DisplayName= "Hisn Watchdog Service" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "تعذّر تسجيل خدمة HisnWatchdogService (رمز الخروج: $LASTEXITCODE)." }
-    & sc.exe description HisnWatchdogService "Companion health and self-recovery watchdog for Hisn Protection Service." | Out-Null
-    & sc.exe failure HisnWatchdogService reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
-
-    Start-Service -Name "HisnProtectionService"
-    Start-Sleep -Seconds 2
-    if ((Get-Service -Name "HisnProtectionService").Status -ne "Running") {
-        throw "تعذّر تشغيل خدمة HisnProtectionService."
-    }
-    Start-Service -Name "HisnWatchdogService"
-
-    # 5. Startup, Shortcuts & Add/Remove Programs
-    Write-Host "[4/5] تسجيل بدء التشغيل التلقائي واختصارات النظام..." -ForegroundColor White
-    $uiExe = Join-Path $InstallDir "Hisn.UI.exe"
+    # Scenario B: Fresh Install — Atomic All-or-Nothing with Auto-Rollback
     $runKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
-    Set-ItemProperty -Path $runKey -Name "HisnUI" -Value "`"$uiExe`" --minimized"
-
-    $shell = New-Object -ComObject WScript.Shell
+    $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HisnForWindows"
     $startMenuShortcut = Join-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs" "Hisn for Windows.lnk"
     $desktopShortcut = Join-Path ([Environment]::GetFolderPath("CommonDesktopDirectory")) "Hisn for Windows.lnk"
 
-    foreach ($lnkPath in @($startMenuShortcut, $desktopShortcut)) {
-        $shortcut = $shell.CreateShortcut($lnkPath)
-        $shortcut.TargetPath = $uiExe
-        $shortcut.WorkingDirectory = $InstallDir
-        $shortcut.IconLocation = "$uiExe,0"
-        $shortcut.Description = "Hisn for Windows (حِصْن)"
-        $shortcut.Save()
-    }
+    $installDirPopulated = $false
+    $runKeyCreated = $false
+    $shortcutsCreated = $false
+    $uninstallKeyCreated = $false
+    $protectionServiceCreated = $false
+    $watchdogServiceCreated = $false
+    $protectionServiceConfirmedRunning = $false
 
-    $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HisnForWindows"
-    if (-not (Test-Path $uninstallKey)) {
-        New-Item -Path $uninstallKey -Force | Out-Null
+    try {
+        # Step 1: Copy files to Program Files
+        Write-Host "[2/5] نسخ ملفات البرنامج إلى $InstallDir..." -ForegroundColor White
+        if (-not (Test-Path $InstallDir)) {
+            New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+        }
+        $installDirPopulated = $true
+        Copy-Item -Path (Join-Path $SourceBin "*") -Destination $InstallDir -Recurse -Force
+        Copy-Item -Path (Join-Path $PSScriptRoot "Uninstall-Hisn.ps1") -Destination (Join-Path $InstallDir "Uninstall-Hisn.ps1") -Force
+        Copy-Item -Path (Join-Path $PSScriptRoot "Uninstall-Hisn.cmd") -Destination (Join-Path $InstallDir "Uninstall-Hisn.cmd") -Force
+
+        # Step 2: Create Shortcuts, HKLM Run key & Uninstall registry key BEFORE starting HisnProtectionService
+        Write-Host "[3/5] تسجيل بدء التشغيل التلقائي واختصارات النظام..." -ForegroundColor White
+        Set-ItemProperty -Path $runKey -Name "HisnUI" -Value "`"$uiExe`" --minimized"
+        $runKeyCreated = $true
+
+        $shell = New-Object -ComObject WScript.Shell
+        foreach ($lnkPath in @($startMenuShortcut, $desktopShortcut)) {
+            $shortcut = $shell.CreateShortcut($lnkPath)
+            $shortcut.TargetPath = $uiExe
+            $shortcut.WorkingDirectory = $InstallDir
+            $shortcut.IconLocation = "$uiExe,0"
+            $shortcut.Description = "Hisn for Windows (حِصْن)"
+            $shortcut.Save()
+        }
+        $shortcutsCreated = $true
+
+        if (-not (Test-Path $uninstallKey)) {
+            New-Item -Path $uninstallKey -Force | Out-Null
+        }
+        $uninstallKeyCreated = $true
+        Set-ItemProperty -Path $uninstallKey -Name "DisplayName" -Value "Hisn for Windows (حِصْن)"
+        Set-ItemProperty -Path $uninstallKey -Name "DisplayIcon" -Value "$uiExe,0"
+        Set-ItemProperty -Path $uninstallKey -Name "DisplayVersion" -Value "__HISN_VERSION__"
+        Set-ItemProperty -Path $uninstallKey -Name "Publisher" -Value "Hisn Team"
+        Set-ItemProperty -Path $uninstallKey -Name "InstallLocation" -Value $InstallDir
+        Set-ItemProperty -Path $uninstallKey -Name "UninstallString" -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\Uninstall-Hisn.ps1`""
+        Set-ItemProperty -Path $uninstallKey -Name "NoModify" -Value 1 -Type DWord
+        Set-ItemProperty -Path $uninstallKey -Name "NoRepair" -Value 1 -Type DWord
+
+        # Step 3: Register Windows Services
+        Write-Host "[4/5] تسجيل وتشغيل خدمات الحماية في الخلفية..." -ForegroundColor White
+        $serviceExe = Join-Path $InstallDir "Hisn.Service.exe"
+        $watchdogExe = Join-Path $InstallDir "Hisn.Watchdog.exe"
+
+        & sc.exe create HisnProtectionService binPath= "`"$serviceExe`"" start= auto obj= LocalSystem DisplayName= "Hisn Protection Service" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "تعذّر تسجيل خدمة HisnProtectionService (رمز الخروج: $LASTEXITCODE)." }
+        $protectionServiceCreated = $true
+        & sc.exe description HisnProtectionService "Tamper-resistant family DNS and safety enforcement service for Hisn for Windows." | Out-Null
+        & sc.exe failure HisnProtectionService reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
+
+        & sc.exe create HisnWatchdogService binPath= "`"$watchdogExe`"" start= auto obj= LocalSystem DisplayName= "Hisn Watchdog Service" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "تعذّر تسجيل خدمة HisnWatchdogService (رمز الخروج: $LASTEXITCODE)." }
+        $watchdogServiceCreated = $true
+        & sc.exe description HisnWatchdogService "Companion health and self-recovery watchdog for Hisn Protection Service." | Out-Null
+        & sc.exe failure HisnWatchdogService reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
+
+        # Step 4: Start Watchdog FIRST, then ProtectionService
+        Start-Service -Name "HisnWatchdogService"
+        Start-Service -Name "HisnProtectionService"
+        Start-Sleep -Seconds 2
+        if ((Get-Service -Name "HisnProtectionService").Status -ne "Running") {
+            throw "تعذّر تشغيل خدمة HisnProtectionService."
+        }
+        $protectionServiceConfirmedRunning = $true
+    } catch {
+        $installException = $_
+        if (-not $protectionServiceConfirmedRunning) {
+            Write-Host "`n[!] فشل التثبيت؛ جاري التراجع التلقائي وتنظيف النظام (Auto-Rollback)..." -ForegroundColor Yellow
+            Write-Host "[!] Installation failed; performing automatic rollback..." -ForegroundColor Yellow
+
+            if ($protectionServiceCreated -or $watchdogServiceCreated) {
+                foreach ($svc in @("HisnProtectionService", "HisnWatchdogService")) {
+                    $s = Get-Service -Name $svc -ErrorAction SilentlyContinue
+                    if ($s) {
+                        if ($s.Status -ne "Stopped") {
+                            Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
+                            $stopDeadline = (Get-Date).AddSeconds(5)
+                            while (((Get-Service -Name $svc -ErrorAction SilentlyContinue).Status -ne "Stopped") -and (Get-Date) -lt $stopDeadline) {
+                                Start-Sleep -Milliseconds 200
+                            }
+                        }
+                        & sc.exe delete $svc | Out-Null
+                    }
+                }
+            }
+
+            Get-Process -Name "Hisn.UI", "Hisn.Service", "Hisn.Watchdog" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 400
+
+            if ($runKeyCreated) {
+                Remove-ItemProperty -Path $runKey -Name "HisnUI" -ErrorAction SilentlyContinue
+            }
+            if ($uninstallKeyCreated) {
+                Remove-Item -Path $uninstallKey -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            if ($shortcutsCreated) {
+                Remove-Item -Path $startMenuShortcut, $desktopShortcut -Force -ErrorAction SilentlyContinue
+            }
+            if ($installDirPopulated -and (Test-Path $InstallDir)) {
+                Remove-Item -Path $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            Write-Host "    [✓] تم التراجع التلقائي وتنظيف جميع الملفات والمفاتيح بنجاح." -ForegroundColor Green
+        }
+        throw $installException
     }
-    Set-ItemProperty -Path $uninstallKey -Name "DisplayName" -Value "Hisn for Windows (حِصْن)"
-    Set-ItemProperty -Path $uninstallKey -Name "DisplayIcon" -Value "$uiExe,0"
-    Set-ItemProperty -Path $uninstallKey -Name "DisplayVersion" -Value "1.0.0"
-    Set-ItemProperty -Path $uninstallKey -Name "Publisher" -Value "Hisn Team"
-    Set-ItemProperty -Path $uninstallKey -Name "InstallLocation" -Value $InstallDir
-    Set-ItemProperty -Path $uninstallKey -Name "UninstallString" -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\Uninstall-Hisn.ps1`""
-    Set-ItemProperty -Path $uninstallKey -Name "NoModify" -Value 1 -Type DWord
-    Set-ItemProperty -Path $uninstallKey -Name "NoRepair" -Value 1 -Type DWord
 
     Write-Host "[5/5] تشغيل لوحة تحكم الحصن بصلاحيات المستخدم القياسية..." -ForegroundColor White
     try {
@@ -375,11 +512,12 @@ $ReadmeTxt = @"
    - واي فاي الفنادق والمقاهي (Captive Portals): إذا لم تظهر صفحة تسجيل الدخول للواي فاي العام، استخدم "الإيقاف المؤقت الآمن" من الإعدادات لمدة دقائق ثم أعد تفعيل الحماية.
 "@
 
-[System.IO.File]::WriteAllText((Join-Path $DistRoot "Install-Hisn.ps1"), $InstallPs1, [System.Text.UTF8Encoding]::new($true))
+$InstallPs1Resolved = $InstallPs1.Replace("__HISN_VERSION__", $Version)
+[System.IO.File]::WriteAllText((Join-Path $DistRoot "Install-Hisn.ps1"), $InstallPs1Resolved, [System.Text.UTF8Encoding]::new($true))
 [System.IO.File]::WriteAllText((Join-Path $DistRoot "Install-Hisn.cmd"), $InstallCmd, [System.Text.Encoding]::ASCII)
 [System.IO.File]::WriteAllText((Join-Path $DistRoot "Uninstall-Hisn.ps1"), $UninstallPs1, [System.Text.UTF8Encoding]::new($true))
 [System.IO.File]::WriteAllText((Join-Path $DistRoot "Uninstall-Hisn.cmd"), $UninstallCmd, [System.Text.Encoding]::ASCII)
 [System.IO.File]::WriteAllText((Join-Path $DistRoot "README-FRIENDS.txt"), $ReadmeTxt, [System.Text.UTF8Encoding]::new($true))
 
 Write-Host "    [✓] تم إنشاء الحزمة الجاهزة في: $DistRoot" -ForegroundColor Green
-Write-Host "`n[3/3] اكتمل البناء بنجاح!" -ForegroundColor Green
+Write-Host "`n[4/4] اكتمل البناء بنجاح!" -ForegroundColor Green

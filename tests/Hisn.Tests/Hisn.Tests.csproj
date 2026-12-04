@@ -17,6 +17,7 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Hisn.Cloud\Hisn.Cloud.csproj" />
     <ProjectReference Include="..\..\src\Hisn.Core\Hisn.Core.csproj" />
     <ProjectReference Include="..\..\src\Hisn.Data\Hisn.Data.csproj" />
     <ProjectReference Include="..\..\src\Hisn.Ipc\Hisn.Ipc.csproj" />

@@ -16,6 +16,8 @@ public sealed class WatchdogPeerMonitorService : BackgroundService
 
     public void SuspendRecoveryForAuthorizedUninstall() => Interlocked.Exchange(ref _recoverySuspended, 1);
 
+    public void SuspendRecoveryForAuthorizedUpdate() => Interlocked.Exchange(ref _recoverySuspended, 1);
+
     public WatchdogPeerMonitorService(
         ISafeServiceControlGateway serviceControlGateway,
         IBlackBoxRecorder recorder,

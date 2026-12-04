@@ -1,0 +1,124 @@
+using System.Net.Http.Json;
+using Hisn.Cloud.Contracts;
+using Hisn.Cloud.Models;
+
+namespace Hisn.Cloud.Services;
+
+public sealed class CloudflareR2OtaUpdater : IOtaUpdater
+{
+    private readonly HttpClient _httpClient;
+    private readonly string? _manifestUrl;
+
+    public CloudflareR2OtaUpdater(HttpClient httpClient, string? manifestUrl)
+    {
+        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _manifestUrl = manifestUrl;
+    }
+
+    public async Task<OtaManifestDto?> CheckForUpdatesAsync(
+        string currentVersion,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(currentVersion);
+
+        if (string.IsNullOrWhiteSpace(_manifestUrl))
+        {
+            return null;
+        }
+
+        OtaManifestDto? manifest = await _httpClient
+            .GetFromJsonAsync<OtaManifestDto>(_manifestUrl, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (manifest is null)
+        {
+            return null;
+        }
+
+        if (!SignedUpdateVerifier.TryParseComparableVersion(currentVersion, out Version? current) ||
+            !SignedUpdateVerifier.TryParseComparableVersion(manifest.TargetVersion, out Version? target))
+        {
+            return null;
+        }
+
+        return target > current ? manifest : null;
+    }
+
+    public async Task<string> DownloadUpdatePackageAsync(
+        OtaManifestDto manifest,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentException.ThrowIfNullOrWhiteSpace(manifest.DownloadUrl);
+
+        if (manifest.PackageSizeBytes > SignedUpdateVerifier.MaxPackageSizeBytes)
+        {
+            throw new InvalidDataException(
+                $"Declared package size ({manifest.PackageSizeBytes} bytes) exceeds maximum allowed ({SignedUpdateVerifier.MaxPackageSizeBytes} bytes).");
+        }
+
+        using HttpResponseMessage response = await _httpClient
+            .GetAsync(manifest.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        long? contentLength = response.Content.Headers.ContentLength;
+        if (contentLength > SignedUpdateVerifier.MaxPackageSizeBytes)
+        {
+            throw new InvalidDataException(
+                $"Remote package size ({contentLength} bytes) exceeds maximum allowed ({SignedUpdateVerifier.MaxPackageSizeBytes} bytes).");
+        }
+
+        string tempFilePath = Path.Combine(
+            Path.GetTempPath(),
+            $"hisn-update-{Guid.NewGuid():N}.hisnup");
+
+        byte[] buffer = new byte[81920];
+        long totalRead = 0;
+
+        try
+        {
+            await using Stream networkStream = await response.Content
+                .ReadAsStreamAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            await using var fileStream = new FileStream(
+                tempFilePath,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 81920,
+                useAsync: true);
+
+            int bytesRead;
+            while ((bytesRead = await networkStream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                totalRead += bytesRead;
+                if (totalRead > SignedUpdateVerifier.MaxPackageSizeBytes)
+                {
+                    throw new InvalidDataException(
+                        $"Downloaded package exceeded maximum allowed size ({SignedUpdateVerifier.MaxPackageSizeBytes} bytes).");
+                }
+
+                await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
+
+                if (progress is not null && contentLength is > 0)
+                {
+                    progress.Report(Math.Clamp((double)totalRead / contentLength.Value, 0.0, 1.0));
+                }
+            }
+
+            progress?.Report(1.0);
+            return tempFilePath;
+        }
+        catch
+        {
+            if (File.Exists(tempFilePath))
+            {
+                File.Delete(tempFilePath);
+            }
+            throw;
+        }
+    }
+}

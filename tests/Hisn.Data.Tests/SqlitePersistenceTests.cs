@@ -57,7 +57,7 @@ public sealed class SqlitePersistenceTests : IDisposable
         await migrator.MigrateAsync();
 
         var migratedVersion = await migrator.GetCurrentVersionAsync();
-        Assert.Equal(4, migrator.TargetVersion);
+        Assert.Equal(5, migrator.TargetVersion);
         Assert.Equal(migrator.TargetVersion, migratedVersion);
 
         // Verify WAL mode is active

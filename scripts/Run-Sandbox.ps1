@@ -82,7 +82,12 @@ if ($isSandboxRunning) {
         $wsbContent = (Get-Content -Path $WsbTemplateFile -Raw -Encoding UTF8).Replace("{{REPO_ROOT}}", $RepoRoot)
         [System.IO.File]::WriteAllText($WsbGeneratedFile, $wsbContent, [System.Text.UTF8Encoding]::new($false))
         Write-Host "    - جاري تشغيل بيئة Windows Sandbox المعزولة عبر: $WsbGeneratedFile" -ForegroundColor White
-        Start-Process -FilePath "explorer.exe" -ArgumentList $WsbGeneratedFile
+        $launchResult = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+            CommandLine = "`"$SandboxExe`" `"$WsbGeneratedFile`""
+        }
+        if ($launchResult.ReturnValue -ne 0) {
+            Start-Process -FilePath $SandboxExe -ArgumentList $WsbGeneratedFile
+        }
         Write-Host "    [✓] تم إطلاق نافذة Windows Sandbox بنجاح!" -ForegroundColor Green
         Write-Host "    ستفتح لك النافذة المعزولة وبداخلها لوحة التحكم التفاعلية لاختبار الحصن بأمان تام." -ForegroundColor Gray
     } else {

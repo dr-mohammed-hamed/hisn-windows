@@ -140,6 +140,20 @@
   <sys:String x:Key="UninstallPinLockedOut">تم تجاوز عدد محاولات رمز PIN للوصي. يرجى الانتظار والمحاولة مرة أخرى.</sys:String>
   <sys:String x:Key="VersionLabel">إصدار النظام:</sys:String>
 
+  <!-- Self-Update Card -->
+  <sys:String x:Key="UpdatesTitle">تحديثات حِصْن</sys:String>
+  <sys:String x:Key="UpdatesCurrentVersionLabel">الإصدار الحالي:</sys:String>
+  <sys:String x:Key="BtnCheckForUpdates">فحص التحديثات</sys:String>
+  <sys:String x:Key="BtnInstallLocalUpdate">تثبيت تحديث موقّع (.hisnup)</sys:String>
+  <sys:String x:Key="UpdateFileDialogFilter">حزمة تحديث حِصْن الموقّعة (*.hisnup)|*.hisnup</sys:String>
+  <sys:String x:Key="UpdateChecking">جارٍ فحص التحديثات...</sys:String>
+  <sys:String x:Key="UpdateUpToDate">حِصْن محدّث إلى أحدث إصدار.</sys:String>
+  <sys:String x:Key="UpdateCloudNotConfigured">التحديث السحابي غير مفعّل بعد؛ يمكنك تثبيت حزمة تحديث موقّعة (.hisnup) محلياً.</sys:String>
+  <sys:String x:Key="UpdateAvailableFormat">يتوفر تحديث جديد: الإصدار {0}</sys:String>
+  <sys:String x:Key="UpdateApplying">جارٍ التحقق من التوقيع وتطبيق التحديث...</sys:String>
+  <sys:String x:Key="UpdateAppliedRestarting">تم التحقق من التحديث وجارٍ تطبيقه وإعادة تشغيل الحماية...</sys:String>
+  <sys:String x:Key="UpdateApplyFailed">تعذر تطبيق التحديث.</sys:String>
+
   <!-- System Tray -->
   <sys:String x:Key="TrayOpen">فتح الحصن</sys:String>
   <sys:String x:Key="TrayExit">خروج</sys:String>
