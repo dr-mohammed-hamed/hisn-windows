@@ -130,6 +130,12 @@
   <sys:String x:Key="BtnSafePause">إيقاف الحماية مؤقتاً (فك آمن)</sys:String>
   <sys:String x:Key="SafePauseSucceeded">تم إيقاف الحماية مؤقتاً بأمان.</sys:String>
   <sys:String x:Key="SafePauseFailed">تعذر إيقاف الحماية.</sys:String>
+  <sys:String x:Key="UninstallProtectionTitle">حماية الإزالة (مهلة 48 ساعة)</sys:String>
+  <sys:String x:Key="UninstallProtectionDesc">تتطلب إزالة الحصن فترة انتظار إلزامية مدتها 48 ساعة.</sys:String>
+  <sys:String x:Key="BtnRequestUninstall">طلب إزالة الحصن (مهلة 48 ساعة)</sys:String>
+  <sys:String x:Key="BtnCancelUninstall">إلغاء طلب الإزالة</sys:String>
+  <sys:String x:Key="UninstallRemainingFormat">مهلة الإزالة نشطة — الوقت المتبقي: {0} ساعة و {1} دقيقة</sys:String>
+  <sys:String x:Key="UninstallReadyMessage">اكتملت مهلة الـ 48 ساعة. يمكنك الآن تشغيل Uninstall-Hisn.cmd أو الإزالة من إعدادات ويندوز.</sys:String>
   <sys:String x:Key="VersionLabel">إصدار النظام:</sys:String>
 
   <!-- System Tray -->

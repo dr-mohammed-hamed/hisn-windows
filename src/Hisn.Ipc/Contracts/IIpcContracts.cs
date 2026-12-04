@@ -42,6 +42,14 @@ public interface IIpcClient : IAsyncDisposable
     Task<InspectAppFileResponseDto> InspectAppFileAsync(
         string filePath,
         CancellationToken cancellationToken = default);
+
+    Task<UninstallStatusDto?> GetUninstallStatusAsync(CancellationToken cancellationToken = default);
+
+    Task<UninstallStatusDto?> RequestUninstallAsync(
+        string reason,
+        CancellationToken cancellationToken = default);
+
+    Task<UninstallStatusDto?> CancelUninstallAsync(CancellationToken cancellationToken = default);
 }
 
 public interface IIpcServer : IAsyncDisposable

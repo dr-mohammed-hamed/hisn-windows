@@ -227,8 +227,26 @@ if (-not (Test-Path $ServiceExe)) {
     }
 }
 
-# 1. Stop & delete Watchdog FIRST, then Protection Service
-Write-Host "[1/5] إيقاف وحذف خدمات الحصن..." -ForegroundColor White
+# 1. Verify 48-hour uninstall authorization & unlock Service/SafeBoot/InstallDir ACLs via running LocalSystem service
+Write-Host "[1/6] التحقق من مهلة الـ 48 ساعة وفك أقفال الخدمات..." -ForegroundColor White
+if (Test-Path $ServiceExe) {
+    & $ServiceExe --prepare-uninstall
+    $prepareExit = $LASTEXITCODE
+    if ($prepareExit -ne 0) {
+        Write-Host "`n[X] تعذرت الإزالة: يتطلب حِصْن فترة انتظار إلزامية مدتها 48 ساعة قبل الإزالة." -ForegroundColor Red
+        Write-Host "    افتح تطبيق حِصْن -> الإعدادات -> طلب إزالة الحصن (مهلة 48 ساعة)، ثم انتظر انتهاء المهلة." -ForegroundColor Yellow
+        Write-Host "[X] Uninstall blocked: Hisn requires a mandatory 48-hour uninstall wait." -ForegroundColor Red
+        Write-Host "    Open Hisn -> Settings -> Request Uninstall (48h Delay), then wait for the countdown to finish." -ForegroundColor Yellow
+        Read-Host "اضغط Enter للإغلاق"
+        exit $prepareExit
+    }
+    Write-Host "    [✓] تم التحقق وفك أقفال الخدمات بنجاح." -ForegroundColor Green
+} else {
+    Write-Host "    [!] لم يتم العثور على Hisn.Service.exe لتشغيل --prepare-uninstall." -ForegroundColor Yellow
+}
+
+# 2. Stop & delete Watchdog FIRST, then Protection Service (terminates ProtectionSelfHealService before WFP/DNS teardown)
+Write-Host "[2/6] إيقاف وحذف خدمات الحصن..." -ForegroundColor White
 foreach ($svc in @("HisnWatchdogService", "HisnProtectionService")) {
     $s = Get-Service -Name $svc -ErrorAction SilentlyContinue
     if ($s) {
@@ -241,26 +259,26 @@ foreach ($svc in @("HisnWatchdogService", "HisnProtectionService")) {
     }
 }
 
-# 2. Terminate UI and background processes
-Write-Host "[2/5] إغلاق واجهة الحصن..." -ForegroundColor White
+# 3. Terminate UI and any lingering background processes
+Write-Host "[3/6] إغلاق واجهة الحصن..." -ForegroundColor White
 Get-Process -Name "Hisn.UI", "Hisn.Watchdog", "Hisn.Service" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 
-# 3. Clean Hisn WFP filters, DNS settings, and Browser Policies via --teardown
-Write-Host "[3/5] إزالة فلاتر WFP وإعادة إعدادات DNS والمتصفحات عبر --teardown..." -ForegroundColor White
+# 4. Execute full WFP/DNS/Browser teardown now that ProtectionSelfHealService is stopped
+Write-Host "[4/6] إزالة فلاتر WFP واستعادة إعدادات الشبكة والمتصفح..." -ForegroundColor White
 if (Test-Path $ServiceExe) {
     & $ServiceExe --teardown
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "    [✓] تم تنظيف كافة قواعد الحصن بنجاح دون المساس بقواعد جدار الحماية الشخصية." -ForegroundColor Green
-    } else {
-        Write-Host "    [!] انتهى --teardown برمز: $LASTEXITCODE" -ForegroundColor Yellow
+    $teardownExit = $LASTEXITCODE
+    if ($teardownExit -ne 0) {
+        Write-Host "`n[X] تعذر إكمال تنظيف الشبكة عبر --teardown (رمز الخروج: $teardownExit)." -ForegroundColor Red
+        Read-Host "اضغط Enter للإغلاق"
+        exit $teardownExit
     }
-} else {
-    Write-Host "    [!] لم يتم العثور على Hisn.Service.exe لتشغيل --teardown." -ForegroundColor Yellow
+    Write-Host "    [✓] تم تنظيف كافة قواعد الحصن واستعادة الشبكة بنجاح." -ForegroundColor Green
 }
 
-# 4. Remove Startup, Uninstall registry & Shortcuts
-Write-Host "[4/5] إزالة مفاتيح التسجيل والاختصارات..." -ForegroundColor White
+# 5. Remove Startup, Uninstall registry & Shortcuts
+Write-Host "[5/6] إزالة مفاتيح التسجيل والاختصارات..." -ForegroundColor White
 Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "HisnUI" -ErrorAction SilentlyContinue
 Remove-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HisnForWindows" -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -280,8 +298,8 @@ if (Test-Path $ProgramDataHisn) {
     Remove-Item -Path $ProgramDataHisn -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# 5. Verify Internet DNS resolution
-Write-Host "[5/5] التحقق من عودة اتصال الإنترنت و DNS بشكل سليم..." -ForegroundColor White
+# 6. Verify Internet DNS resolution
+Write-Host "[6/6] التحقق من عودة اتصال الإنترنت و DNS بشكل سليم..." -ForegroundColor White
 try {
     $dnsCheck = Resolve-DnsName -Name "example.com" -QuickTimeout -ErrorAction Stop
     Write-Host "`n[✓] تم إزالة الحصن واستعادة النظام والشبكة بنسبة 100% بنجاح!" -ForegroundColor Green

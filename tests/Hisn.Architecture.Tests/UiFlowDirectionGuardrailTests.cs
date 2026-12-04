@@ -193,6 +193,9 @@ public class UiFlowDirectionGuardrailTests(WpfStaTestFixture wpfSta)
         public Task<DiagnosticsExportResultDto> ExportDiagnosticsAsync(string outputDirectory, CancellationToken cancellationToken = default) => Task.FromResult(new DiagnosticsExportResultDto(false, null, "Offline"));
         public Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default) => Task.FromResult<GetManagedAppsResponseDto?>(null);
         public Task<InspectAppFileResponseDto> InspectAppFileAsync(string filePath, CancellationToken cancellationToken = default) => Task.FromResult(new InspectAppFileResponseDto(false, null, "Offline"));
+        public Task<UninstallStatusDto?> GetUninstallStatusAsync(CancellationToken cancellationToken = default) => Task.FromResult<UninstallStatusDto?>(null);
+        public Task<UninstallStatusDto?> RequestUninstallAsync(string reason, CancellationToken cancellationToken = default) => Task.FromResult<UninstallStatusDto?>(null);
+        public Task<UninstallStatusDto?> CancelUninstallAsync(CancellationToken cancellationToken = default) => Task.FromResult<UninstallStatusDto?>(null);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         public void Dispose() { }
     }

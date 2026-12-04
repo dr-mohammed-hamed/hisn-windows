@@ -32,6 +32,7 @@ public sealed class NamedPipeServerHost : BackgroundService
     private readonly GuardianLockService? _guardianLockService;
     private readonly DiagnosticsBundleExporter? _diagnosticsExporter;
     private readonly ISafeInstalledAppsDiscoveryGateway? _appDiscoveryGateway;
+    private readonly IWindowsTeardownManager? _teardownManager;
     private readonly ILogger<NamedPipeServerHost> _logger;
     private readonly string _pipeName;
     private readonly SemaphoreSlim _clientConcurrencyGate = new(32, 32);
@@ -47,8 +48,9 @@ public sealed class NamedPipeServerHost : BackgroundService
         GuardianLockService guardianLockService,
         DiagnosticsBundleExporter diagnosticsExporter,
         ILogger<NamedPipeServerHost> logger,
-        ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null)
-        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway)
+        ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null,
+        IWindowsTeardownManager? teardownManager = null)
+        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway, teardownManager)
     {
     }
 
@@ -72,7 +74,8 @@ public sealed class NamedPipeServerHost : BackgroundService
         LocalDnsProxyServer? localDnsProxy = null,
         GuardianLockService? guardianLockService = null,
         DiagnosticsBundleExporter? diagnosticsExporter = null,
-        ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null)
+        ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null,
+        IWindowsTeardownManager? teardownManager = null)
     {
         _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
         _policyRepository = policyRepository ?? throw new ArgumentNullException(nameof(policyRepository));
@@ -84,6 +87,7 @@ public sealed class NamedPipeServerHost : BackgroundService
         _guardianLockService = guardianLockService;
         _diagnosticsExporter = diagnosticsExporter;
         _appDiscoveryGateway = appDiscoveryGateway;
+        _teardownManager = teardownManager;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -367,6 +371,74 @@ public sealed class NamedPipeServerHost : BackgroundService
 
                 var result = await _guardianLockService.RequestOrClaimUnlockAsync(req.Pin, req.Reason, cancellationToken).ConfigureAwait(false);
                 return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandGetUninstallStatus:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UninstallStatusDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var result = await _guardianLockService.GetUninstallStatusAsync(cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandRequestUninstall:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UninstallStatusDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<RequestUninstallRequest>(JsonOptions);
+                var result = await _guardianLockService.RequestUninstallAsync(req?.Reason ?? "User requested uninstall", cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandCancelUninstall:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UninstallStatusDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var result = await _guardianLockService.CancelUninstallAsync(cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandPrepareUninstall:
+            {
+                if (_guardianLockService is null || _teardownManager is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UnlockTokenResultDto>(envelope.CorrelationId, "Uninstall preparation services are not configured."),
+                        JsonOptions);
+                }
+
+                var auth = await _guardianLockService.VerifyUninstallAuthorizationAsync(cancellationToken).ConfigureAwait(false);
+                if (!auth.Success)
+                {
+                    return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, auth), JsonOptions);
+                }
+
+                var aclResults = await _teardownManager.ExecuteAclTeardownAsync(cancellationToken).ConfigureAwait(false);
+                var failed = aclResults.Where(r => !r.Success).ToList();
+                if (failed.Count > 0)
+                {
+                    var errors = string.Join("; ", failed.Select(r => r.ErrorMessage ?? r.ShieldName));
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(envelope.CorrelationId, new UnlockTokenResultDto(false, "AclTeardownFailed", errors, null, 0)),
+                        JsonOptions);
+                }
+
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, auth), JsonOptions);
             }
 
             case IpcConstants.CommandExportDiagnostics:

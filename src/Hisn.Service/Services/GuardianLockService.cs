@@ -9,6 +9,9 @@ namespace Hisn.Service.Services;
 
 public sealed class GuardianLockService : IDisposable
 {
+    public const int MandatoryUninstallDelayHours = 48;
+    public const long MandatoryUninstallDelayMs = MandatoryUninstallDelayHours * 60L * 60L * 1000L; // 172_800_000 ms
+
     private const int SaltSizeBytes = 16;
     private const int HashSizeBytes = 32;
     private const int Pbkdf2Iterations = 100_000;
@@ -285,12 +288,206 @@ public sealed class GuardianLockService : IDisposable
         }
     }
 
+    public async Task<UninstallStatusDto> GetUninstallStatusAsync(CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var pending = await _authRepository.GetActiveUninstallRequestAsync(ct).ConfigureAwait(false);
+            var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
+            var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
+
+            return BuildUninstallStatus(pending, nowUtc, clockOk);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    public async Task<UninstallStatusDto> RequestUninstallAsync(string reason, CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
+            var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
+            var existing = await _authRepository.GetActiveUninstallRequestAsync(ct).ConfigureAwait(false);
+
+            if (existing is not null)
+            {
+                return BuildUninstallStatus(existing, nowUtc, clockOk);
+            }
+
+            var safeReason = string.IsNullOrWhiteSpace(reason) ? "User requested uninstall" : reason.Trim();
+            var newRequest = new PendingUnlockRequest(
+                Id: Guid.NewGuid().ToString("N"),
+                RequestedAtUtc: nowUtc,
+                UnlockAtUtc: nowUtc.AddMilliseconds(MandatoryUninstallDelayMs),
+                RequestedUptimeMs: Environment.TickCount64,
+                RequiredWaitMs: MandatoryUninstallDelayMs,
+                Reason: safeReason,
+                Status: "Pending");
+
+            await _authRepository.SaveUninstallRequestAsync(newRequest, ct).ConfigureAwait(false);
+            await _recorder.RecordEventAsync(
+                DiagnosticSeverity.Warning,
+                "GuardianLockService",
+                "48-hour mandatory uninstall delay started.",
+                cancellationToken: ct).ConfigureAwait(false);
+
+            return BuildUninstallStatus(newRequest, nowUtc, clockOk);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    public async Task<UninstallStatusDto> CancelUninstallAsync(CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var pending = await _authRepository.GetActiveUninstallRequestAsync(ct).ConfigureAwait(false);
+            if (pending is not null)
+            {
+                await _authRepository.UpdateUninstallRequestStatusAsync(pending.Id, "Cancelled", ct).ConfigureAwait(false);
+                await _recorder.RecordEventAsync(
+                    DiagnosticSeverity.Info,
+                    "GuardianLockService",
+                    "Pending 48-hour uninstall request was cancelled.",
+                    cancellationToken: ct).ConfigureAwait(false);
+            }
+
+            var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
+            var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
+            return BuildUninstallStatus(null, nowUtc, clockOk);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Verifies that the mandatory 48-hour uninstall delay and clock integrity checks have passed
+    /// WITHOUT consuming the pending uninstall request (used by --prepare-uninstall before stopping services).
+    /// </summary>
+    public async Task<UnlockTokenResultDto> VerifyUninstallAuthorizationAsync(CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await EvaluateUninstallAuthorizationCoreAsync(consumeRequest: false, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    public async Task<UnlockTokenResultDto> TryClaimUninstallAuthorizationAsync(CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await EvaluateUninstallAuthorizationCoreAsync(consumeRequest: true, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    private async Task<UnlockTokenResultDto> EvaluateUninstallAuthorizationCoreAsync(bool consumeRequest, CancellationToken ct)
+    {
+        var pending = await _authRepository.GetActiveUninstallRequestAsync(ct).ConfigureAwait(false);
+        if (pending is null)
+        {
+            return new UnlockTokenResultDto(
+                false,
+                "UninstallNotRequested",
+                "No uninstall request exists. Start a 48-hour uninstall request in Hisn Settings first.",
+                null,
+                MandatoryUninstallDelayHours * 3600L);
+        }
+
+        var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
+        var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
+        var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64);
+
+        if (!clockOk)
+        {
+            await _recorder.RecordTamperAttemptAsync(
+                "GuardianLockService",
+                "Rejected uninstall claim due to system clock integrity failure.",
+                cancellationToken: ct).ConfigureAwait(false);
+            return new UnlockTokenResultDto(
+                false,
+                "ClockTamperDetected",
+                "System clock tampering detected. Restore accurate time and internet connection.",
+                null,
+                Math.Max(1L, (long)Math.Ceiling(remainingMs / 1000.0)));
+        }
+
+        if (remainingMs > 0)
+        {
+            return new UnlockTokenResultDto(
+                false,
+                "UninstallDelayPending",
+                "Mandatory 48-hour uninstall delay is still active.",
+                null,
+                (long)Math.Ceiling(remainingMs / 1000.0));
+        }
+
+        if (!consumeRequest)
+        {
+            return new UnlockTokenResultDto(true, "Verified", null, null, 0);
+        }
+
+        await _authRepository.UpdateUninstallRequestStatusAsync(pending.Id, "Completed", ct).ConfigureAwait(false);
+        var token = _transitionGuard.IssueSignedToken("UninstallDelay48h", "AuthorizedUninstall", TimeSpan.FromMinutes(15));
+        await _recorder.RecordEventAsync(
+            DiagnosticSeverity.Warning,
+            "GuardianLockService",
+            "48-hour mandatory uninstall delay completed; uninstall authorization granted.",
+            cancellationToken: ct).ConfigureAwait(false);
+
+        return new UnlockTokenResultDto(true, "Granted", null, token, 0);
+    }
+
+    private static UninstallStatusDto BuildUninstallStatus(PendingUnlockRequest? pending, DateTimeOffset nowUtc, bool clockOk)
+    {
+        if (pending is null)
+        {
+            return new UninstallStatusDto(
+                HasPendingUninstall: false,
+                RequestedAtUtc: null,
+                UnlockAtUtc: null,
+                RemainingSeconds: 0,
+                IsReadyToUninstall: false,
+                ClockTamperDetected: !clockOk);
+        }
+
+        var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64);
+        var remainingSeconds = (long)Math.Ceiling(remainingMs / 1000.0);
+
+        return new UninstallStatusDto(
+            HasPendingUninstall: true,
+            RequestedAtUtc: pending.RequestedAtUtc,
+            UnlockAtUtc: pending.UnlockAtUtc,
+            RemainingSeconds: remainingSeconds,
+            IsReadyToUninstall: remainingMs == 0 && clockOk,
+            ClockTamperDetected: !clockOk);
+    }
+
     public static long ComputeRemainingMilliseconds(PendingUnlockRequest request, DateTimeOffset nowUtc, long nowUptimeMs)
     {
         var trustedRemainingMs = (long)Math.Ceiling((request.UnlockAtUtc - nowUtc).TotalMilliseconds);
         var uptimeDelta = nowUptimeMs - request.RequestedUptimeMs;
         // If a reboot reset Environment.TickCount64 (uptimeDelta < 0), require post-boot uptime
-        // to cover RequiredWaitMs unless trusted network time already confirms expiry.
+        // to cover RequiredWaitMs so wall-clock spoofing across reboots cannot bypass the wait.
         var monotonicRemainingMs = uptimeDelta >= 0
             ? request.RequiredWaitMs - uptimeDelta
             : Math.Max(0L, request.RequiredWaitMs - Math.Max(0L, nowUptimeMs));

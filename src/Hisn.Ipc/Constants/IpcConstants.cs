@@ -19,4 +19,8 @@ public static class IpcConstants
     public const string CommandExportDiagnostics = "ExportDiagnostics";
     public const string CommandGetManagedApps = "GetManagedApps";
     public const string CommandInspectAppFile = "InspectAppFile";
+    public const string CommandGetUninstallStatus = "GetUninstallStatus";
+    public const string CommandRequestUninstall = "RequestUninstall";
+    public const string CommandCancelUninstall = "CancelUninstall";
+    public const string CommandPrepareUninstall = "PrepareUninstall";
 }

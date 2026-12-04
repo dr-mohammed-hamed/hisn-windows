@@ -5,26 +5,55 @@ namespace Hisn.Platform.Windows.Implementations;
 
 public sealed class SafeWindowsTeardownManager : IWindowsTeardownManager
 {
+    private static readonly string[] HardenedServices = ["HisnProtectionService", "HisnWatchdogService"];
+
     private readonly ISafeWfpGateway _wfpGateway;
     private readonly ISafeNetworkGateway _networkGateway;
     private readonly ISafeBrowserPolicyGateway _browserPolicyGateway;
     private readonly ISafeAppFirewallWfpGateway? _appFirewallWfpGateway;
+    private readonly ISafeSystemAclGateway? _aclGateway;
+    private readonly string? _installDirectory;
 
     public SafeWindowsTeardownManager(
         ISafeWfpGateway wfpGateway,
         ISafeNetworkGateway networkGateway,
         ISafeBrowserPolicyGateway browserPolicyGateway,
-        ISafeAppFirewallWfpGateway? appFirewallWfpGateway = null)
+        ISafeAppFirewallWfpGateway? appFirewallWfpGateway = null,
+        ISafeSystemAclGateway? aclGateway = null,
+        string? installDirectory = null)
     {
         _wfpGateway = wfpGateway ?? throw new ArgumentNullException(nameof(wfpGateway));
         _networkGateway = networkGateway ?? throw new ArgumentNullException(nameof(networkGateway));
         _browserPolicyGateway = browserPolicyGateway ?? throw new ArgumentNullException(nameof(browserPolicyGateway));
         _appFirewallWfpGateway = appFirewallWfpGateway;
+        _aclGateway = aclGateway;
+        _installDirectory = installDirectory;
+    }
+
+    public async Task<IReadOnlyList<ShieldResult>> ExecuteAclTeardownAsync(CancellationToken cancellationToken = default)
+    {
+        var results = new List<ShieldResult>(4);
+
+        if (_aclGateway is not null)
+        {
+            results.Add(await SafeStepAsync("SafeBoot", () => _aclGateway.UnregisterSafeBootServicesAsync(HardenedServices, cancellationToken)).ConfigureAwait(false));
+            results.Add(await SafeStepAsync("WatchdogServiceAcl", () => _aclGateway.RestoreServiceSecurityDescriptorAsync("HisnWatchdogService", cancellationToken)).ConfigureAwait(false));
+            results.Add(await SafeStepAsync("ProtectionServiceAcl", () => _aclGateway.RestoreServiceSecurityDescriptorAsync("HisnProtectionService", cancellationToken)).ConfigureAwait(false));
+
+            if (!string.IsNullOrWhiteSpace(_installDirectory))
+            {
+                results.Add(await SafeStepAsync("InstallDirectoryAcl", () => _aclGateway.RestoreInstallDirectoryAsync(_installDirectory, cancellationToken)).ConfigureAwait(false));
+            }
+        }
+
+        return results;
     }
 
     public async Task<IReadOnlyList<ShieldResult>> ExecuteFullTeardownAsync(CancellationToken cancellationToken = default)
     {
-        var results = new List<ShieldResult>(4);
+        var results = new List<ShieldResult>(8);
+
+        results.AddRange(await ExecuteAclTeardownAsync(cancellationToken).ConfigureAwait(false));
 
         if (_appFirewallWfpGateway is not null)
         {
@@ -40,13 +69,15 @@ public sealed class SafeWindowsTeardownManager : IWindowsTeardownManager
 
     public async Task<bool> VerifyCleanStateAsync(CancellationToken cancellationToken = default)
     {
+        var safeBootClean = _aclGateway is null ||
+            !await _aclGateway.AreSafeBootServicesRegisteredAsync(HardenedServices, cancellationToken).ConfigureAwait(false);
         var wfpClean = !await _wfpGateway.AreFiltersRegisteredAsync(cancellationToken).ConfigureAwait(false);
         var appFirewallClean = _appFirewallWfpGateway is null ||
             !await _appFirewallWfpGateway.AreAppFirewallFiltersRegisteredAsync(cancellationToken).ConfigureAwait(false);
         var browserClean = !await _browserPolicyGateway.ArePoliciesEnforcedAsync(cancellationToken).ConfigureAwait(false);
         var networkClean = await _networkGateway.IsCleanStateAsync(cancellationToken).ConfigureAwait(false);
 
-        return wfpClean && appFirewallClean && browserClean && networkClean;
+        return safeBootClean && wfpClean && appFirewallClean && browserClean && networkClean;
     }
 
     private static async Task<ShieldResult> SafeStepAsync(string stepName, Func<Task<ShieldResult>> action)

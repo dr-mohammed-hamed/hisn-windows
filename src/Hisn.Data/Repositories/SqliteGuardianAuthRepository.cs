@@ -112,17 +112,42 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
         }
     }
 
-    public async Task<PendingUnlockRequest?> GetActiveUnlockRequestAsync(CancellationToken ct = default)
+    public Task<PendingUnlockRequest?> GetActiveUnlockRequestAsync(CancellationToken ct = default) =>
+        GetActiveRequestFromTableAsync("unlock_requests", ct);
+
+    public Task SaveUnlockRequestAsync(PendingUnlockRequest request, CancellationToken ct = default) =>
+        SaveRequestToTableAsync("unlock_requests", request, ct);
+
+    public Task UpdateUnlockRequestStatusAsync(string id, string status, CancellationToken ct = default) =>
+        UpdateRequestStatusInTableAsync("unlock_requests", id, status, ct);
+
+    public Task<PendingUnlockRequest?> GetActiveUninstallRequestAsync(CancellationToken ct = default) =>
+        GetActiveRequestFromTableAsync("uninstall_requests", ct);
+
+    public Task SaveUninstallRequestAsync(PendingUnlockRequest request, CancellationToken ct = default) =>
+        SaveRequestToTableAsync("uninstall_requests", request, ct);
+
+    public Task UpdateUninstallRequestStatusAsync(string id, string status, CancellationToken ct = default) =>
+        UpdateRequestStatusInTableAsync("uninstall_requests", id, status, ct);
+
+    private static string ValidateRequestTableName(string tableName) => tableName switch
     {
+        "unlock_requests" or "uninstall_requests" => tableName,
+        _ => throw new ArgumentOutOfRangeException(nameof(tableName), tableName, "Unsupported request table name.")
+    };
+
+    private async Task<PendingUnlockRequest?> GetActiveRequestFromTableAsync(string tableName, CancellationToken ct)
+    {
+        var safeTable = ValidateRequestTableName(tableName);
         var connection = await _connectionFactory.CreateOpenConnectionAsync(ct).ConfigureAwait(false);
         await using (connection.ConfigureAwait(false))
         {
             var command = connection.CreateCommand();
             await using (command.ConfigureAwait(false))
             {
-                command.CommandText = @"
+                command.CommandText = $@"
                     SELECT id, requested_at_utc, unlock_at_utc, requested_uptime_ms, required_wait_ms, reason, status
-                    FROM unlock_requests
+                    FROM {safeTable}
                     WHERE status = 'Pending'
                     ORDER BY requested_at_utc DESC
                     LIMIT 1;
@@ -154,8 +179,9 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
         }
     }
 
-    public async Task SaveUnlockRequestAsync(PendingUnlockRequest request, CancellationToken ct = default)
+    private async Task SaveRequestToTableAsync(string tableName, PendingUnlockRequest request, CancellationToken ct)
     {
+        var safeTable = ValidateRequestTableName(tableName);
         ArgumentNullException.ThrowIfNull(request);
 
         var connection = await _connectionFactory.CreateOpenConnectionAsync(ct).ConfigureAwait(false);
@@ -172,8 +198,8 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                         await using (cancelCmd.ConfigureAwait(false))
                         {
                             cancelCmd.Transaction = transaction;
-                            cancelCmd.CommandText = @"
-                                UPDATE unlock_requests
+                            cancelCmd.CommandText = $@"
+                                UPDATE {safeTable}
                                 SET status = 'Cancelled'
                                 WHERE status = 'Pending' AND id <> $id;
                             ";
@@ -186,8 +212,8 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                     await using (command.ConfigureAwait(false))
                     {
                         command.Transaction = transaction;
-                        command.CommandText = @"
-                            INSERT OR REPLACE INTO unlock_requests
+                        command.CommandText = $@"
+                            INSERT OR REPLACE INTO {safeTable}
                                 (id, requested_at_utc, unlock_at_utc, requested_uptime_ms, required_wait_ms, reason, status)
                             VALUES
                                 ($id, $requestedAt, $unlockAt, $requestedUptimeMs, $requiredWaitMs, $reason, $status);
@@ -208,15 +234,16 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                 }
                 catch
                 {
-                    await transaction.RollbackAsync(ct).ConfigureAwait(false);
+                    await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
                     throw;
                 }
             }
         }
     }
 
-    public async Task UpdateUnlockRequestStatusAsync(string id, string status, CancellationToken ct = default)
+    private async Task UpdateRequestStatusInTableAsync(string tableName, string id, string status, CancellationToken ct)
     {
+        var safeTable = ValidateRequestTableName(tableName);
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentException.ThrowIfNullOrWhiteSpace(status);
 
@@ -226,8 +253,8 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
             var command = connection.CreateCommand();
             await using (command.ConfigureAwait(false))
             {
-                command.CommandText = @"
-                    UPDATE unlock_requests
+                command.CommandText = $@"
+                    UPDATE {safeTable}
                     SET status = $status
                     WHERE id = $id;
                 ";

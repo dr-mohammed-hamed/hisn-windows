@@ -101,6 +101,15 @@ public sealed class SelfControlViewModelTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new InspectAppFileResponseDto(false, null, "Not implemented"));
 
+        public Task<UninstallStatusDto?> GetUninstallStatusAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<UninstallStatusDto?>(null);
+
+        public Task<UninstallStatusDto?> RequestUninstallAsync(string reason, CancellationToken cancellationToken = default) =>
+            Task.FromResult<UninstallStatusDto?>(null);
+
+        public Task<UninstallStatusDto?> CancelUninstallAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<UninstallStatusDto?>(null);
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

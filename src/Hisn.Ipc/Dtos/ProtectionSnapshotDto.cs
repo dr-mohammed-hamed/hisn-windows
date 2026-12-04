@@ -68,3 +68,11 @@ public sealed record ProtectionSnapshotDto(
             : source.ToImmutableArray();
     }
 }
+
+public sealed record UninstallStatusDto(
+    bool HasPendingUninstall,
+    DateTimeOffset? RequestedAtUtc,
+    DateTimeOffset? UnlockAtUtc,
+    long RemainingSeconds,
+    bool IsReadyToUninstall,
+    bool ClockTamperDetected);

@@ -10,6 +10,7 @@ namespace Hisn.Platform.Windows.Implementations;
 public sealed class WindowsServiceControlGateway : ISafeServiceControlGateway
 {
     private const uint ScManagerConnect = 0x0001;
+    private const uint ServiceChangeConfig = 0x0002;
     private const uint ServiceQueryStatus = 0x0004;
     private const uint ServiceNotifyStatusChange = 2;
     private const uint InfiniteTimeout = 0xFFFFFFFF;
@@ -34,6 +35,7 @@ public sealed class WindowsServiceControlGateway : ISafeServiceControlGateway
 
             if (sc.Status == ServiceControllerStatus.Stopped)
             {
+                TryEnsureAutoStart(serviceName);
                 sc.Start();
                 sc.WaitForStatus(ServiceControllerStatus.Running, waitTimeout);
                 return Task.FromResult(ServiceRecoveryOutcome.Restarted);
@@ -68,6 +70,34 @@ public sealed class WindowsServiceControlGateway : ISafeServiceControlGateway
         thread.Start();
 
         return tcs.Task;
+    }
+
+    private static unsafe void TryEnsureAutoStart(string serviceName)
+    {
+        using var scm = PInvoke.OpenSCManager(null, null, ScManagerConnect);
+        if (scm.IsInvalid)
+        {
+            return;
+        }
+
+        using var service = PInvoke.OpenService(scm, serviceName, ServiceChangeConfig);
+        if (service.IsInvalid)
+        {
+            return;
+        }
+
+        PInvoke.ChangeServiceConfig(
+            service,
+            (ENUM_SERVICE_TYPE)0xFFFFFFFF,
+            SERVICE_START_TYPE.SERVICE_AUTO_START,
+            (SERVICE_ERROR)0xFFFFFFFF,
+            null,
+            null,
+            out _,
+            null,
+            null,
+            null,
+            null);
     }
 
     private static unsafe void RunAlertableServiceWait(

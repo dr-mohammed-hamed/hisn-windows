@@ -17,6 +17,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly IIpcClient _ipcClient;
     private readonly LocalizationService _localizationService;
     private GuardianStatusDto? _lastGuardianStatus;
+    private UninstallStatusDto? _lastUninstallStatus;
 
     public event EventHandler? PinInputsCleared;
 
@@ -56,6 +57,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string _pauseStatusMessage = string.Empty;
 
+    // 48-Hour Uninstall Protection
+    [ObservableProperty]
+    private bool _hasPendingUninstall;
+
+    [ObservableProperty]
+    private bool _isUninstallReady;
+
+    [ObservableProperty]
+    private bool _canRequestUninstall = true;
+
+    [ObservableProperty]
+    private string _uninstallStatusMessage = string.Empty;
+
     [ObservableProperty]
     private bool _isBusy;
 
@@ -70,6 +84,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             RebuildCooldownOptions();
             RenderGuardianStatusSummary();
+            RenderUninstallStatus();
         };
     }
 
@@ -91,10 +106,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             var statusTask = _ipcClient.GetGuardianStatusAsync(cancellationToken);
             var snapshotTask = _ipcClient.GetProtectionSnapshotAsync(cancellationToken);
-            await Task.WhenAll(statusTask, snapshotTask).ConfigureAwait(true);
+            var uninstallTask = _ipcClient.GetUninstallStatusAsync(cancellationToken);
+            await Task.WhenAll(statusTask, snapshotTask, uninstallTask).ConfigureAwait(true);
 
-            _lastGuardianStatus = statusTask.Result;
-            if (snapshotTask.Result is { ServiceVersion: { Length: > 0 } svcVersion })
+            _lastGuardianStatus = await statusTask.ConfigureAwait(true);
+            _lastUninstallStatus = await uninstallTask.ConfigureAwait(true);
+            if (await snapshotTask.ConfigureAwait(true) is { ServiceVersion: { Length: > 0 } svcVersion })
             {
                 Version = svcVersion;
             }
@@ -106,6 +123,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
 
             RenderGuardianStatusSummary();
+            RenderUninstallStatus();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -286,6 +304,96 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    [RelayCommand]
+    private async Task RequestUninstallAsync(CancellationToken cancellationToken)
+    {
+        IsBusy = true;
+        try
+        {
+            _lastUninstallStatus = await _ipcClient
+                .RequestUninstallAsync("User requested uninstall from Hisn Settings", cancellationToken)
+                .ConfigureAwait(true);
+            RenderUninstallStatus();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task CancelUninstallAsync(CancellationToken cancellationToken)
+    {
+        IsBusy = true;
+        try
+        {
+            _lastUninstallStatus = await _ipcClient
+                .CancelUninstallAsync(cancellationToken)
+                .ConfigureAwait(true);
+            RenderUninstallStatus();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void RenderUninstallStatus()
+    {
+        if (_lastUninstallStatus is not { } status)
+        {
+            HasPendingUninstall = false;
+            IsUninstallReady = false;
+            CanRequestUninstall = false;
+            UninstallStatusMessage = _localizationService.GetString("StatusServiceOffline");
+            return;
+        }
+
+        if (!status.HasPendingUninstall)
+        {
+            HasPendingUninstall = false;
+            IsUninstallReady = false;
+            CanRequestUninstall = true;
+            UninstallStatusMessage = _localizationService.GetString("UninstallProtectionDesc");
+            return;
+        }
+
+        HasPendingUninstall = true;
+        CanRequestUninstall = false;
+
+        if (status.ClockTamperDetected)
+        {
+            IsUninstallReady = false;
+            UninstallStatusMessage = _localizationService.GetString("ClockTamperWarning");
+            return;
+        }
+
+        if (status.IsReadyToUninstall)
+        {
+            IsUninstallReady = true;
+            UninstallStatusMessage = _localizationService.GetString("UninstallReadyMessage");
+            return;
+        }
+
+        IsUninstallReady = false;
+        var totalMinutes = (long)Math.Ceiling(status.RemainingSeconds / 60.0);
+        var hours = totalMinutes / 60;
+        var minutes = totalMinutes % 60;
+        UninstallStatusMessage = string.Format(
+            CultureInfo.CurrentCulture,
+            _localizationService.GetString("UninstallRemainingFormat"),
+            hours,
+            minutes);
     }
 
     [RelayCommand]

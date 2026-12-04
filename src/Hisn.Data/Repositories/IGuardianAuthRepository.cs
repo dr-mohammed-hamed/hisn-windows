@@ -30,4 +30,10 @@ public interface IGuardianAuthRepository
     Task SaveUnlockRequestAsync(PendingUnlockRequest request, CancellationToken ct = default);
 
     Task UpdateUnlockRequestStatusAsync(string id, string status, CancellationToken ct = default);
+
+    Task<PendingUnlockRequest?> GetActiveUninstallRequestAsync(CancellationToken ct = default);
+
+    Task SaveUninstallRequestAsync(PendingUnlockRequest request, CancellationToken ct = default);
+
+    Task UpdateUninstallRequestStatusAsync(string id, string status, CancellationToken ct = default);
 }

@@ -8,6 +8,8 @@ namespace Hisn.Platform.Windows.Gateways;
 /// </summary>
 public interface IWindowsTeardownManager
 {
+    Task<IReadOnlyList<ShieldResult>> ExecuteAclTeardownAsync(CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<ShieldResult>> ExecuteFullTeardownAsync(CancellationToken cancellationToken = default);
 
     Task<bool> VerifyCleanStateAsync(CancellationToken cancellationToken = default);

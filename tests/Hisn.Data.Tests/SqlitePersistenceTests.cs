@@ -57,6 +57,7 @@ public sealed class SqlitePersistenceTests : IDisposable
         await migrator.MigrateAsync();
 
         var migratedVersion = await migrator.GetCurrentVersionAsync();
+        Assert.Equal(4, migrator.TargetVersion);
         Assert.Equal(migrator.TargetVersion, migratedVersion);
 
         // Verify WAL mode is active
@@ -114,5 +115,48 @@ public sealed class SqlitePersistenceTests : IDisposable
         Assert.True(recent.Count >= 2);
         Assert.Contains(recent, e => e.Source == "TamperWatch" && e.Severity == DiagnosticSeverity.CriticalTamper);
         Assert.Contains(recent, e => e.Source == "TestModule" && e.Severity == DiagnosticSeverity.Info);
+    }
+
+    [Fact]
+    public async Task GuardianAuthRepository_UninstallRequests_CrudAndSinglePendingConstraint()
+    {
+        var migrator = new SqliteSchemaMigrator(_connectionFactory);
+        await migrator.MigrateAsync();
+
+        var repo = new SqliteGuardianAuthRepository(_connectionFactory);
+        Assert.Null(await repo.GetActiveUninstallRequestAsync());
+
+        var now = DateTimeOffset.UtcNow;
+        var req1 = new PendingUnlockRequest(
+            Id: "uninstall-1",
+            RequestedAtUtc: now,
+            UnlockAtUtc: now.AddHours(48),
+            RequestedUptimeMs: 1000,
+            RequiredWaitMs: 172_800_000,
+            Reason: "User requested uninstall",
+            Status: "Pending");
+
+        await repo.SaveUninstallRequestAsync(req1);
+
+        var active = await repo.GetActiveUninstallRequestAsync();
+        Assert.NotNull(active);
+        Assert.Equal("uninstall-1", active.Id);
+        Assert.Equal(172_800_000, active.RequiredWaitMs);
+
+        // Partial unique index prevents duplicate 'Pending' rows at the SQLite level
+        await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = @"
+            INSERT INTO uninstall_requests
+                (id, requested_at_utc, unlock_at_utc, requested_uptime_ms, required_wait_ms, reason, status)
+            VALUES
+                ('uninstall-dup', $req, $unl, 2000, 172800000, 'dup', 'Pending');
+        ";
+        cmd.Parameters.AddWithValue("$req", now.ToString("O"));
+        cmd.Parameters.AddWithValue("$unl", now.AddHours(48).ToString("O"));
+        await Assert.ThrowsAsync<SqliteException>(() => cmd.ExecuteNonQueryAsync());
+
+        await repo.UpdateUninstallRequestStatusAsync("uninstall-1", "Cancelled");
+        Assert.Null(await repo.GetActiveUninstallRequestAsync());
     }
 }

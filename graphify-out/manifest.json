@@ -708,9 +708,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.Data/Migrations/SqliteSchemaMigrator.cs": {
-    "mtime": 1795545132.615562,
-    "seen": 1795545918.1877298,
-    "ast_hash": "054beccfcea03a612bd593b678a4ac4f",
+    "mtime": 1796371652.3900843,
+    "seen": 1796371855.3510942,
+    "ast_hash": "f6fe1c0a822d6b472d652005305130c9",
     "semantic_hash": ""
   },
   "src/Hisn.Data/Repositories/IDiagnosticRepository.cs": {
@@ -738,15 +738,15 @@
     "semantic_hash": ""
   },
   "src/Hisn.Ipc/Constants/IpcConstants.cs": {
-    "mtime": 1796330868.7212503,
-    "seen": 1796331365.1675153,
-    "ast_hash": "0d3178cdae69c42937aa4b328d743442",
+    "mtime": 1796371583.5154498,
+    "seen": 1796371855.3511088,
+    "ast_hash": "9e7045053113714830a93e2a5f90c973",
     "semantic_hash": ""
   },
   "src/Hisn.Ipc/Contracts/IIpcContracts.cs": {
-    "mtime": 1796330870.4408128,
-    "seen": 1796331365.167518,
-    "ast_hash": "fe9e4d641a52a018d5499671222a0b56",
+    "mtime": 1796337396.7562616,
+    "seen": 1796371855.351111,
+    "ast_hash": "7e74b560744a8fb4d8c1dc2fd6e08c83",
     "semantic_hash": ""
   },
   "src/Hisn.Ipc/Dtos/IpcEnvelope.cs": {
@@ -756,15 +756,15 @@
     "semantic_hash": ""
   },
   "src/Hisn.Ipc/Dtos/IpcRequests.cs": {
-    "mtime": 1795545042.5982203,
-    "seen": 1795545918.1877525,
-    "ast_hash": "c0e547bbdd28358bbd3599315f29e3d7",
+    "mtime": 1796337395.6671686,
+    "seen": 1796371855.3511174,
+    "ast_hash": "614df175a6b267afab9e7714d430c4a3",
     "semantic_hash": ""
   },
   "src/Hisn.Ipc/Dtos/ProtectionSnapshotDto.cs": {
-    "mtime": 1795545044.4169934,
-    "seen": 1795545918.1877542,
-    "ast_hash": "38953282a43ea8a1c0e6841b72df1576",
+    "mtime": 1796337262.0295427,
+    "seen": 1796371855.351119,
+    "ast_hash": "98173f4372ede384c2da4fa6793502ed",
     "semantic_hash": ""
   },
   "src/Hisn.Ipc/Hisn.Ipc.csproj": {
@@ -792,9 +792,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Gateways/ISafeSystemAclGateway.cs": {
-    "mtime": 1794745884.1628325,
-    "seen": 1794918643.7638474,
-    "ast_hash": "2c6d483176a3f4999a61dbdedaba7bac",
+    "mtime": 1796336930.720132,
+    "seen": 1796371855.351156,
+    "ast_hash": "fc25d360b40fe45e7eeb69b465ad90c5",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Gateways/ISafeWfpGateway.cs": {
@@ -804,9 +804,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Gateways/IWindowsTeardownManager.cs": {
-    "mtime": 1794745893.4609134,
-    "seen": 1794918643.7638507,
-    "ast_hash": "43ebe99d2527febbf016ba1ff935f138",
+    "mtime": 1796371562.9944623,
+    "seen": 1796371855.3511603,
+    "ast_hash": "cf33f3013433de42f8a1ce55f8fc8c37",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Hisn.Platform.Windows.csproj": {
@@ -816,9 +816,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Implementations/SafeWindowsTeardownManager.cs": {
-    "mtime": 1796329445.9721968,
-    "seen": 1796331365.1675801,
-    "ast_hash": "a577920b41b3f50d71e45b7690b1ab5b",
+    "mtime": 1796371564.1955762,
+    "seen": 1796371855.351167,
+    "ast_hash": "7edd162ea646205cda0294577f90b514",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Implementations/StubBrowserPolicyGateway.cs": {
@@ -834,9 +834,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Implementations/StubSystemAclGateway.cs": {
-    "mtime": 1794745923.071655,
-    "seen": 1794918643.7638593,
-    "ast_hash": "77ee99ad2157d6f41f15aa7d8e49c013",
+    "mtime": 1796336931.7522566,
+    "seen": 1796371855.3511884,
+    "ast_hash": "ecb243b68b2292288bf79747b3701c83",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Implementations/StubWfpGateway.cs": {
@@ -858,9 +858,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.Service/HostedServices/NamedPipeServerHost.cs": {
-    "mtime": 1796332090.8822842,
-    "seen": 1796332375.32345,
-    "ast_hash": "c67a91443c749877b7b94ae0f05e6d1c",
+    "mtime": 1796371771.7348876,
+    "seen": 1796371855.3512332,
+    "ast_hash": "a302a4746af443388cf93638411fc81f",
     "semantic_hash": ""
   },
   "src/Hisn.Service/HostedServices/ProtectionOrchestratorService.cs": {
@@ -870,9 +870,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.Service/Program.cs": {
-    "mtime": 1796330732.5912378,
-    "seen": 1796331365.167663,
-    "ast_hash": "c529a5aac296863245afa44ba08bd852",
+    "mtime": 1796371773.079578,
+    "seen": 1796371855.3512416,
+    "ast_hash": "b8af63da5e3339b50bd2b2e25246870c",
     "semantic_hash": ""
   },
   "src/Hisn.Service/Services/DefaultBlackBoxRecorder.cs": {
@@ -912,15 +912,15 @@
     "semantic_hash": ""
   },
   "src/Hisn.UI/Resources/Strings.ar.xaml": {
-    "mtime": 1796332133.4320552,
-    "seen": 1796332375.323496,
-    "ast_hash": "d5523baca4c2be4266b19fd944ca755a",
+    "mtime": 1796337420.838351,
+    "seen": 1796371855.3512714,
+    "ast_hash": "80de6e4dc512421ea672c3eb9d048ead",
     "semantic_hash": ""
   },
   "src/Hisn.UI/Resources/Strings.en.xaml": {
-    "mtime": 1796332134.701764,
-    "seen": 1796332375.3234982,
-    "ast_hash": "fb139bd52fc2c7b0f0d686bae254ac97",
+    "mtime": 1796337420.0189273,
+    "seen": 1796371855.3512735,
+    "ast_hash": "3ca3a12511c28db1e434ac243b386bf5",
     "semantic_hash": ""
   },
   "src/Hisn.UI/Services/DependencyInjectionNavigationViewPageProvider.cs": {
@@ -936,9 +936,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.UI/Services/NamedPipeIpcClient.cs": {
-    "mtime": 1796332093.200259,
-    "seen": 1796332375.3235052,
-    "ast_hash": "e890f47a392ae1c65b7d967b7f49f47a",
+    "mtime": 1796337399.728176,
+    "seen": 1796371855.3512795,
+    "ast_hash": "a9e1fa190d9d0650be9d91165768698b",
     "semantic_hash": ""
   },
   "src/Hisn.UI/ViewModels/AccountabilityViewModel.cs": {
@@ -966,9 +966,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.UI/ViewModels/SettingsViewModel.cs": {
-    "mtime": 1795545422.4577365,
-    "seen": 1795545918.1878989,
-    "ast_hash": "12522040ce7d4a084a73560d730627b8",
+    "mtime": 1796371657.5917995,
+    "seen": 1796371855.3512917,
+    "ast_hash": "935634ab1e365773723947438c04bc64",
     "semantic_hash": ""
   },
   "src/Hisn.UI/Views/AccountabilityPage.xaml": {
@@ -1020,9 +1020,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.UI/Views/SettingsPage.xaml": {
-    "mtime": 1795546536.4664423,
-    "seen": 1795546628.1491053,
-    "ast_hash": "de3b824801a1d09998aa27611b0a28e0",
+    "mtime": 1796337434.8198142,
+    "seen": 1796371855.3513155,
+    "ast_hash": "81d0bc5dcd64738454a9b83ee77a3e5b",
     "semantic_hash": ""
   },
   "src/Hisn.UI/Views/SettingsPage.xaml.cs": {
@@ -1086,9 +1086,9 @@
     "semantic_hash": ""
   },
   "tests/Hisn.Data.Tests/SqlitePersistenceTests.cs": {
-    "mtime": 1795545536.3943624,
-    "seen": 1795545918.1879442,
-    "ast_hash": "c956dc5cba2f3266b6d7f0f855939d95",
+    "mtime": 1796337775.0989738,
+    "seen": 1796371855.3513489,
+    "ast_hash": "7823369281211bf8d28148fb2abf1d06",
     "semantic_hash": ""
   },
   ".agents/rules/WINDOWS_CONSTITUTION.md": {
@@ -1728,15 +1728,15 @@
     "semantic_hash": ""
   },
   "HISN_WINDOWS_CONTEXT.md": {
-    "mtime": 1796331281.290998,
-    "seen": 1796331365.168085,
-    "ast_hash": "60cbdd451766b5f4a8590b3c3e180ac3",
+    "mtime": 1796337777.0903115,
+    "seen": 1796371855.3516288,
+    "ast_hash": "46f178b38273e7c4adc980b42a990a8d",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/NativeMethods.txt": {
-    "mtime": 1796330352.8513508,
-    "seen": 1796331365.1680937,
-    "ast_hash": "65a71c1bb65aff0c56c5763f13a9116c",
+    "mtime": 1796336929.6530223,
+    "seen": 1796371855.351638,
+    "ast_hash": "681ca78974e242fce4718e92a0053f26",
     "semantic_hash": ""
   },
   ".agents/skills/adhd/docs/hero.png": {
@@ -1794,9 +1794,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Implementations/WindowsWfpGateway.cs": {
-    "mtime": 1796332048.80455,
-    "seen": 1796332375.3234298,
-    "ast_hash": "300a09cd0ccee57951dc4880f4068cbe",
+    "mtime": 1796332890.5124776,
+    "seen": 1796371855.3512154,
+    "ast_hash": "78dce75636847a89247ac99c853b7448",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Native/DnsApiNative.cs": {
@@ -1908,33 +1908,33 @@
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Implementations/WindowsServiceControlGateway.cs": {
-    "mtime": 1795545683.4684744,
-    "seen": 1795545918.1878273,
-    "ast_hash": "4268964c7d17cccf473863c86edf44a1",
+    "mtime": 1796337190.6201558,
+    "seen": 1796371855.3512118,
+    "ast_hash": "b9ee52575907838d36a257a0c266eea3",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Implementations/WindowsSystemAclGateway.cs": {
-    "mtime": 1795536490.2818124,
-    "seen": 1795537035.8196404,
-    "ast_hash": "a5459b5249c3fe04a983c52c178f0a08",
+    "mtime": 1796371561.7245471,
+    "seen": 1796371855.3512132,
+    "ast_hash": "c9541aed19ef3614437f60f94c2204bc",
     "semantic_hash": ""
   },
   "scripts/Build-FriendRelease.ps1": {
-    "mtime": 1796325543.0909386,
-    "seen": 1796325586.2756948,
-    "ast_hash": "c4c11b4713b1ea75c5a257fb6e05e7a8",
+    "mtime": 1796371623.6030748,
+    "seen": 1796371855.3510437,
+    "ast_hash": "efbe6e3886645265b8f6170faa6975e9",
     "semantic_hash": ""
   },
   "src/Hisn.Data/Repositories/IGuardianAuthRepository.cs": {
-    "mtime": 1795545093.6978717,
-    "seen": 1795545918.1877346,
-    "ast_hash": "e45f686f52cf70e42f5d1d6a222e3b24",
+    "mtime": 1796337276.0980484,
+    "seen": 1796371855.3510985,
+    "ast_hash": "80d2a967d5fd34c8b3dbdd272674d5f9",
     "semantic_hash": ""
   },
   "src/Hisn.Data/Repositories/SqliteGuardianAuthRepository.cs": {
-    "mtime": 1795545094.9983928,
-    "seen": 1795545918.187742,
-    "ast_hash": "8bd5d1b7c492348afd1071a8591d0e1c",
+    "mtime": 1796371649.7239702,
+    "seen": 1796371855.351105,
+    "ast_hash": "a8f3f1dbf4bcb5c8453ef4fa9842bb27",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Data/KnownBypassProcesses.cs": {
@@ -1974,9 +1974,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.Service/Services/GuardianLockService.cs": {
-    "mtime": 1795545763.7986999,
-    "seen": 1795545918.187863,
-    "ast_hash": "e00fa79dc61267cbd813d06dd1e71a6b",
+    "mtime": 1796371586.3259392,
+    "seen": 1796371855.3512497,
+    "ast_hash": "ccdc0b6578bd424c839bc10f7e593164",
     "semantic_hash": ""
   },
   "src/Hisn.Service/Services/TrustedTimeProvider.cs": {
@@ -2028,9 +2028,9 @@
     "semantic_hash": ""
   },
   "tests/Hisn.Architecture.Tests/UiFlowDirectionGuardrailTests.cs": {
-    "mtime": 1796331149.0612571,
-    "seen": 1796331365.1677644,
-    "ast_hash": "fca6015d302a2994dc1ec7f178afe774",
+    "mtime": 1796337418.7990856,
+    "seen": 1796371855.3513322,
+    "ast_hash": "781c0f6bc7b7e12454b14366285a2705",
     "semantic_hash": ""
   },
   "tests/Hisn.Architecture.Tests/WpfStaCollection.cs": {
@@ -2052,9 +2052,9 @@
     "semantic_hash": ""
   },
   "tests/Hisn.Tests/SelfControlViewModelTests.cs": {
-    "mtime": 1796330892.210892,
-    "seen": 1796331365.167809,
-    "ast_hash": "281b1223e283dc354658ea36e824f217",
+    "mtime": 1796337417.9666328,
+    "seen": 1796371855.3513718,
+    "ast_hash": "c30a24c7f07294de167b38d999b5cf97",
     "semantic_hash": ""
   },
   "tests/Hisn.Tests/WindowsWfpGatewayTests.cs": {
@@ -2136,21 +2136,21 @@
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Implementations/WindowsAppFirewallWfpGateway.cs": {
-    "mtime": 1796332055.671012,
-    "seen": 1796332375.3234022,
-    "ast_hash": "77f2b9831c6452ed1d702c50f975a863",
+    "mtime": 1796332894.7719412,
+    "seen": 1796371855.3511925,
+    "ast_hash": "1d36ecd09a9d6edc448a8b7a2fd39317",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Implementations/WindowsAppSignatureVerifier.cs": {
-    "mtime": 1796330225.2422874,
-    "seen": 1796331365.1676111,
-    "ast_hash": "331adf9cd283ab963163d5087bca28fe",
+    "mtime": 1796332942.3726976,
+    "seen": 1796371855.3511946,
+    "ast_hash": "73931021879d96c940dd9e8f9a098bc7",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Implementations/WindowsInstalledAppsDiscoveryGateway.cs": {
-    "mtime": 1796332056.6207583,
-    "seen": 1796332375.3234124,
-    "ast_hash": "2592eb534f5caf0dc3bb35a093f00979",
+    "mtime": 1796333766.2682881,
+    "seen": 1796371855.351201,
+    "ast_hash": "a9809455144d548091d1e934ce1490c2",
     "semantic_hash": ""
   },
   "src/Hisn.Platform.Windows/Native/WinTrustNative.cs": {
@@ -2166,9 +2166,9 @@
     "semantic_hash": ""
   },
   "src/Hisn.UI/ViewModels/AppManagementViewModel.cs": {
-    "mtime": 1796332279.8998349,
-    "seen": 1796332375.32351,
-    "ast_hash": "833634ba5562bd3126f9d87003ac2cb8",
+    "mtime": 1796332913.0733914,
+    "seen": 1796371855.3512836,
+    "ast_hash": "28f4738890f465221e70c48fe1900a78",
     "semantic_hash": ""
   },
   "src/Hisn.UI/Views/AppManagementPage.xaml": {
@@ -2202,21 +2202,21 @@
     "semantic_hash": ""
   },
   "tests/Hisn.Tests/AppFirewallWfpGatewayTests.cs": {
-    "mtime": 1796332147.1800423,
-    "seen": 1796332375.3236067,
-    "ast_hash": "9bf394becd9e7d542e81ef2dca8a3ac8",
+    "mtime": 1796332945.3201761,
+    "seen": 1796371855.351355,
+    "ast_hash": "2c2be1e1b38d77e4e3f5cb5781e9832c",
     "semantic_hash": ""
   },
   "tests/Hisn.Tests/AppManagementViewModelTests.cs": {
-    "mtime": 1796332304.660782,
-    "seen": 1796332375.323609,
-    "ast_hash": "67bc0959262b968cdeada7f2d6554b55",
+    "mtime": 1796337416.8095405,
+    "seen": 1796371855.351357,
+    "ast_hash": "8e232c81d324862f19fea2fc554402d4",
     "semantic_hash": ""
   },
   "tests/Hisn.Tests/AppSignatureAndDiscoveryTests.cs": {
-    "mtime": 1796330111.4916694,
-    "seen": 1796331365.167794,
-    "ast_hash": "a73a754cb35e3439592d0a262a02330c",
+    "mtime": 1796333731.7392063,
+    "seen": 1796371855.351359,
+    "ast_hash": "62dfb4b9ad900afc90ffc18cd8d70ea9",
     "semantic_hash": ""
   },
   ".github/pull_request_template.md": {
@@ -2259,6 +2259,12 @@
     "mtime": 1796327092.9646835,
     "seen": 1796331365.1680913,
     "ast_hash": "d8cd34a094ff7ff74b2e2b9205eacbce",
+    "semantic_hash": ""
+  },
+  "tests/Hisn.Tests/UninstallDelayAndHardeningTests.cs": {
+    "mtime": 1796371850.4738245,
+    "seen": 1796371855.3513784,
+    "ast_hash": "38b9002b08cf5b22058bd25df6f7ddad",
     "semantic_hash": ""
   },
   ".agents/skills/adhd/package-lock.json": {

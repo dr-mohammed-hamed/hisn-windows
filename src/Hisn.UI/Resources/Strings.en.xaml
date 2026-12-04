@@ -130,6 +130,12 @@
   <sys:String x:Key="BtnSafePause">Pause Protection Safely</sys:String>
   <sys:String x:Key="SafePauseSucceeded">Protection safely paused.</sys:String>
   <sys:String x:Key="SafePauseFailed">Unable to pause protection.</sys:String>
+  <sys:String x:Key="UninstallProtectionTitle">Uninstall Protection (48-Hour Delay)</sys:String>
+  <sys:String x:Key="UninstallProtectionDesc">Uninstalling Hisn requires a mandatory 48-hour cooling-off period.</sys:String>
+  <sys:String x:Key="BtnRequestUninstall">Request Uninstall (48h Delay)</sys:String>
+  <sys:String x:Key="BtnCancelUninstall">Cancel Uninstall Request</sys:String>
+  <sys:String x:Key="UninstallRemainingFormat">Uninstall delay active — remaining time: {0}h {1}m</sys:String>
+  <sys:String x:Key="UninstallReadyMessage">48-hour wait completed. You may now run Uninstall-Hisn.cmd or uninstall from Windows Settings.</sys:String>
   <sys:String x:Key="VersionLabel">System Version:</sys:String>
 
   <!-- System Tray -->

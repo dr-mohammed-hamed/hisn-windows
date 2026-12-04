@@ -26,4 +26,29 @@ public sealed class StubSystemAclGateway : ISafeSystemAclGateway
     {
         return Task.FromResult(ShieldResult.Ok("Service-Acl-Lock-Stub"));
     }
+
+    public Task<ShieldResult> LockInstallDirectoryAsync(string directoryPath, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(ShieldResult.Ok("Install-Dir-Acl-Lock-Stub"));
+    }
+
+    public Task<ShieldResult> RestoreInstallDirectoryAsync(string directoryPath, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(ShieldResult.Ok("Install-Dir-Acl-Lock-Stub"));
+    }
+
+    public Task<ShieldResult> RegisterSafeBootServicesAsync(IEnumerable<string> serviceNames, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(ShieldResult.Ok("SafeBoot-Stub"));
+    }
+
+    public Task<ShieldResult> UnregisterSafeBootServicesAsync(IEnumerable<string> serviceNames, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(ShieldResult.Ok("SafeBoot-Stub"));
+    }
+
+    public Task<bool> AreSafeBootServicesRegisteredAsync(IEnumerable<string> serviceNames, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(false);
+    }
 }

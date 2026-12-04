@@ -31,6 +31,12 @@ public sealed record RequestUnlockTokenRequest(
     string? Pin,
     string Reason);
 
+public sealed record GetUninstallStatusRequest();
+
+public sealed record RequestUninstallRequest(string Reason);
+
+public sealed record CancelUninstallRequest();
+
 public sealed record ExportDiagnosticsRequest(
     string OutputDirectory);
 

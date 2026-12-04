@@ -296,6 +296,71 @@ public sealed class NamedPipeIpcClient : IIpcClient
         }
     }
 
+    public async Task<UninstallStatusDto?> GetUninstallStatusAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<GetUninstallStatusRequest, UninstallStatusDto>(
+                IpcConstants.CommandGetUninstallStatus,
+                new GetUninstallStatusRequest(),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true } ? response.Data : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<UninstallStatusDto?> RequestUninstallAsync(
+        string reason,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<RequestUninstallRequest, UninstallStatusDto>(
+                IpcConstants.CommandRequestUninstall,
+                new RequestUninstallRequest(string.IsNullOrWhiteSpace(reason) ? "User requested uninstall" : reason.Trim()),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true } ? response.Data : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<UninstallStatusDto?> CancelUninstallAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<CancelUninstallRequest, UninstallStatusDto>(
+                IpcConstants.CommandCancelUninstall,
+                new CancelUninstallRequest(),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true } ? response.Data : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private async Task<IpcResponse<TResponse>?> SendRequestAsync<TRequest, TResponse>(
         string commandName,
         TRequest payload,

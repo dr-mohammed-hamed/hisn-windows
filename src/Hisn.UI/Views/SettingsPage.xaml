@@ -97,6 +97,39 @@
         </StackPanel>
       </ui:Card>
 
+      <!-- 4. Uninstall Protection (48-Hour Delay) -->
+      <ui:Card Margin="0,12,0,0">
+        <StackPanel>
+          <ui:TextBlock Text="{DynamicResource UninstallProtectionTitle}" FontTypography="BodyStrong" />
+          <ui:TextBlock Text="{Binding UninstallStatusMessage}"
+                        TextWrapping="Wrap"
+                        Margin="0,4,0,10">
+            <ui:TextBlock.Style>
+              <Style TargetType="ui:TextBlock">
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsUninstallReady}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </ui:TextBlock.Style>
+          </ui:TextBlock>
+
+          <StackPanel Orientation="Horizontal">
+            <ui:Button Command="{Binding RequestUninstallCommand}"
+                       Content="{DynamicResource BtnRequestUninstall}"
+                       Appearance="Caution"
+                       Visibility="{Binding CanRequestUninstall, Converter={StaticResource BoolToVisibility}}"
+                       Margin="0,0,8,0" />
+            <ui:Button Command="{Binding CancelUninstallCommand}"
+                       Content="{DynamicResource BtnCancelUninstall}"
+                       Appearance="Secondary"
+                       Visibility="{Binding HasPendingUninstall, Converter={StaticResource BoolToVisibility}}" />
+          </StackPanel>
+        </StackPanel>
+      </ui:Card>
+
       <!-- Version Card -->
       <ui:Card Margin="0,12,0,0">
         <StackPanel Orientation="Horizontal">

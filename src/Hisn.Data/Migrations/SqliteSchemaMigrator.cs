@@ -14,7 +14,7 @@ public sealed class SqliteSchemaMigrator : ISchemaMigrator, IDisposable
         _connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
     }
 
-    public int TargetVersion => 3;
+    public int TargetVersion => 4;
 
     public async Task<int> GetCurrentVersionAsync(CancellationToken cancellationToken = default)
     {
@@ -94,11 +94,16 @@ public sealed class SqliteSchemaMigrator : ISchemaMigrator, IDisposable
                             await ApplyMigrationV3Async(connection, transaction, cancellationToken).ConfigureAwait(false);
                         }
 
+                        if (currentVersion < 4)
+                        {
+                            await ApplyMigrationV4Async(connection, transaction, cancellationToken).ConfigureAwait(false);
+                        }
+
                         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
                     }
                     catch
                     {
-                        await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                        await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
                         throw;
                     }
                 }
@@ -261,6 +266,41 @@ public sealed class SqliteSchemaMigrator : ISchemaMigrator, IDisposable
         {
             command.Transaction = transaction;
             command.CommandText = v3Sql;
+            command.Parameters.AddWithValue("$appliedAt", DateTimeOffset.UtcNow.ToString("O"));
+
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ApplyMigrationV4Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        const string v4Sql = @"
+            CREATE TABLE IF NOT EXISTS uninstall_requests (
+                id TEXT PRIMARY KEY,
+                requested_at_utc TEXT NOT NULL,
+                unlock_at_utc TEXT NOT NULL,
+                requested_uptime_ms INTEGER NOT NULL,
+                required_wait_ms INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_uninstall_requests_single_pending
+                ON uninstall_requests(status)
+                WHERE status = 'Pending';
+
+            INSERT OR REPLACE INTO schema_migrations (version, applied_at_utc)
+            VALUES (4, $appliedAt);
+        ";
+
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = v4Sql;
             command.Parameters.AddWithValue("$appliedAt", DateTimeOffset.UtcNow.ToString("O"));
 
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
