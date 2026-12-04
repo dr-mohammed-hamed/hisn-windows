@@ -143,4 +143,7 @@
   <sys:String x:Key="TrayExit">Exit</sys:String>
   <sys:String x:Key="TrayTooltip">Hisn — Active Shield</sys:String>
   <sys:String x:Key="AppsFileDialogFilter">Executable Files (*.exe)|*.exe</sys:String>
+  <sys:String x:Key="AppsRequireGuardianTitle">Require Guardian Lock to unblock apps</sys:String>
+  <sys:String x:Key="AppsRequireGuardianSubtitle">When enabled, allowing a blocked app or weakening firewall rules requires Guardian PIN or cooldown authorization.</sys:String>
+  <sys:String x:Key="CustomAllowlistHint">Allowlist overrides local blocklist and SafeSearch rules only; upstream Family DNS provider blocks still apply.</sys:String>
 </ResourceDictionary>

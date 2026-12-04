@@ -124,6 +124,11 @@
           </ItemsControl>
 
           <ui:TextBlock Text="{DynamicResource CustomAllowlistTitle}" FontTypography="BodyStrong" Margin="0,4,0,0" />
+          <ui:TextBlock Text="{DynamicResource CustomAllowlistHint}"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        FontTypography="Caption"
+                        TextWrapping="Wrap"
+                        Margin="0,2,0,0" />
           <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
             <ui:TextBox Text="{Binding NewAllowedDomain, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                         PlaceholderText="example.com"

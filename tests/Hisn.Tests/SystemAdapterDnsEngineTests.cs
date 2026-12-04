@@ -29,6 +29,13 @@ public sealed class SystemAdapterDnsEngineTests
     }
 
     [Fact]
+    public void BuildQueryDnsSettingsFlags_SetsIpv6FlagOnlyForIpv6()
+    {
+        Assert.Equal(0UL, Hisn.Platform.Windows.Implementations.WindowsNetworkGateway.BuildQueryDnsSettingsFlags(isIpv6: false));
+        Assert.Equal(0x0001UL, Hisn.Platform.Windows.Implementations.WindowsNetworkGateway.BuildQueryDnsSettingsFlags(isIpv6: true));
+    }
+
+    [Fact]
     public async Task EvaluateHealthAsync_ReturnsActive_WhenAllThreeLayersHealthy()
     {
         var net = new SpyNetworkGateway { CurrentDns = ["1.1.1.3", "1.0.0.3"] };

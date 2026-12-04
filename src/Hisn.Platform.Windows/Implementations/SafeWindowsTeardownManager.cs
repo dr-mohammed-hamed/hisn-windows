@@ -13,6 +13,7 @@ public sealed class SafeWindowsTeardownManager : IWindowsTeardownManager
     private readonly ISafeAppFirewallWfpGateway? _appFirewallWfpGateway;
     private readonly ISafeSystemAclGateway? _aclGateway;
     private readonly string? _installDirectory;
+    private readonly string? _dataDirectory;
 
     public SafeWindowsTeardownManager(
         ISafeWfpGateway wfpGateway,
@@ -20,7 +21,8 @@ public sealed class SafeWindowsTeardownManager : IWindowsTeardownManager
         ISafeBrowserPolicyGateway browserPolicyGateway,
         ISafeAppFirewallWfpGateway? appFirewallWfpGateway = null,
         ISafeSystemAclGateway? aclGateway = null,
-        string? installDirectory = null)
+        string? installDirectory = null,
+        string? dataDirectory = null)
     {
         _wfpGateway = wfpGateway ?? throw new ArgumentNullException(nameof(wfpGateway));
         _networkGateway = networkGateway ?? throw new ArgumentNullException(nameof(networkGateway));
@@ -28,6 +30,7 @@ public sealed class SafeWindowsTeardownManager : IWindowsTeardownManager
         _appFirewallWfpGateway = appFirewallWfpGateway;
         _aclGateway = aclGateway;
         _installDirectory = installDirectory;
+        _dataDirectory = dataDirectory;
     }
 
     public async Task<IReadOnlyList<ShieldResult>> ExecuteAclTeardownAsync(CancellationToken cancellationToken = default)
@@ -43,6 +46,11 @@ public sealed class SafeWindowsTeardownManager : IWindowsTeardownManager
             if (!string.IsNullOrWhiteSpace(_installDirectory))
             {
                 results.Add(await SafeStepAsync("InstallDirectoryAcl", () => _aclGateway.RestoreInstallDirectoryAsync(_installDirectory, cancellationToken)).ConfigureAwait(false));
+            }
+
+            if (!string.IsNullOrWhiteSpace(_dataDirectory))
+            {
+                results.Add(await SafeStepAsync("DataDirectoryAcl", () => _aclGateway.RestoreDirectoryPermissionsAsync(_dataDirectory, cancellationToken)).ConfigureAwait(false));
             }
         }
 

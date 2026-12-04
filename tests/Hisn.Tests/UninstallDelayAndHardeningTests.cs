@@ -123,6 +123,79 @@ public sealed class UninstallDelayAndHardeningTests
     }
 
     [Fact]
+    public void ComputeRemainingMilliseconds_AfterReboot_WithVerifiedNetworkTime_CompletesAfter48Hours()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var request = new PendingUnlockRequest(
+            Id: "reboot-online",
+            RequestedAtUtc: now.AddHours(-49),
+            UnlockAtUtc: now.AddHours(-1),
+            RequestedUptimeMs: 500_000,
+            RequiredWaitMs: GuardianLockService.MandatoryUninstallDelayMs,
+            Reason: "Reboot online test",
+            Status: "Pending");
+
+        // Post-reboot uptime (10_000ms) < RequestedUptimeMs (500_000ms) => uptimeDelta < 0
+        var remainingMs = GuardianLockService.ComputeRemainingMilliseconds(
+            request,
+            now,
+            nowUptimeMs: 10_000,
+            hasVerifiedNetworkTime: true);
+
+        Assert.Equal(0L, remainingMs);
+    }
+
+    [Fact]
+    public void ComputeRemainingMilliseconds_AfterReboot_Offline_RequiresPostBootUptime()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var request = new PendingUnlockRequest(
+            Id: "reboot-offline",
+            RequestedAtUtc: now.AddHours(-49),
+            UnlockAtUtc: now.AddHours(-1),
+            RequestedUptimeMs: 500_000,
+            RequiredWaitMs: GuardianLockService.MandatoryUninstallDelayMs,
+            Reason: "Reboot offline test",
+            Status: "Pending");
+
+        var remainingMs = GuardianLockService.ComputeRemainingMilliseconds(
+            request,
+            now,
+            nowUptimeMs: 10_000,
+            hasVerifiedNetworkTime: false);
+
+        Assert.Equal(GuardianLockService.MandatoryUninstallDelayMs - 10_000L, remainingMs);
+    }
+
+    [Fact]
+    public async Task TryClaimUninstallAuthorizationAsync_RejectsWhenOfflineWithoutNetworkAnchor()
+    {
+        var repo = new InMemoryGuardianAuthRepository();
+        var now = DateTimeOffset.UtcNow;
+        var timeProvider = new FakeTrustedTimeProvider(now)
+        {
+            ClockIntegrityValid = true,
+            HasVerifiedNetworkTime = false
+        };
+        var service = CreateGuardianLockService(repo, timeProvider);
+
+        await repo.SaveUninstallRequestAsync(new PendingUnlockRequest(
+            Id: "offline-claim",
+            RequestedAtUtc: now.AddHours(-49),
+            UnlockAtUtc: now.AddHours(-1),
+            RequestedUptimeMs: Environment.TickCount64 - GuardianLockService.MandatoryUninstallDelayMs - 5000,
+            RequiredWaitMs: GuardianLockService.MandatoryUninstallDelayMs,
+            Reason: "Offline claim test",
+            Status: "Pending"));
+
+        var result = await service.TryClaimUninstallAuthorizationAsync();
+
+        Assert.False(result.Success);
+        Assert.Equal("NetworkTimeRequired", result.Status);
+        Assert.Null(result.Token);
+    }
+
+    [Fact]
     public async Task CancelUninstallAsync_CancelsPendingRequest_SoSubsequentClaimFails()
     {
         var repo = new InMemoryGuardianAuthRepository();
@@ -150,7 +223,8 @@ public sealed class UninstallDelayAndHardeningTests
             new StubBrowserPolicyGateway(),
             new StubAppFirewallWfpGateway(),
             aclSpy,
-            @"C:\Program Files\Hisn");
+            @"C:\Program Files\Hisn",
+            @"C:\ProgramData\Hisn\data");
 
         var results = await teardown.ExecuteFullTeardownAsync();
 
@@ -160,7 +234,39 @@ public sealed class UninstallDelayAndHardeningTests
         Assert.Contains("HisnWatchdogService", aclSpy.RestoredServices);
         Assert.Contains("HisnProtectionService", aclSpy.RestoredServices);
         Assert.Contains(@"C:\Program Files\Hisn", aclSpy.RestoredInstallDirectories);
+        Assert.Contains(@"C:\ProgramData\Hisn\data", aclSpy.RestoredDataDirectories);
         Assert.True(await teardown.VerifyCleanStateAsync());
+    }
+
+    [Fact]
+    public async Task WatchdogPeerMonitorService_SuspendRecoveryForAuthorizedUninstall_PreventsRestart()
+    {
+        var serviceControl = new SpyServiceControlGateway();
+        var monitor = new Hisn.Service.HostedServices.WatchdogPeerMonitorService(
+            serviceControl,
+            new NoOpBlackBoxRecorder(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Hisn.Service.HostedServices.WatchdogPeerMonitorService>.Instance);
+
+        await monitor.CheckAndRecoverWatchdogAsync(CancellationToken.None);
+        Assert.Equal(1, serviceControl.EnsureRunningCalls);
+
+        monitor.SuspendRecoveryForAuthorizedUninstall();
+        await monitor.CheckAndRecoverWatchdogAsync(CancellationToken.None);
+        Assert.Equal(1, serviceControl.EnsureRunningCalls);
+    }
+
+    private sealed class SpyServiceControlGateway : ISafeServiceControlGateway
+    {
+        public int EnsureRunningCalls { get; private set; }
+
+        public Task<ServiceRecoveryOutcome> EnsureServiceRunningAsync(string serviceName, TimeSpan timeout, CancellationToken cancellationToken = default)
+        {
+            EnsureRunningCalls++;
+            return Task.FromResult(ServiceRecoveryOutcome.AlreadyRunning);
+        }
+
+        public Task WaitForServiceStateChangeAsync(string serviceName, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 
     [Fact]
@@ -286,6 +392,7 @@ public sealed class UninstallDelayAndHardeningTests
     {
         private DateTimeOffset _nowUtc = initialUtc;
         public bool ClockIntegrityValid { get; set; } = true;
+        public bool HasVerifiedNetworkTime { get; set; } = true;
 
         public void Advance(TimeSpan delta) => _nowUtc = _nowUtc.Add(delta);
 
@@ -309,13 +416,17 @@ public sealed class UninstallDelayAndHardeningTests
     {
         public List<string> RestoredServices { get; } = [];
         public List<string> RestoredInstallDirectories { get; } = [];
+        public List<string> RestoredDataDirectories { get; } = [];
         public List<string> UnregisteredSafeBootServices { get; } = [];
 
         public Task<ShieldResult> LockDirectoryPermissionsAsync(string directoryPath, CancellationToken cancellationToken = default) =>
             Task.FromResult(ShieldResult.Ok("Spy"));
 
-        public Task<ShieldResult> RestoreDirectoryPermissionsAsync(string directoryPath, CancellationToken cancellationToken = default) =>
-            Task.FromResult(ShieldResult.Ok("Spy"));
+        public Task<ShieldResult> RestoreDirectoryPermissionsAsync(string directoryPath, CancellationToken cancellationToken = default)
+        {
+            RestoredDataDirectories.Add(directoryPath);
+            return Task.FromResult(ShieldResult.Ok("Spy"));
+        }
 
         public Task<ShieldResult> LockServiceSecurityDescriptorAsync(string serviceName, CancellationToken cancellationToken = default) =>
             Task.FromResult(ShieldResult.Ok("Spy"));

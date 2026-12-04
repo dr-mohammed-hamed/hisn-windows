@@ -33,6 +33,7 @@ public static class Program
                 .UseSerilog()
                 .ConfigureServices(services =>
                 {
+#if DEBUG
                     var useStubs = string.Equals(
                         Environment.GetEnvironmentVariable("HISN_USE_STUBS"),
                         "true",
@@ -43,6 +44,7 @@ public static class Program
                         services.AddSingleton<ISafeServiceControlGateway, StubServiceControlGateway>();
                     }
                     else
+#endif
                     {
                         services.AddSingleton<ISafeServiceControlGateway, WindowsServiceControlGateway>();
                     }

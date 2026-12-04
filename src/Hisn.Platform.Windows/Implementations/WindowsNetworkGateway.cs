@@ -394,13 +394,15 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
         return actual.Count == expected.Count && actual.All(expected.Contains);
     }
 
+    internal static ulong BuildQueryDnsSettingsFlags(bool isIpv6)
+        => isIpv6 ? DnsSettingIpv6 : 0;
+
     private static unsafe bool HasStaticDnsConfigured(Guid interfaceGuid, bool isIpv6)
     {
-        // GetInterfaceDnsSettings requires Flags == 0 (or IPv6 flag isn't passed); check NameServer family match.
         var settings = new DNS_INTERFACE_SETTINGS
         {
             Version = DnsInterfaceSettingsVersion1,
-            Flags = 0
+            Flags = BuildQueryDnsSettingsFlags(isIpv6)
         };
 
         try
@@ -408,7 +410,13 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
             var err = PInvoke.GetInterfaceDnsSettings(interfaceGuid, ref settings);
             if (err != WIN32_ERROR.NO_ERROR)
             {
-                return true; // Assume configured so reset/apply runs safely when query isn't supported.
+                // If IPv6 is not supported on this adapter, treat as not configured rather than stuck.
+                if (isIpv6 && err is WIN32_ERROR.ERROR_NOT_SUPPORTED or WIN32_ERROR.ERROR_FILE_NOT_FOUND or WIN32_ERROR.ERROR_INVALID_PARAMETER)
+                {
+                    return false;
+                }
+
+                return true; // Assume configured so reset/apply runs safely on transient errors.
             }
 
             var rawServers = settings.NameServer.Value is null ? null : settings.NameServer.ToString();

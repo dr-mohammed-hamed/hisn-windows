@@ -134,32 +134,19 @@ public sealed class ProtectionSelfHealService : BackgroundService
         {
             await _protectionEngine.ExecuteUnderPolicyLockAsync(async (policy, ct) =>
             {
-                if (policy.DnsProtectionMode is DnsProtectionMode.Off or DnsProtectionMode.Custom ||
-                    _transitionGuard.IsTransitionActive)
+                if (_transitionGuard.IsTransitionActive)
                 {
                     return;
                 }
 
-                if (!DnsEndpointConfig.TryResolve(policy.FamilyDnsProvider, out var endpoint))
-                {
-                    return;
-                }
-
-                IReadOnlyList<string> allowedDohIps = (_localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.UseUpstreamDoh)
-                    || !policy.EffectiveBrowserShield.EnforceDohDisabled
-                    ? [.. endpoint.Ipv4Addresses, .. endpoint.Ipv6Addresses]
-                    : [];
-
-                IReadOnlyList<string> expectedAdapterIpv4 = _localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.Enabled
-                    ? ["127.0.0.1"]
-                    : endpoint.Ipv4Addresses;
-
-                IReadOnlyList<string> expectedAdapterIpv6 = _localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.Enabled
-                    ? (_localDnsProxy.IsIpv6Bound ? ["::1"] : endpoint.Ipv6Addresses)
-                    : endpoint.Ipv6Addresses;
+                DnsEndpointConfig? endpoint = null;
+                var isFamilyDnsActive = policy.DnsProtectionMode == DnsProtectionMode.FamilyEnforced
+                    && DnsEndpointConfig.TryResolve(policy.FamilyDnsProvider, out endpoint);
 
                 // 1. Browser Registry Policy Tamper
-                if (trigger.HasFlag(HealTrigger.BrowserPolicies) && policy.EffectiveBrowserShield.AutoHealRegistryTampering)
+                if (trigger.HasFlag(HealTrigger.BrowserPolicies)
+                    && policy.EffectiveBrowserShield.AutoHealRegistryTampering
+                    && policy.DnsProtectionMode != DnsProtectionMode.Off)
                 {
                     var browserOk = await _browserPolicyGateway.ArePoliciesEnforcedAsync(
                         policy.BrowserIncognitoBlocked,
@@ -198,36 +185,44 @@ public sealed class ProtectionSelfHealService : BackgroundService
                 // 2. WFP Filter Tamper
                 if (trigger.HasFlag(HealTrigger.WfpFilters))
                 {
-                    var wfpOk = await _wfpGateway.VerifyPolicyFiltersAsync(
-                        endpoint.Ipv4Addresses,
-                        endpoint.Ipv6Addresses,
-                        allowedDohIps,
-                        policy.EffectiveNetworkShield,
-                        ct).ConfigureAwait(false);
-
-                    if (!wfpOk)
+                    if (isFamilyDnsActive && endpoint is not null)
                     {
-                        var wfpResult = await _wfpGateway.RegisterFamilyDnsFiltersAsync(
+                        IReadOnlyList<string> allowedDohIps = (_localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.UseUpstreamDoh)
+                            || !policy.EffectiveBrowserShield.EnforceDohDisabled
+                            ? [.. endpoint.Ipv4Addresses, .. endpoint.Ipv6Addresses]
+                            : [];
+
+                        var wfpOk = await _wfpGateway.VerifyPolicyFiltersAsync(
                             endpoint.Ipv4Addresses,
                             endpoint.Ipv6Addresses,
                             allowedDohIps,
                             policy.EffectiveNetworkShield,
                             ct).ConfigureAwait(false);
 
-                        if (!wfpResult.Success)
+                        if (!wfpOk)
                         {
-                            _logger.LogWarning("Failed to restore WFP filters: {Error}", wfpResult.ErrorMessage);
-                            await _recorder.RecordTamperAttemptAsync(
-                                "ProtectionSelfHeal",
-                                $"Detected modification or removal of WFP filters; automatic restore failed: {wfpResult.ErrorMessage}",
-                                cancellationToken: ct).ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            await _recorder.RecordTamperAttemptAsync(
-                                "ProtectionSelfHeal",
-                                "Detected modification or removal of WFP filters; filters were automatically restored.",
-                                cancellationToken: ct).ConfigureAwait(false);
+                            var wfpResult = await _wfpGateway.RegisterFamilyDnsFiltersAsync(
+                                endpoint.Ipv4Addresses,
+                                endpoint.Ipv6Addresses,
+                                allowedDohIps,
+                                policy.EffectiveNetworkShield,
+                                ct).ConfigureAwait(false);
+
+                            if (!wfpResult.Success)
+                            {
+                                _logger.LogWarning("Failed to restore WFP filters: {Error}", wfpResult.ErrorMessage);
+                                await _recorder.RecordTamperAttemptAsync(
+                                    "ProtectionSelfHeal",
+                                    $"Detected modification or removal of WFP filters; automatic restore failed: {wfpResult.ErrorMessage}",
+                                    cancellationToken: ct).ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                await _recorder.RecordTamperAttemptAsync(
+                                    "ProtectionSelfHeal",
+                                    "Detected modification or removal of WFP filters; filters were automatically restored.",
+                                    cancellationToken: ct).ConfigureAwait(false);
+                            }
                         }
                     }
 
@@ -238,8 +233,19 @@ public sealed class ProtectionSelfHealService : BackgroundService
                 }
 
                 // 3. Network Adapter DNS Drift
-                if (trigger.HasFlag(HealTrigger.NetworkAdapters) && policy.EffectiveNetworkShield.AutoHealNetworkChanges)
+                if (isFamilyDnsActive
+                    && endpoint is not null
+                    && trigger.HasFlag(HealTrigger.NetworkAdapters)
+                    && policy.EffectiveNetworkShield.AutoHealNetworkChanges)
                 {
+                    IReadOnlyList<string> expectedAdapterIpv4 = _localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.Enabled
+                        ? ["127.0.0.1"]
+                        : endpoint.Ipv4Addresses;
+
+                    IReadOnlyList<string> expectedAdapterIpv6 = _localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.Enabled
+                        ? (_localDnsProxy.IsIpv6Bound ? ["::1"] : endpoint.Ipv6Addresses)
+                        : endpoint.Ipv6Addresses;
+
                     var dnsLocked = await _networkGateway.IsLockedToExpectedDnsAsync(
                         expectedAdapterIpv4,
                         expectedAdapterIpv6,
@@ -275,7 +281,9 @@ public sealed class ProtectionSelfHealService : BackgroundService
                 // 4. Process Bypass Guard & AppFirewall Signature Pinning Check
                 if (trigger.HasFlag(HealTrigger.ProcessGuard))
                 {
-                    if (_processGuardShield is not null && policy.EffectiveProcessGuard.Enabled)
+                    if (_processGuardShield is not null
+                        && policy.EffectiveProcessGuard.Enabled
+                        && policy.DnsProtectionMode != DnsProtectionMode.Off)
                     {
                         var nowTick64 = Environment.TickCount64;
                         var lastTick64 = Volatile.Read(ref _lastProcessGuardRunTick64);

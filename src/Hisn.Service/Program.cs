@@ -99,7 +99,8 @@ public static class Program
                         sp.GetRequiredService<ISafeBrowserPolicyGateway>(),
                         sp.GetRequiredService<ISafeAppFirewallWfpGateway>(),
                         sp.GetRequiredService<ISafeSystemAclGateway>(),
-                        AppContext.BaseDirectory));
+                        AppContext.BaseDirectory,
+                        Path.GetDirectoryName(sp.GetRequiredService<SqliteConnectionFactory>().DatabasePath)));
                     services.AddSingleton<IOsEnvironmentAuditor, WindowsEnvironmentAuditor>();
 
                     // Core Domain & Protection Engine Services
@@ -125,7 +126,8 @@ public static class Program
                         services.AddHostedService<ProtectionOrchestratorService>();
                         services.AddHostedService<ProtectionSelfHealService>();
                         services.AddHostedService<NamedPipeServerHost>();
-                        services.AddHostedService<WatchdogPeerMonitorService>();
+                        services.AddSingleton<WatchdogPeerMonitorService>();
+                        services.AddHostedService(sp => sp.GetRequiredService<WatchdogPeerMonitorService>());
                     }
                 })
                 .Build();
@@ -228,22 +230,22 @@ public static class Program
             // Ensure SQLite schema is migrated before any BackgroundService starts
             await host.Services.GetRequiredService<ISchemaMigrator>().MigrateAsync().ConfigureAwait(false);
 
-            // Lock data directory ACLs to SYSTEM + Administrators BEFORE resolving IProtectionTransitionGuard (hmac.key)
-            var dbPath = host.Services.GetRequiredService<SqliteConnectionFactory>().DatabasePath;
-            var dataDir = Path.GetDirectoryName(dbPath);
-            if (!string.IsNullOrWhiteSpace(dataDir))
-            {
-                var aclGateway = host.Services.GetRequiredService<ISafeSystemAclGateway>();
-                var aclResult = await aclGateway.LockDirectoryPermissionsAsync(dataDir).ConfigureAwait(false);
-                if (!aclResult.Success)
-                {
-                    Log.Warning("Failed to lock data directory ACLs on '{DataDir}': {Error}", dataDir, aclResult.ErrorMessage);
-                }
-            }
-
             if (!Environment.UserInteractive)
             {
                 var aclGateway = host.Services.GetRequiredService<ISafeSystemAclGateway>();
+
+                // Lock data directory ACLs to SYSTEM-only BEFORE resolving IProtectionTransitionGuard (hmac.key)
+                var dbPath = host.Services.GetRequiredService<SqliteConnectionFactory>().DatabasePath;
+                var dataDir = Path.GetDirectoryName(dbPath);
+                if (!string.IsNullOrWhiteSpace(dataDir))
+                {
+                    var aclResult = await aclGateway.LockDirectoryPermissionsAsync(dataDir).ConfigureAwait(false);
+                    if (!aclResult.Success)
+                    {
+                        Log.Warning("Failed to lock data directory ACLs on '{DataDir}': {Error}", dataDir, aclResult.ErrorMessage);
+                    }
+                }
+
                 string[] serviceNames = [IpcConstants.ProtectionServiceName, IpcConstants.WatchdogServiceName];
 
                 foreach (var svc in serviceNames)

@@ -280,6 +280,9 @@ public sealed class AppManagementViewModelTests
         public ManagedAppItemDto? InspectedApp { get; init; }
         public bool ReturnNullSnapshot { get; init; }
         public bool FailPolicyUpdate { get; init; }
+        public bool RequireTokenOnWeakening { get; init; }
+        public GuardianStatusDto? GuardianStatus { get; init; }
+        public UnlockTokenResultDto? UnlockResult { get; init; }
 
         public Task<bool> PingServiceAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(true);
@@ -302,6 +305,12 @@ public sealed class AppManagementViewModelTests
             CancellationToken cancellationToken = default)
         {
             UpdatedPolicies.Add(policy);
+            if (RequireTokenOnWeakening && token is null)
+            {
+                return Task.FromResult<IReadOnlyList<ShieldResult>>(
+                    [ShieldResult.Fail("ProtectionEngine", "Guardian authorization required.", "TransitionTokenRequired")]);
+            }
+
             return Task.FromResult<IReadOnlyList<ShieldResult>>(FailPolicyUpdate
                 ? [ShieldResult.Fail("AppFirewall", "Simulated failure")]
                 : [ShieldResult.Ok("AppFirewall")]);
@@ -314,7 +323,7 @@ public sealed class AppManagementViewModelTests
             Task.FromResult<IReadOnlyList<ShieldResult>>([]);
 
         public Task<GuardianStatusDto?> GetGuardianStatusAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<GuardianStatusDto?>(null);
+            Task.FromResult(GuardianStatus);
 
         public Task<SetGuardianLockResultDto> SetGuardianLockAsync(
             string? newPin,
@@ -328,7 +337,7 @@ public sealed class AppManagementViewModelTests
             string? pin,
             string reason,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult(new UnlockTokenResultDto(false, "NotImplemented", null, null, 0));
+            Task.FromResult(UnlockResult ?? new UnlockTokenResultDto(false, "NotImplemented", null, null, 0));
 
         public Task<DiagnosticsExportResultDto> ExportDiagnosticsAsync(
             string outputDirectory,
@@ -368,5 +377,81 @@ public sealed class AppManagementViewModelTests
 
         Assert.Empty(ipcClient.UpdatedPolicies);
         Assert.Equal(localization.GetString("PolicyNotLoadedError"), viewModel.StatusMessage);
+    }
+
+    [Fact]
+    public async Task ToggleAppAsync_WhenTransitionTokenRequired_AndNoPinOrCooldown_AutoClaimsTokenAndSaves()
+    {
+        var token = new ProtectionTransitionToken(Guid.NewGuid(), "Test", "Test", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5), "sig");
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(@"C:\Apps\Tool.exe", "Tool", AppTrustTier.UserManaged, IsAllowed: false, IsRunning: false, AppSignatureStatus.Unsigned, null, null)
+        ])
+        {
+            RequireTokenOnWeakening = true,
+            GuardianStatus = new GuardianStatusDto(HasPin: false, CooldownMinutes: 0, HasPendingUnlock: false, UnlockAtUtc: null, RemainingSeconds: 0, IsReadyToClaim: false, ClockTamperDetected: false),
+            UnlockResult = new UnlockTokenResultDto(true, "Granted", null, token, 0)
+        };
+        var localization = new LocalizationService();
+        var viewModel = new AppManagementViewModel(ipcClient, localization);
+
+        await viewModel.LoadAppsAsync();
+        var row = Assert.Single(viewModel.FilteredApps);
+
+        await viewModel.ToggleAppAsync(row, desiredAllowed: true);
+
+        Assert.False(viewModel.IsGuardianPromptVisible);
+        Assert.Equal(2, ipcClient.UpdatedPolicies.Count);
+        Assert.True(row.IsAllowed);
+    }
+
+    [Fact]
+    public async Task ToggleAppAsync_WhenTransitionTokenRequired_AndPinActive_ShowsGuardianPromptAndAuthorizesOnPin()
+    {
+        var token = new ProtectionTransitionToken(Guid.NewGuid(), "Guardian", "Test", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5), "sig");
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(@"C:\Apps\Tool.exe", "Tool", AppTrustTier.UserManaged, IsAllowed: false, IsRunning: false, AppSignatureStatus.Unsigned, null, null)
+        ])
+        {
+            RequireTokenOnWeakening = true,
+            GuardianStatus = new GuardianStatusDto(HasPin: true, CooldownMinutes: 0, HasPendingUnlock: false, UnlockAtUtc: null, RemainingSeconds: 0, IsReadyToClaim: false, ClockTamperDetected: false),
+            UnlockResult = new UnlockTokenResultDto(true, "Granted", null, token, 0)
+        };
+        var localization = new LocalizationService();
+        var viewModel = new AppManagementViewModel(ipcClient, localization);
+
+        await viewModel.LoadAppsAsync();
+        var row = Assert.Single(viewModel.FilteredApps);
+
+        await viewModel.ToggleAppAsync(row, desiredAllowed: true);
+
+        Assert.True(viewModel.IsGuardianPromptVisible);
+        Assert.True(viewModel.GuardianHasPin);
+        Assert.Single(ipcClient.UpdatedPolicies);
+
+        viewModel.GuardianPinInput = "1234";
+        await viewModel.AuthorizeAndSaveCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.IsGuardianPromptVisible);
+        Assert.Equal(2, ipcClient.UpdatedPolicies.Count);
+        Assert.True(row.IsAllowed);
+    }
+
+    [Fact]
+    public async Task SaveRequireGuardianAsync_PersistsUpdatedFlag()
+    {
+        var ipcClient = new FakeAppIpcClient([]);
+        var localization = new LocalizationService();
+        var viewModel = new AppManagementViewModel(ipcClient, localization);
+
+        await viewModel.LoadAppsAsync();
+        Assert.False(viewModel.RequireGuardianForWeakening);
+
+        viewModel.RequireGuardianForWeakening = true;
+        await viewModel.SaveRequireGuardianAsync();
+
+        var updated = Assert.Single(ipcClient.UpdatedPolicies);
+        Assert.True(updated.AppFirewall?.RequireGuardianForWeakening);
     }
 }

@@ -85,14 +85,45 @@ try {
         throw "لم يتم العثور على ملفات البرنامج في $SourceBin"
     }
 
-    # 2. Stop previous services & UI cleanly
+    # 2. Check for existing hardened installation & stop previous services cleanly
     Write-Host "[1/5] إيقاف أي نسخ سابقة من الحصن..." -ForegroundColor White
-    foreach ($svc in @("HisnWatchdogService", "HisnProtectionService")) {
+    $existingProtection = Get-Service -Name "HisnProtectionService" -ErrorAction SilentlyContinue
+    if ($existingProtection -and $existingProtection.Status -ne "Stopped") {
+        try {
+            Stop-Service -Name "HisnProtectionService" -Force -ErrorAction Stop
+        } catch {
+            Write-Host "`n[X] توجد نسخة محصّنة من حِصْن تعمل حالياً ولا يمكن استبدالها مباشرة." -ForegroundColor Red
+            Write-Host "    يرجى تنفيذ الإزالة المصرح بها أولاً (الإعدادات -> طلب إزالة الحصن -> مهلة 48 ساعة ثم تشغيل Uninstall-Hisn.cmd)، أو التحديث عبر التحديث السحابي الموقّع مستقبلاً." -ForegroundColor Yellow
+            Write-Host "[X] An active hardened Hisn installation is protected against direct overwrite." -ForegroundColor Red
+            Write-Host "    Complete authorized uninstall first (Settings -> Request Uninstall -> 48h delay, then run Uninstall-Hisn.cmd) before reinstalling." -ForegroundColor Yellow
+            Read-Host "اضغط Enter للإغلاق"
+            exit 1
+        }
+    }
+
+    if (Test-Path $InstallDir) {
+        $probeFile = Join-Path $InstallDir ".write_probe"
+        try {
+            [System.IO.File]::WriteAllText($probeFile, "probe")
+            Remove-Item -Path $probeFile -Force -ErrorAction SilentlyContinue
+        } catch {
+            Write-Host "`n[X] مجلد التثبيت ($InstallDir) محمي بصلاحيات النظام (Read-Only for Admins)." -ForegroundColor Red
+            Write-Host "    يرجى إزالة النسخة الحالية عبر Uninstall-Hisn.cmd بعد إتمام مهلة الـ 48 ساعة ثم إعادة التثبيت." -ForegroundColor Yellow
+            Write-Host "[X] Install directory ($InstallDir) is ACL-protected. Run authorized Uninstall-Hisn.cmd before reinstalling." -ForegroundColor Red
+            Read-Host "اضغط Enter للإغلاق"
+            exit 1
+        }
+    }
+
+    foreach ($svc in @("HisnProtectionService", "HisnWatchdogService")) {
         $existing = Get-Service -Name $svc -ErrorAction SilentlyContinue
         if ($existing) {
             if ($existing.Status -ne "Stopped") {
                 Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
-                Start-Sleep -Seconds 1
+                $stopDeadline = (Get-Date).AddSeconds(10)
+                while (((Get-Service -Name $svc -ErrorAction SilentlyContinue).Status -ne "Stopped") -and (Get-Date) -lt $stopDeadline) {
+                    Start-Sleep -Milliseconds 250
+                }
             }
             & sc.exe delete $svc | Out-Null
             $deleteDeadline = (Get-Date).AddSeconds(5)
@@ -161,7 +192,7 @@ try {
     }
     Set-ItemProperty -Path $uninstallKey -Name "DisplayName" -Value "Hisn for Windows (حِصْن)"
     Set-ItemProperty -Path $uninstallKey -Name "DisplayIcon" -Value "$uiExe,0"
-    Set-ItemProperty -Path $uninstallKey -Name "DisplayVersion" -Value "1.0.0-Beta"
+    Set-ItemProperty -Path $uninstallKey -Name "DisplayVersion" -Value "1.0.0"
     Set-ItemProperty -Path $uninstallKey -Name "Publisher" -Value "Hisn Team"
     Set-ItemProperty -Path $uninstallKey -Name "InstallLocation" -Value $InstallDir
     Set-ItemProperty -Path $uninstallKey -Name "UninstallString" -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\Uninstall-Hisn.ps1`""
@@ -245,14 +276,17 @@ if (Test-Path $ServiceExe) {
     Write-Host "    [!] لم يتم العثور على Hisn.Service.exe لتشغيل --prepare-uninstall." -ForegroundColor Yellow
 }
 
-# 2. Stop & delete Watchdog FIRST, then Protection Service (terminates ProtectionSelfHealService before WFP/DNS teardown)
+# 2. Stop & delete Protection Service FIRST, then Watchdog (prevents WatchdogPeerMonitorService from restarting Watchdog during uninstall)
 Write-Host "[2/6] إيقاف وحذف خدمات الحصن..." -ForegroundColor White
-foreach ($svc in @("HisnWatchdogService", "HisnProtectionService")) {
+foreach ($svc in @("HisnProtectionService", "HisnWatchdogService")) {
     $s = Get-Service -Name $svc -ErrorAction SilentlyContinue
     if ($s) {
         if ($s.Status -ne "Stopped") {
             Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 1
+            $stopDeadline = (Get-Date).AddSeconds(10)
+            while (((Get-Service -Name $svc -ErrorAction SilentlyContinue).Status -ne "Stopped") -and (Get-Date) -lt $stopDeadline) {
+                Start-Sleep -Milliseconds 250
+            }
         }
         & sc.exe delete $svc | Out-Null
         Start-Sleep -Milliseconds 500

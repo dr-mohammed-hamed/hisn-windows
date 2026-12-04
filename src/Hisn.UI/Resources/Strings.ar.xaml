@@ -143,4 +143,7 @@
   <sys:String x:Key="TrayExit">خروج</sys:String>
   <sys:String x:Key="TrayTooltip">حِصْن — حماية متينة</sys:String>
   <sys:String x:Key="AppsFileDialogFilter">ملفات تنفيذية (*.exe)|*.exe</sys:String>
+  <sys:String x:Key="AppsRequireGuardianTitle">تطلب قفل الوصي لإلغاء حظر التطبيقات</sys:String>
+  <sys:String x:Key="AppsRequireGuardianSubtitle">عند التفعيل، يتطلب السماح لتطبيق محظور أو تخفيف قيود الجدار الناري إدخال رمز PIN للوصي أو إتمام المهلة.</sys:String>
+  <sys:String x:Key="CustomAllowlistHint">تتجاوز القائمة المسموحة الحظر المحلي وإعادة توجيه البحث الآمن فقط؛ تظل قيود مزود DNS العائلي سارية على النطاقات المحجوبة لديه.</sys:String>
 </ResourceDictionary>

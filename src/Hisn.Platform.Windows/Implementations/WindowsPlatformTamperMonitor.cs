@@ -35,6 +35,8 @@ public sealed class WindowsPlatformTamperMonitor : IPlatformTamperMonitor, IDisp
     private readonly object _subscribersLock = new();
     private readonly List<Action<HealTrigger>> _subscribers = [];
     private readonly object _lifecycleLock = new();
+    private long _lastWfpAddDispatchTick64 = -1;
+    private const long WfpAddDebounceMs = 1000;
 
     private bool _started;
     private int _disposed;
@@ -317,6 +319,7 @@ public sealed class WindowsPlatformTamperMonitor : IPlatformTamperMonitor, IDisp
                 }
 
                 var consumerThreadHandle = _etwConsumerHandle;
+                var selfHandleToFree = _etwSelfHandle;
                 _etwThread = new Thread(() =>
                 {
                     try
@@ -328,6 +331,13 @@ public sealed class WindowsPlatformTamperMonitor : IPlatformTamperMonitor, IDisp
                     catch (Exception ex)
                     {
                         _logger.LogDebug(ex, "ETW ProcessTrace loop exited.");
+                    }
+                    finally
+                    {
+                        if (selfHandleToFree.IsAllocated)
+                        {
+                            selfHandleToFree.Free();
+                        }
                     }
                 })
                 {
@@ -372,6 +382,20 @@ public sealed class WindowsPlatformTamperMonitor : IPlatformTamperMonitor, IDisp
         if (Volatile.Read(ref _disposed) == 1)
         {
             return;
+        }
+
+        // FWPM_FILTER_CHANGE0 only exposes changeType/filterKey/filterId (no subLayerKey),
+        // and Fwpm* APIs cannot be called inside this RPC callback.
+        // Always dispatch deletions immediately; debounce noisy OS-wide filter additions.
+        if (change is not null && change->changeType == FWPM_CHANGE_TYPE.FWPM_CHANGE_ADD)
+        {
+            var nowTick64 = Environment.TickCount64;
+            var lastTick64 = Interlocked.Read(ref _lastWfpAddDispatchTick64);
+            if ((lastTick64 >= 0 && nowTick64 - lastTick64 < WfpAddDebounceMs) ||
+                Interlocked.CompareExchange(ref _lastWfpAddDispatchTick64, nowTick64, lastTick64) != lastTick64)
+            {
+                return;
+            }
         }
 
         // Never invoke Fwpm* APIs inside a WFP RPC notification callback.
@@ -455,7 +479,6 @@ public sealed class WindowsPlatformTamperMonitor : IPlatformTamperMonitor, IDisp
         CONTROLTRACE_HANDLE etwSessionToStop;
         PROCESSTRACE_HANDLE etwConsumerToClose;
         Thread? etwThreadToJoin;
-        GCHandle etwSelfToFree;
 
         lock (_lifecycleLock)
         {
@@ -479,7 +502,6 @@ public sealed class WindowsPlatformTamperMonitor : IPlatformTamperMonitor, IDisp
             _etwConsumerHandle = default;
             etwThreadToJoin = _etwThread;
             _etwThread = null;
-            etwSelfToFree = _etwSelfHandle;
             _etwSelfHandle = default;
         }
 
@@ -508,11 +530,6 @@ public sealed class WindowsPlatformTamperMonitor : IPlatformTamperMonitor, IDisp
         }
 
         etwThreadToJoin?.Join(TimeSpan.FromSeconds(2));
-
-        if (etwSelfToFree.IsAllocated)
-        {
-            etwSelfToFree.Free();
-        }
 
         // Unsubscribe outside locks: FwpmFilterUnsubscribeChanges0 waits for active RPC callbacks.
         if (wfpEngineToDispose is not null)

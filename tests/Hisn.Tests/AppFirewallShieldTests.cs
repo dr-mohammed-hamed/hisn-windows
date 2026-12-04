@@ -212,4 +212,54 @@ public sealed class AppFirewallShieldTests
         Assert.True(rollbackResult.Success);
         Assert.False(await wfpGateway.AreAppFirewallFiltersRegisteredAsync());
     }
+
+    [Fact]
+    public async Task ProtectionSelfHealService_HealsAppFirewall_EvenWhenDnsProtectionModeIsOff()
+    {
+        var blockedPath = @"C:\Tools\BlockedApp.exe";
+        var wfpGateway = new StubAppFirewallWfpGateway();
+        var signatureVerifier = new StubAppSignatureVerifier();
+        var recorder = new RecordingBlackBoxRecorder();
+        var appFirewallShield = new AppFirewallShield(wfpGateway, signatureVerifier, recorder);
+
+        var policy = DevicePolicyBundle.Default with
+        {
+            DnsProtectionMode = DnsProtectionMode.Off,
+            AppFirewall = new AppFirewallConfig(
+                Enabled: true,
+                BlockNewAppsByDefault: true,
+                EnforceSignaturePinning: true,
+                RequireGuardianForWeakening: false,
+                Rules:
+                [
+                    new AppNetworkRule(blockedPath, "Blocked App", IsAllowed: false)
+                ])
+        };
+
+        var transitionGuard = new Hisn.Service.Services.DefaultProtectionTransitionGuard(secretKey: new byte[32]);
+        var engine = new Hisn.Core.Engine.ProtectionEngine(
+            [appFirewallShield],
+            transitionGuard,
+            recorder,
+            policy);
+
+        var selfHeal = new Hisn.Service.HostedServices.ProtectionSelfHealService(
+            engine,
+            new StubNetworkGateway(),
+            new StubWfpGateway(),
+            new StubBrowserPolicyGateway(),
+            new StubPlatformTamperMonitor(),
+            transitionGuard,
+            recorder,
+            localDnsProxy: null,
+            processGuardShield: null,
+            appFirewallShield: appFirewallShield,
+            logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<Hisn.Service.HostedServices.ProtectionSelfHealService>.Instance);
+
+        Assert.False(await wfpGateway.AreAppFirewallFiltersRegisteredAsync());
+
+        await selfHeal.RunHealAsync(HealTrigger.WfpFilters);
+
+        Assert.True(await wfpGateway.AreAppFirewallFiltersRegisteredAsync());
+    }
 }

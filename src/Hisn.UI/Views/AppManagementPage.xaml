@@ -7,21 +7,62 @@
   <StackPanel Margin="32" MaxWidth="880" HorizontalAlignment="Left">
     <ui:TextBlock Text="{DynamicResource AppsPageTitle}" FontTypography="Title" />
 
-    <!-- Card 1: Master Default-Block Toggle -->
+    <!-- Card 1: Master Default-Block & Guardian Lock Toggles -->
     <ui:Card Margin="0,16,0,0">
-      <ui:CardControl>
-        <ui:CardControl.Header>
-          <StackPanel>
-            <ui:TextBlock Text="{DynamicResource AppsMasterBlockToggleTitle}" FontTypography="BodyStrong" />
-            <ui:TextBlock Text="{DynamicResource AppsMasterBlockToggleSubtitle}"
-                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                          TextWrapping="Wrap"
-                          Margin="0,4,0,0" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ui:ToggleSwitch IsChecked="{Binding BlockNewAppsByDefault, Mode=TwoWay}"
-                         Command="{Binding SaveBlockNewAppsCommand}" />
-      </ui:CardControl>
+      <StackPanel>
+        <ui:CardControl>
+          <ui:CardControl.Header>
+            <StackPanel>
+              <ui:TextBlock Text="{DynamicResource AppsMasterBlockToggleTitle}" FontTypography="BodyStrong" />
+              <ui:TextBlock Text="{DynamicResource AppsMasterBlockToggleSubtitle}"
+                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap"
+                            Margin="0,4,0,0" />
+            </StackPanel>
+          </ui:CardControl.Header>
+          <ui:ToggleSwitch IsChecked="{Binding BlockNewAppsByDefault, Mode=TwoWay}"
+                           Command="{Binding SaveBlockNewAppsCommand}" />
+        </ui:CardControl>
+
+        <ui:CardControl Margin="0,12,0,0">
+          <ui:CardControl.Header>
+            <StackPanel>
+              <ui:TextBlock Text="{DynamicResource AppsRequireGuardianTitle}" FontTypography="BodyStrong" />
+              <ui:TextBlock Text="{DynamicResource AppsRequireGuardianSubtitle}"
+                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap"
+                            Margin="0,4,0,0" />
+            </StackPanel>
+          </ui:CardControl.Header>
+          <ui:ToggleSwitch IsChecked="{Binding RequireGuardianForWeakening, Mode=TwoWay}"
+                           Command="{Binding SaveRequireGuardianCommand}" />
+        </ui:CardControl>
+      </StackPanel>
+    </ui:Card>
+
+    <!-- Guardian Authorization Prompt (shown when unblocking apps with Guardian lock enabled) -->
+    <ui:Card Margin="0,12,0,0"
+             Visibility="{Binding IsGuardianPromptVisible, Converter={StaticResource BoolToVisibility}}">
+      <StackPanel>
+        <ui:TextBlock Text="{DynamicResource GuardianAuthHeader}" FontTypography="BodyStrong" />
+        <ui:TextBlock Text="{Binding GuardianPromptMessage}"
+                      TextWrapping="Wrap"
+                      Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                      Margin="0,4,0,8" />
+
+        <StackPanel Orientation="Horizontal"
+                    Visibility="{Binding GuardianHasPin, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,0,0,8">
+          <PasswordBox x:Name="GuardianPinBox"
+                       Width="220"
+                       FlowDirection="LeftToRight"
+                       PasswordChanged="OnGuardianPinChanged" />
+        </StackPanel>
+
+        <ui:Button Command="{Binding AuthorizeAndSaveCommand}"
+                   Content="{DynamicResource BtnAuthorizeAndSave}"
+                   Appearance="Primary" />
+      </StackPanel>
     </ui:Card>
 
     <!-- Card 2: Search, Filters & Actions Toolbar -->

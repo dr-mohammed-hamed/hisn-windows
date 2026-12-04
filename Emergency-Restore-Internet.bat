@@ -4,6 +4,7 @@ title حِصْن — زر طوارئ استعادة الإنترنت الفور�
 
 echo ======================================================================
 echo           حِصْن لويندوز — سكربت طوارئ استعادة الإنترنت الفوري
+echo   (مخصص لبيئات التطوير والاختبار Sandbox عند عدم قفل صلاحيات الخدمات)
 echo ======================================================================
 echo.
 
@@ -16,15 +17,22 @@ if %errorlevel% neq 0 (
     exit /b
 )
 
-echo [1/5] جاري إيقاف وحذف أي خدمات نشطة لحِصْن...
-sc stop HisnWatchdog >nul 2>&1
-sc delete HisnWatchdog >nul 2>&1
-sc stop HisnService >nul 2>&1
-sc delete HisnService >nul 2>&1
+echo [1/5] جاري إيقاف خدمات حِصْن وتنظيف فلاتر الحماية...
+set "HISN_SVC_EXE=C:\Program Files\Hisn\Hisn.Service.exe"
+if exist "%HISN_SVC_EXE%" (
+    "%HISN_SVC_EXE%" --prepare-uninstall >nul 2>&1
+)
+sc stop HisnProtectionService >nul 2>&1
+sc stop HisnWatchdogService >nul 2>&1
+sc delete HisnProtectionService >nul 2>&1
+sc delete HisnWatchdogService >nul 2>&1
 taskkill /F /IM Hisn.Service.exe >nul 2>&1
 taskkill /F /IM Hisn.UI.exe >nul 2>&1
 taskkill /F /IM Hisn.Watchdog.exe >nul 2>&1
-echo       [✓] تم إيقاف كافة العمليات بنجاح.
+if exist "%HISN_SVC_EXE%" (
+    "%HISN_SVC_EXE%" --teardown >nul 2>&1
+)
+echo       [✓] تم تنفيذ خطوات إيقاف العمليات والتنظيف.
 
 echo.
 echo [2/5] جاري تصفير فلاتر الشبكة (WFP) وجدار الحماية إلى وضع المصنع...

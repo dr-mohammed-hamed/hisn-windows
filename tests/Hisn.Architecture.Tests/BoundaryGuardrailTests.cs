@@ -111,4 +111,27 @@ public class BoundaryGuardrailTests
             }
         }
     }
+
+    [Fact]
+    public void HisnWatchdog_MustGateStubBypassBehindDebugDirective()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Hisn.sln")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        var watchdogProgramPath = Path.Combine(dir.FullName, "src", "Hisn.Watchdog", "Program.cs");
+        Assert.True(File.Exists(watchdogProgramPath), $"Missing {watchdogProgramPath}");
+
+        var source = File.ReadAllText(watchdogProgramPath);
+        var debugIndex = source.IndexOf("#if DEBUG", StringComparison.Ordinal);
+        var stubIndex = source.IndexOf("HISN_USE_STUBS", StringComparison.Ordinal);
+        var endifIndex = source.IndexOf("#endif", StringComparison.Ordinal);
+
+        Assert.True(debugIndex >= 0, "Hisn.Watchdog/Program.cs must wrap HISN_USE_STUBS in #if DEBUG.");
+        Assert.True(stubIndex > debugIndex, "HISN_USE_STUBS must appear inside #if DEBUG.");
+        Assert.True(endifIndex > stubIndex, "#endif must close the #if DEBUG block after HISN_USE_STUBS.");
+    }
 }

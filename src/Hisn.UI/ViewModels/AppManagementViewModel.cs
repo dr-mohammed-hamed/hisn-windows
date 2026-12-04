@@ -92,9 +92,27 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     private readonly SemaphoreSlim _operationLock = new(1, 1);
     private readonly List<AppRowViewModel> _allApps = [];
     private DevicePolicyBundle? _loadedPolicy;
+    private DevicePolicyBundle? _pendingWeakeningPolicy;
 
     [ObservableProperty]
     private bool _blockNewAppsByDefault;
+
+    [ObservableProperty]
+    private bool _requireGuardianForWeakening;
+
+    [ObservableProperty]
+    private bool _isGuardianPromptVisible;
+
+    [ObservableProperty]
+    private bool _guardianHasPin;
+
+    [ObservableProperty]
+    private string _guardianPinInput = string.Empty;
+
+    [ObservableProperty]
+    private string _guardianPromptMessage = string.Empty;
+
+    public event EventHandler? PinInputCleared;
 
     [ObservableProperty]
     private string _searchQuery = string.Empty;
@@ -181,6 +199,7 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             }
 
             BlockNewAppsByDefault = response.BlockNewAppsByDefault;
+            RequireGuardianForWeakening = _loadedPolicy?.EffectiveAppFirewall.RequireGuardianForWeakening ?? false;
 
             var existingRules = (_loadedPolicy?.EffectiveAppFirewall.Rules ?? [])
                 .Where(static r => !string.IsNullOrWhiteSpace(r.NormalizedPath))
@@ -225,6 +244,29 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             BlockNewAppsByDefault = previousValue;
+        }
+        finally
+        {
+            _operationLock.Release();
+        }
+    }
+
+    [RelayCommand]
+    public async Task SaveRequireGuardianAsync(CancellationToken cancellationToken = default)
+    {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        var previousValue = _loadedPolicy?.EffectiveAppFirewall.RequireGuardianForWeakening ?? !RequireGuardianForWeakening;
+        try
+        {
+            var saved = await PersistPolicyAsync(cancellationToken).ConfigureAwait(true);
+            if (!saved)
+            {
+                RequireGuardianForWeakening = previousValue;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            RequireGuardianForWeakening = previousValue;
         }
         finally
         {
@@ -441,6 +483,7 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         var updatedFirewall = baseFirewall with
         {
             BlockNewAppsByDefault = BlockNewAppsByDefault,
+            RequireGuardianForWeakening = RequireGuardianForWeakening,
             Rules = rulesByPath.Values.ToList()
         };
 
@@ -452,6 +495,7 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         };
 
         IsLoading = true;
+        IsGuardianPromptVisible = false;
         try
         {
             var results = await _ipcClient
@@ -462,8 +506,43 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             if (firstFailure is null && results.Count > 0)
             {
                 _loadedPolicy = updatedPolicy;
+                _pendingWeakeningPolicy = null;
                 StatusMessage = _localizationService.GetString("AppsSaveSuccess");
                 return true;
+            }
+
+            if (firstFailure is not null &&
+                string.Equals(firstFailure.ErrorCode, "TransitionTokenRequired", StringComparison.Ordinal))
+            {
+                _pendingWeakeningPolicy = updatedPolicy;
+                var guardianStatus = await _ipcClient.GetGuardianStatusAsync(cancellationToken).ConfigureAwait(true);
+                if (guardianStatus is null)
+                {
+                    StatusMessage = _localizationService.GetString("StatusServiceOffline");
+                    return false;
+                }
+
+                if (!guardianStatus.HasPin && guardianStatus.CooldownMinutes == 0)
+                {
+                    var unlock = await _ipcClient.RequestUnlockTokenAsync(
+                        null,
+                        "App firewall policy update from UI",
+                        cancellationToken).ConfigureAwait(true);
+                    if (unlock.Success && unlock.Token is not null)
+                    {
+                        return await ApplyWithTokenAsync(updatedPolicy, unlock.Token, cancellationToken).ConfigureAwait(true);
+                    }
+                }
+
+                GuardianHasPin = guardianStatus.HasPin;
+                GuardianPromptMessage = guardianStatus.HasPendingUnlock
+                    ? string.Format(
+                        CultureInfo.CurrentCulture,
+                        _localizationService.GetString("CooldownRemainingFormat"),
+                        guardianStatus.RemainingSeconds)
+                    : _localizationService.GetString("GuardianAuthRequiredPrompt");
+                IsGuardianPromptVisible = true;
+                return false;
             }
 
             StatusMessage = string.IsNullOrWhiteSpace(firstFailure?.ErrorMessage)
@@ -479,6 +558,94 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         {
             IsLoading = false;
         }
+    }
+
+    [RelayCommand]
+    private async Task AuthorizeAndSaveAsync(CancellationToken cancellationToken)
+    {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        try
+        {
+            var pendingPolicy = _pendingWeakeningPolicy;
+            if (pendingPolicy is null)
+            {
+                IsGuardianPromptVisible = false;
+                return;
+            }
+
+            IsLoading = true;
+            var unlock = await _ipcClient.RequestUnlockTokenAsync(
+                string.IsNullOrWhiteSpace(GuardianPinInput) ? null : GuardianPinInput,
+                "Authorized app firewall policy update from UI",
+                cancellationToken).ConfigureAwait(true);
+
+            GuardianPinInput = string.Empty;
+            PinInputCleared?.Invoke(this, EventArgs.Empty);
+
+            if (unlock.Success && unlock.Token is not null)
+            {
+                await ApplyWithTokenAsync(pendingPolicy, unlock.Token, cancellationToken).ConfigureAwait(true);
+            }
+            else if (unlock.Status is "CooldownStarted" or "CooldownPending")
+            {
+                GuardianPromptMessage = string.Format(
+                    CultureInfo.CurrentCulture,
+                    _localizationService.GetString("CooldownRemainingFormat"),
+                    unlock.RemainingSeconds);
+            }
+            else
+            {
+                GuardianPromptMessage = unlock.ErrorMessage ?? _localizationService.GetString("PolicySaveFailed");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        finally
+        {
+            IsLoading = false;
+            _operationLock.Release();
+        }
+    }
+
+    private async Task<bool> ApplyWithTokenAsync(
+        DevicePolicyBundle policy,
+        ProtectionTransitionToken token,
+        CancellationToken cancellationToken)
+    {
+        var results = await _ipcClient.RequestPolicyUpdateAsync(policy, token, cancellationToken).ConfigureAwait(true);
+        var firstFailure = results.FirstOrDefault(static r => !r.Success);
+        if (firstFailure is null && results.Count > 0)
+        {
+            _loadedPolicy = policy;
+            _pendingWeakeningPolicy = null;
+            IsGuardianPromptVisible = false;
+            BlockNewAppsByDefault = policy.EffectiveAppFirewall.BlockNewAppsByDefault;
+            RequireGuardianForWeakening = policy.EffectiveAppFirewall.RequireGuardianForWeakening;
+
+            var ruleMap = policy.EffectiveAppFirewall.Rules
+                .GroupBy(static r => r.NormalizedPath, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(static g => g.Key, static g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var app in _allApps)
+            {
+                if (ruleMap.TryGetValue(app.NormalizedPath, out var rule))
+                {
+                    app.IsAllowed = rule.IsAllowed;
+                    app.PinnedPublisher = rule.PinnedPublisher;
+                }
+            }
+
+            ApplyFilter();
+            StatusMessage = _localizationService.GetString("AppsSaveSuccess");
+            return true;
+        }
+
+        StatusMessage = string.IsNullOrWhiteSpace(firstFailure?.ErrorMessage)
+            ? _localizationService.GetString("PolicySaveFailed")
+            : firstFailure.ErrorMessage;
+        return false;
     }
 
     private void ApplyFilter()

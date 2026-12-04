@@ -25,10 +25,22 @@ public partial class AppManagementPage : Page, IDisposable
         Unloaded += OnPageUnloaded;
     }
 
+    private void OnPinCleared(object? sender, EventArgs e) => GuardianPinBox.Clear();
+
+    private void OnGuardianPinChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is PasswordBox box)
+        {
+            _viewModel.GuardianPinInput = box.Password;
+        }
+    }
+
     private async void OnPageLoaded(object sender, RoutedEventArgs e)
     {
         try
         {
+            _viewModel.PinInputCleared -= OnPinCleared;
+            _viewModel.PinInputCleared += OnPinCleared;
             _lifetimeCts?.Cancel();
             _lifetimeCts?.Dispose();
             _lifetimeCts = new CancellationTokenSource();
@@ -46,6 +58,7 @@ public partial class AppManagementPage : Page, IDisposable
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
+        _viewModel.PinInputCleared -= OnPinCleared;
         _lifetimeCts?.Cancel();
         _lifetimeCts?.Dispose();
         _lifetimeCts = null;

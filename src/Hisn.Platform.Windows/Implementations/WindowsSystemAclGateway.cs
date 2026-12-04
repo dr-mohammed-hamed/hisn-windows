@@ -39,17 +39,9 @@ public sealed class WindowsSystemAclGateway : ISafeSystemAclGateway
             security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
 
             var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
 
             security.AddAccessRule(new FileSystemAccessRule(
                 systemSid,
-                FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None,
-                AccessControlType.Allow));
-
-            security.AddAccessRule(new FileSystemAccessRule(
-                adminsSid,
                 FileSystemRights.FullControl,
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
                 PropagationFlags.None,
@@ -63,7 +55,6 @@ public sealed class WindowsSystemAclGateway : ISafeSystemAclGateway
                 var fileSecurity = new FileSecurity();
                 fileSecurity.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
                 fileSecurity.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
-                fileSecurity.AddAccessRule(new FileSystemAccessRule(adminsSid, FileSystemRights.FullControl, AccessControlType.Allow));
                 file.SetAccessControl(fileSecurity);
             }
 
@@ -94,7 +85,25 @@ public sealed class WindowsSystemAclGateway : ISafeSystemAclGateway
             var dirInfo = new DirectoryInfo(directoryPath);
             var security = dirInfo.GetAccessControl();
             security.SetAccessRuleProtection(isProtected: false, preserveInheritance: true);
+
+            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            security.SetAccessRule(new FileSystemAccessRule(
+                adminsSid,
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None,
+                AccessControlType.Allow));
+
             dirInfo.SetAccessControl(security);
+
+            foreach (var file in dirInfo.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var fileSecurity = file.GetAccessControl();
+                fileSecurity.SetAccessRuleProtection(isProtected: false, preserveInheritance: true);
+                fileSecurity.SetAccessRule(new FileSystemAccessRule(adminsSid, FileSystemRights.FullControl, AccessControlType.Allow));
+                file.SetAccessControl(fileSecurity);
+            }
 
             return Task.FromResult(ShieldResult.Ok(GatewayName));
         }

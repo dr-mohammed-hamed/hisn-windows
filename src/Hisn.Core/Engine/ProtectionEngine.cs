@@ -108,10 +108,10 @@ public sealed class ProtectionEngine : IDisposable
             return true;
         }
 
-        var currentAllowed = current.Rules
+        var currentAllowedByPath = current.Rules
             .Where(static r => r.IsAllowed)
-            .Select(static r => r.NormalizedPath)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .GroupBy(static r => r.NormalizedPath, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(static g => g.Key, static g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         if (!next.BlockNewAppsByDefault)
         {
@@ -125,7 +125,27 @@ public sealed class ProtectionEngine : IDisposable
             }
         }
 
-        return next.Rules.Any(r => r.IsAllowed && !currentAllowed.Contains(r.NormalizedPath));
+        foreach (var nextRule in next.Rules)
+        {
+            if (!nextRule.IsAllowed)
+            {
+                continue;
+            }
+
+            if (!currentAllowedByPath.TryGetValue(nextRule.NormalizedPath, out var currentRule))
+            {
+                return true;
+            }
+
+            if (current.EnforceSignaturePinning
+                && !string.IsNullOrWhiteSpace(currentRule.PinnedPublisher)
+                && !string.Equals(currentRule.PinnedPublisher, nextRule.PinnedPublisher, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public async Task ExecuteUnderPolicyLockAsync(

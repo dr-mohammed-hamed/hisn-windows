@@ -25,6 +25,8 @@ public sealed class TrustedTimeProvider : ITrustedTimeProvider, IDisposable
 
     private TimeAnchor? _anchor;
 
+    public bool HasVerifiedNetworkTime => Volatile.Read(ref _anchor) is not null;
+
     public TrustedTimeProvider(ILogger<TrustedTimeProvider>? logger = null, HttpClient? httpClient = null)
     {
         _logger = logger;

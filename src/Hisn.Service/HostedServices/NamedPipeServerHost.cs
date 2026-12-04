@@ -33,6 +33,7 @@ public sealed class NamedPipeServerHost : BackgroundService
     private readonly DiagnosticsBundleExporter? _diagnosticsExporter;
     private readonly ISafeInstalledAppsDiscoveryGateway? _appDiscoveryGateway;
     private readonly IWindowsTeardownManager? _teardownManager;
+    private readonly WatchdogPeerMonitorService? _watchdogPeerMonitor;
     private readonly ILogger<NamedPipeServerHost> _logger;
     private readonly string _pipeName;
     private readonly SemaphoreSlim _clientConcurrencyGate = new(32, 32);
@@ -49,8 +50,9 @@ public sealed class NamedPipeServerHost : BackgroundService
         DiagnosticsBundleExporter diagnosticsExporter,
         ILogger<NamedPipeServerHost> logger,
         ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null,
-        IWindowsTeardownManager? teardownManager = null)
-        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway, teardownManager)
+        IWindowsTeardownManager? teardownManager = null,
+        WatchdogPeerMonitorService? watchdogPeerMonitor = null)
+        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway, teardownManager, watchdogPeerMonitor)
     {
     }
 
@@ -75,7 +77,8 @@ public sealed class NamedPipeServerHost : BackgroundService
         GuardianLockService? guardianLockService = null,
         DiagnosticsBundleExporter? diagnosticsExporter = null,
         ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null,
-        IWindowsTeardownManager? teardownManager = null)
+        IWindowsTeardownManager? teardownManager = null,
+        WatchdogPeerMonitorService? watchdogPeerMonitor = null)
     {
         _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
         _policyRepository = policyRepository ?? throw new ArgumentNullException(nameof(policyRepository));
@@ -88,6 +91,7 @@ public sealed class NamedPipeServerHost : BackgroundService
         _diagnosticsExporter = diagnosticsExporter;
         _appDiscoveryGateway = appDiscoveryGateway;
         _teardownManager = teardownManager;
+        _watchdogPeerMonitor = watchdogPeerMonitor;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -428,6 +432,7 @@ public sealed class NamedPipeServerHost : BackgroundService
                     return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, auth), JsonOptions);
                 }
 
+                _watchdogPeerMonitor?.SuspendRecoveryForAuthorizedUninstall();
                 var aclResults = await _teardownManager.ExecuteAclTeardownAsync(cancellationToken).ConfigureAwait(false);
                 var failed = aclResults.Where(r => !r.Success).ToList();
                 if (failed.Count > 0)

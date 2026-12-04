@@ -12,6 +12,9 @@ public sealed class WatchdogPeerMonitorService : BackgroundService
     private readonly ISafeServiceControlGateway _serviceControlGateway;
     private readonly IBlackBoxRecorder _recorder;
     private readonly ILogger<WatchdogPeerMonitorService> _logger;
+    private int _recoverySuspended;
+
+    public void SuspendRecoveryForAuthorizedUninstall() => Interlocked.Exchange(ref _recoverySuspended, 1);
 
     public WatchdogPeerMonitorService(
         ISafeServiceControlGateway serviceControlGateway,
@@ -48,8 +51,13 @@ public sealed class WatchdogPeerMonitorService : BackgroundService
         }
     }
 
-    private async Task CheckAndRecoverWatchdogAsync(CancellationToken cancellationToken)
+    internal async Task CheckAndRecoverWatchdogAsync(CancellationToken cancellationToken)
     {
+        if (Volatile.Read(ref _recoverySuspended) == 1)
+        {
+            return;
+        }
+
         var outcome = await _serviceControlGateway.EnsureServiceRunningAsync(
             IpcConstants.WatchdogServiceName,
             TimeSpan.FromSeconds(15),

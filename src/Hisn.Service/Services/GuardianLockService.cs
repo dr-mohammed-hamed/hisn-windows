@@ -162,7 +162,7 @@ public sealed class GuardianLockService : IDisposable
                     ClockTamperDetected: !clockOk);
             }
 
-            var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64);
+            var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64, _trustedTimeProvider.HasVerifiedNetworkTime);
             var remainingSeconds = (long)Math.Ceiling(remainingMs / 1000.0);
 
             return new GuardianStatusDto(
@@ -268,7 +268,7 @@ public sealed class GuardianLockService : IDisposable
                     return new UnlockTokenResultDto(false, "CooldownStarted", null, null, settings.CooldownMinutes * 60L);
                 }
 
-                var remainingMs = ComputeRemainingMilliseconds(existing, nowUtc, nowUptimeMs);
+                var remainingMs = ComputeRemainingMilliseconds(existing, nowUtc, nowUptimeMs, _trustedTimeProvider.HasVerifiedNetworkTime);
                 if (remainingMs == 0)
                 {
                     await _authRepository.UpdateUnlockRequestStatusAsync(existing.Id, "Completed", ct).ConfigureAwait(false);
@@ -297,7 +297,7 @@ public sealed class GuardianLockService : IDisposable
             var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
             var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
 
-            return BuildUninstallStatus(pending, nowUtc, clockOk);
+            return BuildUninstallStatus(pending, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
         }
         finally
         {
@@ -316,7 +316,7 @@ public sealed class GuardianLockService : IDisposable
 
             if (existing is not null)
             {
-                return BuildUninstallStatus(existing, nowUtc, clockOk);
+                return BuildUninstallStatus(existing, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
             }
 
             var safeReason = string.IsNullOrWhiteSpace(reason) ? "User requested uninstall" : reason.Trim();
@@ -336,7 +336,7 @@ public sealed class GuardianLockService : IDisposable
                 "48-hour mandatory uninstall delay started.",
                 cancellationToken: ct).ConfigureAwait(false);
 
-            return BuildUninstallStatus(newRequest, nowUtc, clockOk);
+            return BuildUninstallStatus(newRequest, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
         }
         finally
         {
@@ -362,7 +362,7 @@ public sealed class GuardianLockService : IDisposable
 
             var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
             var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
-            return BuildUninstallStatus(null, nowUtc, clockOk);
+            return BuildUninstallStatus(null, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
         }
         finally
         {
@@ -415,7 +415,22 @@ public sealed class GuardianLockService : IDisposable
 
         var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
         var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
-        var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64);
+        var hasNetworkTime = _trustedTimeProvider.HasVerifiedNetworkTime;
+        var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64, hasNetworkTime);
+
+        if (!hasNetworkTime)
+        {
+            await _recorder.RecordTamperAttemptAsync(
+                "GuardianLockService",
+                "Rejected uninstall claim because trusted network time could not be verified (offline).",
+                cancellationToken: ct).ConfigureAwait(false);
+            return new UnlockTokenResultDto(
+                false,
+                "NetworkTimeRequired",
+                "Internet connection is required to verify trusted network time before uninstalling.",
+                null,
+                Math.Max(1L, (long)Math.Ceiling(remainingMs / 1000.0)));
+        }
 
         if (!clockOk)
         {
@@ -457,7 +472,11 @@ public sealed class GuardianLockService : IDisposable
         return new UnlockTokenResultDto(true, "Granted", null, token, 0);
     }
 
-    private static UninstallStatusDto BuildUninstallStatus(PendingUnlockRequest? pending, DateTimeOffset nowUtc, bool clockOk)
+    private static UninstallStatusDto BuildUninstallStatus(
+        PendingUnlockRequest? pending,
+        DateTimeOffset nowUtc,
+        bool clockOk,
+        bool hasVerifiedNetworkTime)
     {
         if (pending is null)
         {
@@ -470,7 +489,7 @@ public sealed class GuardianLockService : IDisposable
                 ClockTamperDetected: !clockOk);
         }
 
-        var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64);
+        var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64, hasVerifiedNetworkTime);
         var remainingSeconds = (long)Math.Ceiling(remainingMs / 1000.0);
 
         return new UninstallStatusDto(
@@ -478,21 +497,36 @@ public sealed class GuardianLockService : IDisposable
             RequestedAtUtc: pending.RequestedAtUtc,
             UnlockAtUtc: pending.UnlockAtUtc,
             RemainingSeconds: remainingSeconds,
-            IsReadyToUninstall: remainingMs == 0 && clockOk,
+            IsReadyToUninstall: remainingMs == 0 && clockOk && hasVerifiedNetworkTime,
             ClockTamperDetected: !clockOk);
     }
 
-    public static long ComputeRemainingMilliseconds(PendingUnlockRequest request, DateTimeOffset nowUtc, long nowUptimeMs)
+    public static long ComputeRemainingMilliseconds(
+        PendingUnlockRequest request,
+        DateTimeOffset nowUtc,
+        long nowUptimeMs,
+        bool hasVerifiedNetworkTime = false)
     {
         var trustedRemainingMs = (long)Math.Ceiling((request.UnlockAtUtc - nowUtc).TotalMilliseconds);
         var uptimeDelta = nowUptimeMs - request.RequestedUptimeMs;
-        // If a reboot reset Environment.TickCount64 (uptimeDelta < 0), require post-boot uptime
-        // to cover RequiredWaitMs so wall-clock spoofing across reboots cannot bypass the wait.
-        var monotonicRemainingMs = uptimeDelta >= 0
-            ? request.RequiredWaitMs - uptimeDelta
-            : Math.Max(0L, request.RequiredWaitMs - Math.Max(0L, nowUptimeMs));
 
-        return Math.Max(0L, Math.Max(trustedRemainingMs, monotonicRemainingMs));
+        if (uptimeDelta >= 0)
+        {
+            var monotonicRemainingMs = request.RequiredWaitMs - uptimeDelta;
+            return Math.Max(0L, Math.Max(trustedRemainingMs, monotonicRemainingMs));
+        }
+
+        // A reboot reset Environment.TickCount64 (uptimeDelta < 0).
+        // If we have verified HTTPS network time, trust it so normal daily reboots
+        // do not trap users in an endless 48h continuous-uptime requirement.
+        // If offline (no verified network anchor), fall back to post-boot uptime to block wall-clock spoofing.
+        if (hasVerifiedNetworkTime)
+        {
+            return Math.Max(0L, trustedRemainingMs);
+        }
+
+        var offlineMonotonicRemainingMs = Math.Max(0L, request.RequiredWaitMs - Math.Max(0L, nowUptimeMs));
+        return Math.Max(0L, Math.Max(trustedRemainingMs, offlineMonotonicRemainingMs));
     }
 
     private static long GetRemainingPinLockoutSeconds(GuardianLockSettings settings, DateTimeOffset nowUtc, long nowUptimeMs)

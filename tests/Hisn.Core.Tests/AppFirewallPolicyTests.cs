@@ -141,4 +141,49 @@ public sealed class AppFirewallPolicyTests
 
         Assert.True(ProtectionEngine.IsWeakeningTransition(current, nextRemovingBlock));
     }
+
+    [Fact]
+    public void IsWeakeningTransition_ClearingOrChangingPinnedPublisher_ReturnsTrue()
+    {
+        var current = DevicePolicyBundle.Default with
+        {
+            AppFirewall = new AppFirewallConfig(
+                Enabled: true,
+                BlockNewAppsByDefault: true,
+                EnforceSignaturePinning: true,
+                RequireGuardianForWeakening: true,
+                Rules:
+                [
+                    new AppNetworkRule(@"C:\Apps\Browser.exe", "Browser", IsAllowed: true, PinnedPublisher: "Trusted Publisher LLC")
+                ])
+        };
+
+        var clearedPin = current with
+        {
+            AppFirewall = current.EffectiveAppFirewall with
+            {
+                Rules = [new AppNetworkRule(@"C:\Apps\Browser.exe", "Browser", IsAllowed: true, PinnedPublisher: null)]
+            }
+        };
+
+        var swappedPin = current with
+        {
+            AppFirewall = current.EffectiveAppFirewall with
+            {
+                Rules = [new AppNetworkRule(@"C:\Apps\Browser.exe", "Browser", IsAllowed: true, PinnedPublisher: "Spoofer Inc.")]
+            }
+        };
+
+        var unchangedPin = current with
+        {
+            AppFirewall = current.EffectiveAppFirewall with
+            {
+                Rules = [new AppNetworkRule(@"C:\Apps\Browser.exe", "Browser", IsAllowed: true, PinnedPublisher: "trusted publisher llc")]
+            }
+        };
+
+        Assert.True(ProtectionEngine.IsWeakeningTransition(current, clearedPin));
+        Assert.True(ProtectionEngine.IsWeakeningTransition(current, swappedPin));
+        Assert.False(ProtectionEngine.IsWeakeningTransition(current, unchangedPin));
+    }
 }
