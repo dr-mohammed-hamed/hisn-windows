@@ -128,9 +128,17 @@ public static class Program
 
                     // Self-Update & OTA Services
                     services.AddSingleton(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
-                    services.AddSingleton<IOtaUpdater>(sp => new CloudflareR2OtaUpdater(
-                        sp.GetRequiredService<HttpClient>(),
-                        Environment.GetEnvironmentVariable("HISN_OTA_MANIFEST_URL")));
+                    services.AddSingleton<IOtaUpdater>(_ =>
+                    {
+                        var manifestUrl = Environment.GetEnvironmentVariable("HISN_OTA_MANIFEST_URL");
+                        if (string.IsNullOrWhiteSpace(manifestUrl))
+                        {
+                            manifestUrl = CloudflareR2OtaUpdater.DefaultManifestUrl;
+                        }
+
+                        var otaHttpClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+                        return new CloudflareR2OtaUpdater(otaHttpClient, manifestUrl);
+                    });
                     services.AddSingleton<ISignedUpdateVerifier, SignedUpdateVerifier>();
                     services.AddSingleton<SelfUpdateOrchestrator>();
                     services.AddSingleton<AtomicUpdateApplier>();
@@ -143,6 +151,7 @@ public static class Program
                         services.AddHostedService<NamedPipeServerHost>();
                         services.AddSingleton<WatchdogPeerMonitorService>();
                         services.AddHostedService(sp => sp.GetRequiredService<WatchdogPeerMonitorService>());
+                        services.AddHostedService<OtaUpdateBackgroundService>();
                     }
                 })
                 .Build();

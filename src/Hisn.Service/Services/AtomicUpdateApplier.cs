@@ -99,6 +99,7 @@ public sealed class AtomicUpdateApplier
             options.BackupDirectory);
 
         var backupCreated = false;
+        var hadUiRunning = false;
 
         try
         {
@@ -109,6 +110,7 @@ public sealed class AtomicUpdateApplier
             }
 
             // 1. Stop Watchdog first, then Protection Service, then terminate Hisn.UI.
+            hadUiRunning = await _gateway.IsUiProcessRunningAsync(cancellationToken).ConfigureAwait(false);
             await StopServiceOrIgnoreNotInstalledAsync(IpcConstants.WatchdogServiceName, cancellationToken).ConfigureAwait(false);
             await StopServiceOrIgnoreNotInstalledAsync(IpcConstants.ProtectionServiceName, cancellationToken).ConfigureAwait(false);
             await _gateway.TerminateUiProcessesAsync(cancellationToken).ConfigureAwait(false);
@@ -134,6 +136,11 @@ public sealed class AtomicUpdateApplier
             if (!healthy)
             {
                 throw new InvalidOperationException("Updated service failed Named Pipe CommandPing health verification.");
+            }
+
+            if (hadUiRunning)
+            {
+                await _gateway.RelaunchUiInActiveSessionAsync(options.TargetDirectory, cancellationToken).ConfigureAwait(false);
             }
 
             _logger.LogInformation("Atomic update to {TargetVersion} completed and verified healthy.", options.TargetVersion);
@@ -251,29 +258,47 @@ public sealed class AtomicUpdateApplier
 
     private static async Task<bool> DefaultVerifyPipeHealthAsync(CancellationToken cancellationToken)
     {
-        try
+        const int maxAttempts = 6;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            using var pipe = new NamedPipeClientStream(".", IpcConstants.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-            await pipe.ConnectAsync(IpcConstants.ConnectTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
-
-            using var writer = new StreamWriter(pipe, new UTF8Encoding(false), bufferSize: 1024, leaveOpen: true) { AutoFlush = true };
-            using var reader = new StreamReader(pipe, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
-
-            var envelope = IpcEnvelope.Create<object?>(IpcConstants.CommandPing, null);
-            await writer.WriteLineAsync(JsonSerializer.Serialize(envelope, JsonOptions).AsMemory(), cancellationToken).ConfigureAwait(false);
-
-            var responseLine = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(responseLine))
+            cancellationToken.ThrowIfCancellationRequested();
+            try
             {
-                return false;
+                using var pipe = new NamedPipeClientStream(".", IpcConstants.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                await pipe.ConnectAsync(IpcConstants.ConnectTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+
+                using var writer = new StreamWriter(pipe, new UTF8Encoding(false), bufferSize: 1024, leaveOpen: true) { AutoFlush = true };
+                using var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 1024, leaveOpen: true);
+
+                var envelope = IpcEnvelope.Create<object?>(IpcConstants.CommandPing, null);
+                await writer.WriteLineAsync(JsonSerializer.Serialize(envelope, JsonOptions).AsMemory(), cancellationToken).ConfigureAwait(false);
+
+                var responseLine = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(responseLine))
+                {
+                    responseLine = responseLine.TrimStart('\uFEFF');
+                    var response = JsonSerializer.Deserialize<IpcResponse<bool?>>(responseLine, JsonOptions);
+                    if (response is { Success: true, Data: true })
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // Retry after short delay if service pipe is still initializing.
             }
 
-            var response = JsonSerializer.Deserialize<IpcResponse<bool?>>(responseLine, JsonOptions);
-            return response is { Success: true, Data: true };
+            if (attempt < maxAttempts)
+            {
+                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+            }
         }
-        catch
-        {
-            return false;
-        }
+
+        return false;
     }
 }

@@ -61,3 +61,6 @@ sandbox/HisnSandbox.generated.wsb
 *.pem
 *.key
 *.hisnup
+
+# Wrangler local cache
+.wrangler/

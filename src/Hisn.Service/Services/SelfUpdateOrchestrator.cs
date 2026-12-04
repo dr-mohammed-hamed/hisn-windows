@@ -28,6 +28,10 @@ public sealed class SelfUpdateOrchestrator
     private string? _availableVersion;
     private string? _releaseNotes;
     private string? _lastError;
+    private string _stage = "Idle";
+    private int _downloadProgressPercent;
+    private bool _isMandatoryUpdate;
+    private OtaManifestDto? _latestManifest;
 
     [ActivatorUtilitiesConstructor]
     public SelfUpdateOrchestrator(
@@ -81,8 +85,7 @@ public sealed class SelfUpdateOrchestrator
             ? AppContext.BaseDirectory
             : installDirectory;
 
-        _isCloudConfigured = isCloudConfigured ??
-            !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HISN_OTA_MANIFEST_URL"));
+        _isCloudConfigured = isCloudConfigured ?? true;
 
         _currentVersion = string.IsNullOrWhiteSpace(currentVersionOverride)
             ? ResolveCurrentVersion()
@@ -99,11 +102,19 @@ public sealed class SelfUpdateOrchestrator
 
     public async Task<UpdateStatusDto> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
     {
+        if (Volatile.Read(ref _updateInProgress) == 0)
+        {
+            Volatile.Write(ref _stage, "Checking");
+        }
+
         try
         {
             OtaManifestDto? manifest = await _otaUpdater
                 .CheckForUpdatesAsync(_currentVersion, cancellationToken)
                 .ConfigureAwait(false);
+
+            Volatile.Write(ref _latestManifest, manifest);
+            Volatile.Write(ref _isMandatoryUpdate, manifest?.IsMandatorySecurityUpdate ?? false);
 
             if (manifest is not null)
             {
@@ -117,32 +128,210 @@ public sealed class SelfUpdateOrchestrator
             }
 
             Volatile.Write(ref _lastError, null);
+            if (Volatile.Read(ref _updateInProgress) == 0)
+            {
+                Volatile.Write(ref _stage, "Idle");
+            }
         }
         catch (OperationCanceledException)
         {
+            if (Volatile.Read(ref _updateInProgress) == 0)
+            {
+                Volatile.Write(ref _stage, "Idle");
+            }
             throw;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to check for updates.");
             Volatile.Write(ref _lastError, ex.Message);
+            if (Volatile.Read(ref _updateInProgress) == 0)
+            {
+                Volatile.Write(ref _stage, "Failed");
+            }
         }
 
         return BuildStatusSnapshot();
     }
 
-    public async Task<UpdateActionResultDto> ApplyLocalUpdateAsync(
+    public UpdateActionResultDto StartCloudUpdateInBackground(CancellationToken shutdownToken = default)
+    {
+        if (Volatile.Read(ref _updateInProgress) == 1)
+        {
+            return new UpdateActionResultDto(false, "An update is already in progress.", null, false);
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await DownloadAndApplyCloudUpdateAsync(shutdownToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Shutdown requested
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Unhandled error in background cloud update.");
+            }
+        }, CancellationToken.None);
+
+        return new UpdateActionResultDto(
+            true,
+            "Cloud update download started in background.",
+            Volatile.Read(ref _availableVersion),
+            false);
+    }
+
+    public async Task CheckAndAutoApplyCloudUpdateAsync(CancellationToken cancellationToken = default)
+    {
+        await CheckForUpdatesAsync(cancellationToken).ConfigureAwait(false);
+
+        if (Volatile.Read(ref _availableVersion) is not null &&
+            Volatile.Read(ref _updateInProgress) == 0)
+        {
+            await DownloadAndApplyCloudUpdateAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<UpdateActionResultDto> DownloadAndApplyCloudUpdateAsync(CancellationToken cancellationToken = default)
+    {
+        if (Interlocked.CompareExchange(ref _updateInProgress, 1, 0) != 0)
+        {
+            return new UpdateActionResultDto(false, "An update is already in progress.", null, false);
+        }
+
+        var launchSucceeded = false;
+        string? downloadedPath = null;
+
+        try
+        {
+            OtaManifestDto? manifest = Volatile.Read(ref _latestManifest);
+            if (manifest is null || !IsNewerVersion(manifest.TargetVersion, _currentVersion))
+            {
+                manifest = await _otaUpdater
+                    .CheckForUpdatesAsync(_currentVersion, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (manifest is null)
+            {
+                Volatile.Write(ref _latestManifest, null);
+                Volatile.Write(ref _isMandatoryUpdate, false);
+                Volatile.Write(ref _availableVersion, null);
+                Volatile.Write(ref _releaseNotes, null);
+                Volatile.Write(ref _stage, "Idle");
+                return new UpdateActionResultDto(false, "No newer update is available.", null, false);
+            }
+
+            Volatile.Write(ref _latestManifest, manifest);
+            Volatile.Write(ref _isMandatoryUpdate, manifest.IsMandatorySecurityUpdate);
+            Volatile.Write(ref _availableVersion, manifest.TargetVersion);
+            Volatile.Write(ref _releaseNotes, manifest.ReleaseNotes);
+            Volatile.Write(ref _lastError, null);
+            Volatile.Write(ref _downloadProgressPercent, 0);
+            Volatile.Write(ref _stage, "Downloading");
+
+            var progress = new Progress<double>(p =>
+                Volatile.Write(ref _downloadProgressPercent, (int)Math.Round(Math.Clamp(p, 0.0, 1.0) * 100)));
+
+            downloadedPath = await _otaUpdater
+                .DownloadUpdatePackageAsync(manifest, progress, cancellationToken)
+                .ConfigureAwait(false);
+
+            Volatile.Write(ref _downloadProgressPercent, 100);
+            Volatile.Write(ref _stage, "Verifying");
+
+            if (!string.IsNullOrWhiteSpace(manifest.Sha256Hash) &&
+                _verifier is IOtaIntegrityVerifier integrityVerifier)
+            {
+                var shaValid = await integrityVerifier
+                    .VerifySha256ChecksumAsync(downloadedPath, manifest.Sha256Hash, cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (!shaValid)
+                {
+                    const string error = "Downloaded update package failed SHA-256 integrity verification.";
+                    Volatile.Write(ref _lastError, error);
+                    Volatile.Write(ref _stage, "Failed");
+
+                    await _recorder.RecordTamperAttemptAsync(
+                        "SelfUpdate",
+                        $"SHA-256 checksum mismatch for cloud update package '{manifest.TargetVersion}'.",
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                    return new UpdateActionResultDto(false, error, manifest.TargetVersion, false);
+                }
+            }
+
+            Volatile.Write(ref _stage, "Applying");
+
+            var result = await ApplyLocalUpdateInternalAsync(
+                downloadedPath,
+                alreadyHoldsLock: true,
+                cancellationToken).ConfigureAwait(false);
+
+            if (result.Success)
+            {
+                launchSucceeded = true;
+            }
+            else
+            {
+                Volatile.Write(ref _stage, "Failed");
+            }
+
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            Volatile.Write(ref _stage, "Idle");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Cloud update failed.");
+            Volatile.Write(ref _lastError, ex.Message);
+            Volatile.Write(ref _stage, "Failed");
+            return new UpdateActionResultDto(false, ex.Message, Volatile.Read(ref _availableVersion), false);
+        }
+        finally
+        {
+            if (!string.IsNullOrWhiteSpace(downloadedPath))
+            {
+                TryDeleteFile(downloadedPath);
+            }
+
+            if (!launchSucceeded)
+            {
+                Interlocked.Exchange(ref _updateInProgress, 0);
+            }
+        }
+    }
+
+    public Task<UpdateActionResultDto> ApplyLocalUpdateAsync(
         string packagePath,
         CancellationToken cancellationToken = default)
+        => ApplyLocalUpdateInternalAsync(packagePath, alreadyHoldsLock: false, cancellationToken);
+
+    private async Task<UpdateActionResultDto> ApplyLocalUpdateInternalAsync(
+        string packagePath,
+        bool alreadyHoldsLock,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(packagePath) || !File.Exists(packagePath))
         {
             return new UpdateActionResultDto(false, "Update package file not found.", null, false);
         }
 
-        if (Interlocked.CompareExchange(ref _updateInProgress, 1, 0) != 0)
+        if (!alreadyHoldsLock && Interlocked.CompareExchange(ref _updateInProgress, 1, 0) != 0)
         {
             return new UpdateActionResultDto(false, "An update is already in progress.", null, false);
+        }
+
+        if (!alreadyHoldsLock)
+        {
+            Volatile.Write(ref _stage, "Applying");
         }
 
         string operationId = Guid.NewGuid().ToString("N");
@@ -163,6 +352,7 @@ public sealed class SelfUpdateOrchestrator
             {
                 var error = stagingAclResult.ErrorMessage ?? "Failed to lock staging directory ACLs.";
                 Volatile.Write(ref _lastError, error);
+                Volatile.Write(ref _stage, "Failed");
                 TryDeleteDirectory(stagingRoot);
                 return new UpdateActionResultDto(false, error, null, false);
             }
@@ -181,6 +371,10 @@ public sealed class SelfUpdateOrchestrator
             }
             catch (OperationCanceledException)
             {
+                if (!alreadyHoldsLock)
+                {
+                    Volatile.Write(ref _stage, "Idle");
+                }
                 TryDeleteDirectory(stagingRoot);
                 throw;
             }
@@ -188,6 +382,7 @@ public sealed class SelfUpdateOrchestrator
             {
                 _logger.LogWarning(ex, "Update package verification failed for '{PackagePath}'.", packagePath);
                 Volatile.Write(ref _lastError, ex.Message);
+                Volatile.Write(ref _stage, "Failed");
 
                 await _recorder.RecordTamperAttemptAsync(
                     "SelfUpdate",
@@ -206,6 +401,7 @@ public sealed class SelfUpdateOrchestrator
             {
                 var error = updaterAclResult.ErrorMessage ?? "Failed to lock updater directory ACLs.";
                 Volatile.Write(ref _lastError, error);
+                Volatile.Write(ref _stage, "Failed");
                 TryDeleteDirectory(stagingRoot);
                 TryDeleteDirectory(updaterDir);
                 return new UpdateActionResultDto(false, error, verified.TargetVersion, false);
@@ -233,6 +429,7 @@ public sealed class SelfUpdateOrchestrator
             {
                 var error = launchResult.ErrorMessage ?? "Failed to launch detached update applier.";
                 Volatile.Write(ref _lastError, error);
+                Volatile.Write(ref _stage, "Failed");
                 TryDeleteDirectory(stagingRoot);
                 TryDeleteDirectory(updaterDir);
                 return new UpdateActionResultDto(false, error, verified.TargetVersion, false);
@@ -251,11 +448,20 @@ public sealed class SelfUpdateOrchestrator
         }
         finally
         {
-            if (!launchSucceeded)
+            if (!alreadyHoldsLock && !launchSucceeded)
             {
                 Interlocked.Exchange(ref _updateInProgress, 0);
             }
         }
+    }
+
+    private static bool IsNewerVersion(string candidateVersion, string currentVersion)
+    {
+        return TryFormatThreePartSemVer(candidateVersion, out var formattedCandidate) &&
+               TryFormatThreePartSemVer(currentVersion, out var formattedCurrent) &&
+               Version.TryParse(formattedCandidate, out var candidate) &&
+               Version.TryParse(formattedCurrent, out var current) &&
+               candidate > current;
     }
 
     private UpdateStatusDto BuildStatusSnapshot() => new(
@@ -264,7 +470,10 @@ public sealed class SelfUpdateOrchestrator
         AvailableVersion: Volatile.Read(ref _availableVersion),
         ReleaseNotes: Volatile.Read(ref _releaseNotes),
         LastError: Volatile.Read(ref _lastError),
-        IsCloudConfigured: _isCloudConfigured);
+        IsCloudConfigured: _isCloudConfigured,
+        Stage: Volatile.Read(ref _stage),
+        DownloadProgressPercent: Volatile.Read(ref _downloadProgressPercent),
+        IsMandatoryUpdate: Volatile.Read(ref _isMandatoryUpdate));
 
     internal static string ResolveCurrentVersion()
     {
@@ -373,6 +582,21 @@ public sealed class SelfUpdateOrchestrator
         {
             var dirName = Path.GetFileName(subDir);
             CopyDirectoryRecursive(subDir, Path.Combine(destinationDir, dirName));
+        }
+    }
+
+    private static void TryDeleteFile(string filePath)
+    {
+        try
+        {
+            if (File.Exists(filePath))
+            {
+                File.Delete(filePath);
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup of downloaded temporary package.
         }
     }
 

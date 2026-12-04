@@ -153,6 +153,12 @@
   <sys:String x:Key="UpdateApplying">جارٍ التحقق من التوقيع وتطبيق التحديث...</sys:String>
   <sys:String x:Key="UpdateAppliedRestarting">تم التحقق من التحديث وجارٍ تطبيقه وإعادة تشغيل الحماية...</sys:String>
   <sys:String x:Key="UpdateApplyFailed">تعذر تطبيق التحديث.</sys:String>
+  <sys:String x:Key="BtnDownloadAndInstallUpdate">تحميل وتثبيت التحديث الآن</sys:String>
+  <sys:String x:Key="UpdateStageChecking">جاري فحص التحديثات...</sys:String>
+  <sys:String x:Key="UpdateStageDownloading">جاري تحميل التحديث ({0}%)...</sys:String>
+  <sys:String x:Key="UpdateStageVerifying">جاري التحقق من التوقيع الرقمي...</sys:String>
+  <sys:String x:Key="UpdateStageApplying">جاري تطبيق التحديث وإعادة تشغيل الخدمة...</sys:String>
+  <sys:String x:Key="UpdateCloudReady">التحديث السحابي جاهز ومفعّل.</sys:String>
 
   <!-- System Tray -->
   <sys:String x:Key="TrayOpen">فتح الحصن</sys:String>

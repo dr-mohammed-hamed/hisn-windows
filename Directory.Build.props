@@ -11,9 +11,9 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <Company>Hisn Team</Company>
     <Product>Hisn for Windows («حِصْن»)</Product>
-    <Version>1.0.1</Version>
-    <AssemblyVersion>1.0.1.0</AssemblyVersion>
-    <FileVersion>1.0.1.0</FileVersion>
+    <Version>1.0.5</Version>
+    <AssemblyVersion>1.0.5.0</AssemblyVersion>
+    <FileVersion>1.0.5.0</FileVersion>
     <Copyright>Copyright © 2026 Hisn Contributors. Licensed under GPL-3.0-only.</Copyright>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/dr-mohammed-hamed/hisn-windows</RepositoryUrl>

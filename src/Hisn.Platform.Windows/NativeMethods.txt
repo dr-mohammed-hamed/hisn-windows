@@ -60,3 +60,14 @@ PEVENT_RECORD_CALLBACK
 EVENT_TRACE_CONTROL
 SetServiceObjectSecurity
 ChangeServiceConfigW
+WTSGetActiveConsoleSessionId
+WTSQueryUserToken
+DuplicateTokenEx
+CreateEnvironmentBlock
+DestroyEnvironmentBlock
+CreateProcessAsUserW
+STARTUPINFOW
+PROCESS_INFORMATION
+SECURITY_IMPERSONATION_LEVEL
+TOKEN_TYPE
+PROCESS_CREATION_FLAGS

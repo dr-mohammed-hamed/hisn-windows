@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Hisn.Cloud.Contracts;
 using Hisn.Cloud.Models;
@@ -6,6 +7,11 @@ namespace Hisn.Cloud.Services;
 
 public sealed class CloudflareR2OtaUpdater : IOtaUpdater
 {
+    public const string DefaultManifestUrl =
+        "https://pub-e568dc85c0ec4f2fb3d1b90e310b4310.r2.dev/windows/version.json";
+
+    private static readonly TimeSpan ChunkReadTimeout = TimeSpan.FromSeconds(60);
+
     private readonly HttpClient _httpClient;
     private readonly string? _manifestUrl;
 
@@ -26,8 +32,22 @@ public sealed class CloudflareR2OtaUpdater : IOtaUpdater
             return null;
         }
 
-        OtaManifestDto? manifest = await _httpClient
-            .GetFromJsonAsync<OtaManifestDto>(_manifestUrl, cancellationToken)
+        ValidateUpdateUrl(_manifestUrl);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, _manifestUrl);
+        request.Headers.CacheControl = new CacheControlHeaderValue
+        {
+            NoCache = true,
+            NoStore = true
+        };
+
+        using HttpResponseMessage response = await _httpClient
+            .SendAsync(request, cancellationToken)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        OtaManifestDto? manifest = await response.Content
+            .ReadFromJsonAsync<OtaManifestDto>(cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         if (manifest is null)
@@ -51,6 +71,7 @@ public sealed class CloudflareR2OtaUpdater : IOtaUpdater
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentException.ThrowIfNullOrWhiteSpace(manifest.DownloadUrl);
+        ValidateUpdateUrl(manifest.DownloadUrl);
 
         if (manifest.PackageSizeBytes > SignedUpdateVerifier.MaxPackageSizeBytes)
         {
@@ -91,9 +112,31 @@ public sealed class CloudflareR2OtaUpdater : IOtaUpdater
                 bufferSize: 81920,
                 useAsync: true);
 
-            int bytesRead;
-            while ((bytesRead = await networkStream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+            using var chunkTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+            while (true)
             {
+                chunkTimeoutCts.CancelAfter(ChunkReadTimeout);
+
+                int bytesRead;
+                try
+                {
+                    bytesRead = await networkStream
+                        .ReadAsync(buffer.AsMemory(), chunkTimeoutCts.Token)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException(
+                        $"Timed out after {ChunkReadTimeout.TotalSeconds:F0} seconds waiting for update package data.",
+                        ex);
+                }
+
+                if (bytesRead == 0)
+                {
+                    break;
+                }
+
                 totalRead += bytesRead;
                 if (totalRead > SignedUpdateVerifier.MaxPackageSizeBytes)
                 {
@@ -120,5 +163,28 @@ public sealed class CloudflareR2OtaUpdater : IOtaUpdater
             }
             throw;
         }
+    }
+
+    private static void ValidateUpdateUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            throw new InvalidOperationException($"Update URL is not a valid absolute URI: '{url}'.");
+        }
+
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"Update URL must use HTTPS (or HTTP on localhost/127.0.0.1 for local testing): '{url}'.");
     }
 }

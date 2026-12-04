@@ -24,4 +24,12 @@ public interface ISafeUpdateApplierGateway
         CancellationToken cancellationToken = default);
 
     Task TerminateUiProcessesAsync(CancellationToken cancellationToken = default);
+
+    Task<bool> IsUiProcessRunningAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    Task RelaunchUiInActiveSessionAsync(
+        string targetInstallDirectory,
+        CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
 }

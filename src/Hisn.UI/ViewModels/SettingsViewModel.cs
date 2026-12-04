@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Hisn.Ipc.Contracts;
@@ -20,6 +21,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private GuardianStatusDto? _lastGuardianStatus;
     private UninstallStatusDto? _lastUninstallStatus;
     private UpdateStatusDto? _lastUpdateStatus;
+    private DispatcherTimer? _updateProgressTimer;
+    private bool _isRefreshingUpdateStatus;
 
     public event EventHandler? PinInputsCleared;
 
@@ -99,6 +102,18 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isUpdateAvailable;
+
+    [ObservableProperty]
+    private bool _hasAvailableCloudUpdate;
+
+    [ObservableProperty]
+    private bool _isCloudDownloadInProgress;
+
+    [ObservableProperty]
+    private int _downloadProgressPercent;
+
+    [ObservableProperty]
+    private string _updateStageText = string.Empty;
 
     public ObservableCollection<CooldownOption> CooldownOptions { get; } = [];
 
@@ -521,13 +536,126 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    private async Task DownloadAndApplyUpdateAsync(CancellationToken cancellationToken)
+    {
+        if (IsApplyingUpdate || IsCheckingForUpdates || IsCloudDownloadInProgress)
+        {
+            return;
+        }
+
+        IsApplyingUpdate = true;
+        IsCloudDownloadInProgress = true;
+        HasAvailableCloudUpdate = false;
+        DownloadProgressPercent = 0;
+        UpdateStageText = _localizationService.GetString("UpdateStageChecking");
+        UpdateStatusMessage = UpdateStageText;
+        StartUpdateProgressTimer();
+
+        try
+        {
+            var result = await _ipcClient.DownloadAndApplyUpdateAsync(cancellationToken).ConfigureAwait(true);
+            _lastUpdateStatus = await _ipcClient.GetUpdateStatusAsync(cancellationToken).ConfigureAwait(true);
+            RenderUpdateStatus();
+
+            if (result is { Success: true })
+            {
+                UpdateStatusMessage = result.RestartInitiated
+                    ? _localizationService.GetString("UpdateAppliedRestarting")
+                    : (string.IsNullOrWhiteSpace(result.Message)
+                        ? _localizationService.GetString("UpdateAppliedRestarting")
+                        : result.Message);
+            }
+            else if (result is not null)
+            {
+                UpdateStatusMessage = string.IsNullOrWhiteSpace(result.Message)
+                    ? _localizationService.GetString("UpdateApplyFailed")
+                    : result.Message;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusMessage = ex.Message;
+        }
+        finally
+        {
+            IsApplyingUpdate = false;
+            if (_lastUpdateStatus?.IsUpdateInProgress != true)
+            {
+                StopUpdateProgressTimer();
+                IsCloudDownloadInProgress = false;
+            }
+        }
+    }
+
+    public void StopUpdateProgressTimer()
+    {
+        if (_updateProgressTimer is not null)
+        {
+            _updateProgressTimer.Stop();
+            _updateProgressTimer.Tick -= OnUpdateProgressTimerTick;
+            _updateProgressTimer = null;
+        }
+    }
+
+    private void StartUpdateProgressTimer()
+    {
+        if (_updateProgressTimer is not null)
+        {
+            if (!_updateProgressTimer.IsEnabled)
+            {
+                _updateProgressTimer.Start();
+            }
+            return;
+        }
+
+        _updateProgressTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(500)
+        };
+        _updateProgressTimer.Tick += OnUpdateProgressTimerTick;
+        _updateProgressTimer.Start();
+    }
+
+    private async void OnUpdateProgressTimerTick(object? sender, EventArgs e)
+    {
+        if (_isRefreshingUpdateStatus)
+        {
+            return;
+        }
+
+        _isRefreshingUpdateStatus = true;
+        try
+        {
+            _lastUpdateStatus = await _ipcClient.GetUpdateStatusAsync(CancellationToken.None).ConfigureAwait(true);
+            RenderUpdateStatus();
+        }
+        catch
+        {
+            // Keep UI responsive; ignore transient IPC errors during progress refresh.
+        }
+        finally
+        {
+            _isRefreshingUpdateStatus = false;
+        }
+    }
+
     private void RenderUpdateStatus()
     {
         if (_lastUpdateStatus is not { } status)
         {
             IsUpdateAvailable = false;
+            HasAvailableCloudUpdate = false;
+            IsCloudDownloadInProgress = false;
+            DownloadProgressPercent = 0;
+            UpdateStageText = string.Empty;
             AvailableUpdateVersion = null;
             UpdateStatusMessage = _localizationService.GetString("StatusServiceOffline");
+            StopUpdateProgressTimer();
             return;
         }
 
@@ -535,6 +663,37 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             CurrentAppVersion = status.CurrentVersion;
         }
+
+        DownloadProgressPercent = Math.Clamp(status.DownloadProgressPercent, 0, 100);
+        IsCloudDownloadInProgress = status.IsUpdateInProgress;
+        HasAvailableCloudUpdate = !string.IsNullOrWhiteSpace(status.AvailableVersion) && !status.IsUpdateInProgress;
+        UpdateStageText = status.Stage switch
+        {
+            "Checking" => _localizationService.GetString("UpdateStageChecking"),
+            "Downloading" => string.Format(
+                CultureInfo.CurrentCulture,
+                _localizationService.GetString("UpdateStageDownloading"),
+                DownloadProgressPercent),
+            "Verifying" => _localizationService.GetString("UpdateStageVerifying"),
+            "Applying" => _localizationService.GetString("UpdateStageApplying"),
+            "Failed" => string.IsNullOrWhiteSpace(status.LastError)
+                ? _localizationService.GetString("UpdateApplyFailed")
+                : status.LastError,
+            _ => string.Empty
+        };
+
+        if (status.IsUpdateInProgress)
+        {
+            IsUpdateAvailable = false;
+            AvailableUpdateVersion = status.AvailableVersion;
+            UpdateStatusMessage = string.IsNullOrWhiteSpace(UpdateStageText)
+                ? _localizationService.GetString("UpdateApplying")
+                : UpdateStageText;
+            StartUpdateProgressTimer();
+            return;
+        }
+
+        StopUpdateProgressTimer();
 
         if (!string.IsNullOrWhiteSpace(status.LastError))
         {
@@ -548,17 +707,20 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             IsUpdateAvailable = true;
             AvailableUpdateVersion = status.AvailableVersion;
-            UpdateStatusMessage = string.Format(
+            var baseMessage = string.Format(
                 CultureInfo.CurrentCulture,
                 _localizationService.GetString("UpdateAvailableFormat"),
                 status.AvailableVersion);
+            UpdateStatusMessage = string.IsNullOrWhiteSpace(status.ReleaseNotes)
+                ? baseMessage
+                : $"{baseMessage}\n{status.ReleaseNotes}";
             return;
         }
 
         IsUpdateAvailable = false;
         AvailableUpdateVersion = null;
         UpdateStatusMessage = status.IsCloudConfigured
-            ? _localizationService.GetString("UpdateUpToDate")
+            ? _localizationService.GetString("UpdateCloudReady")
             : _localizationService.GetString("UpdateCloudNotConfigured");
     }
 

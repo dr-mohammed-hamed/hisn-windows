@@ -443,6 +443,36 @@ public sealed class NamedPipeIpcClient : IIpcClient
         }
     }
 
+    public async Task<UpdateActionResultDto?> DownloadAndApplyUpdateAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<object?, UpdateActionResultDto>(
+                IpcConstants.CommandDownloadAndApplyUpdate,
+                null,
+                cancellationToken).ConfigureAwait(false);
+
+            if (response is { Success: true, Data: not null })
+            {
+                return response.Data;
+            }
+
+            return new UpdateActionResultDto(
+                false,
+                response?.ErrorMessage ?? "Failed to download and apply update.",
+                null,
+                false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new UpdateActionResultDto(false, ex.Message, null, false);
+        }
+    }
+
     private async Task<IpcResponse<TResponse>?> SendRequestAsync<TRequest, TResponse>(
         string commandName,
         TRequest payload,

@@ -681,6 +681,19 @@ public sealed class NamedPipeServerHost : BackgroundService
                 return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
             }
 
+            case IpcConstants.CommandDownloadAndApplyUpdate:
+            {
+                if (_updateOrchestrator is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<UpdateActionResultDto>(envelope.CorrelationId, "Self-update orchestrator is not configured."),
+                        JsonOptions);
+                }
+
+                var result = _updateOrchestrator.StartCloudUpdateInBackground(CancellationToken.None);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
             default:
                 return JsonSerializer.Serialize(
                     IpcResponse.Fail<object?>(envelope.CorrelationId, $"Unknown IPC command: {envelope.CommandName}"),

@@ -18,7 +18,19 @@ function Show-Header {
     $wdSvc = Get-Service -Name "HisnWatchdogService" -ErrorAction SilentlyContinue
     $wdStatus = if ($wdSvc -and $wdSvc.Status -eq "Running") { "🟢 تعمل (Running)" } elseif ($wdSvc) { "🟡 متوقفة ($($wdSvc.Status))" } else { "⚪ غير مثبتة (Not Installed)" }
     $pipeStatus = if (Test-Path "\\.\pipe\Hisn_Service_Ipc_Endpoint") { "🟢 نشطة (Active)" } else { "⚪ غير متاحة" }
-    
+
+    $installedExe = "C:\Program Files\Hisn\Hisn.Service.exe"
+    $fallbackExe = "C:\Hisn\bin\Hisn.Service.exe"
+    $versionSource = if (Test-Path $installedExe) { $installedExe } elseif (Test-Path $fallbackExe) { $fallbackExe } else { $null }
+    $installedVersion = if ($versionSource) {
+        $rawVer = (Get-Item $versionSource).VersionInfo.ProductVersion
+        if (-not [string]::IsNullOrWhiteSpace($rawVer)) { "v" + ($rawVer -split '\+')[0] } else { "غير معروف" }
+    } else {
+        "غير مثبت"
+    }
+    $installMode = if (Test-Path $installedExe) { "Program Files (قابل للتحديث)" } elseif (Test-Path $fallbackExe) { "C:\Hisn\bin (للقراءة فقط)" } else { "غير متاح" }
+
+    Write-Host " [الإصدار المثبت]: $installedVersion ($installMode)" -ForegroundColor Cyan
     Write-Host " [Service]: $svcStatus | [Watchdog]: $wdStatus" -ForegroundColor Gray
     Write-Host " [قناة IPC Pipe]: $pipeStatus" -ForegroundColor Gray
     Write-Host "----------------------------------------------------------------------" -ForegroundColor DarkGray
@@ -26,15 +38,17 @@ function Show-Header {
 
 function Install-And-Start-Service {
     Write-Host "`n[+] جاري تثبيت وتشغيل خدمات HisnProtectionService و HisnWatchdogService بحساب LocalSystem..." -ForegroundColor Cyan
-    $binPath = "C:\Hisn\bin\Hisn.Service.exe"
-    $watchdogBinPath = "C:\Hisn\bin\Hisn.Watchdog.exe"
+    $SourceDir = "C:\Hisn\bin"
+    $InstallDir = "C:\Program Files\Hisn"
+    $srcService = Join-Path $SourceDir "Hisn.Service.exe"
+    $srcWatchdog = Join-Path $SourceDir "Hisn.Watchdog.exe"
     
-    if (-not (Test-Path $binPath)) {
-        Write-Host "[!] خطأ: الملف $binPath غير موجود!" -ForegroundColor Red
+    if (-not (Test-Path $srcService)) {
+        Write-Host "[!] خطأ: الملف $srcService غير موجود!" -ForegroundColor Red
         return
     }
-    if (-not (Test-Path $watchdogBinPath)) {
-        Write-Host "[!] خطأ: الملف $watchdogBinPath غير موجود!" -ForegroundColor Red
+    if (-not (Test-Path $srcWatchdog)) {
+        Write-Host "[!] خطأ: الملف $srcWatchdog غير موجود!" -ForegroundColor Red
         return
     }
 
@@ -51,6 +65,24 @@ function Install-And-Start-Service {
         & sc.exe delete HisnProtectionService | Out-Null
         Start-Sleep -Seconds 1
     }
+
+    # Terminate any running Hisn.UI process so all files in $InstallDir can be overwritten cleanly
+    $uiProcs = Get-Process -Name "Hisn.UI" -ErrorAction SilentlyContinue
+    if ($uiProcs) {
+        Write-Host "    - إغلاق واجهة Hisn.UI قيد التشغيل..." -ForegroundColor White
+        $uiProcs | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+    }
+
+    # Copy binaries from read-only C:\Hisn\bin to writable C:\Program Files\Hisn
+    Write-Host "    - نسخ الملفات إلى المجلد القابل للكتابة ($InstallDir)..." -ForegroundColor White
+    if (-not (Test-Path $InstallDir)) {
+        New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+    }
+    Copy-Item -Path (Join-Path $SourceDir "*") -Destination $InstallDir -Recurse -Force
+
+    $binPath = Join-Path $InstallDir "Hisn.Service.exe"
+    $watchdogBinPath = Join-Path $InstallDir "Hisn.Watchdog.exe"
 
     # Create Protection Service
     Write-Host "    - إنشاء HisnProtectionService عبر Service Control Manager..." -ForegroundColor White
@@ -109,12 +141,14 @@ function Stop-And-Uninstall-Service {
 
 function Launch-Hisn-UI {
     Write-Host "`n[+] جاري تشغيل الواجهة الرسومية (Hisn.UI)..." -ForegroundColor Cyan
-    $uiPath = "C:\Hisn\bin\Hisn.UI.exe"
+    $installedUiPath = "C:\Program Files\Hisn\Hisn.UI.exe"
+    $fallbackUiPath = "C:\Hisn\bin\Hisn.UI.exe"
+    $uiPath = if (Test-Path $installedUiPath) { $installedUiPath } else { $fallbackUiPath }
     if (Test-Path $uiPath) {
         Start-Process $uiPath
-        Write-Host "[✓] تم إطلاق الواجهة الرسومية بنجاح." -ForegroundColor Green
+        Write-Host "[✓] تم إطلاق الواجهة الرسومية بنجاح من: $uiPath" -ForegroundColor Green
     } else {
-        Write-Host "[!] تعذر العثور على $uiPath" -ForegroundColor Red
+        Write-Host "[!] تعذر العثور على Hisn.UI.exe في $installedUiPath أو $fallbackUiPath" -ForegroundColor Red
     }
 }
 

@@ -153,6 +153,12 @@
   <sys:String x:Key="UpdateApplying">Verifying signature and applying update...</sys:String>
   <sys:String x:Key="UpdateAppliedRestarting">Update verified; applying and restarting protection...</sys:String>
   <sys:String x:Key="UpdateApplyFailed">Failed to apply update.</sys:String>
+  <sys:String x:Key="BtnDownloadAndInstallUpdate">Download &amp; Install Update</sys:String>
+  <sys:String x:Key="UpdateStageChecking">Checking for updates...</sys:String>
+  <sys:String x:Key="UpdateStageDownloading">Downloading update ({0}%)...</sys:String>
+  <sys:String x:Key="UpdateStageVerifying">Verifying digital signature...</sys:String>
+  <sys:String x:Key="UpdateStageApplying">Applying update and restarting service...</sys:String>
+  <sys:String x:Key="UpdateCloudReady">Cloud OTA is configured and ready.</sys:String>
 
   <!-- System Tray -->
   <sys:String x:Key="TrayOpen">Open Hisn</sys:String>

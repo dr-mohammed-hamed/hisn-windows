@@ -26,7 +26,11 @@ public partial class SettingsPage : Page
                 viewModel.LoadGuardianStatusCommand.Execute(null);
             }
         };
-        Unloaded += (_, _) => viewModel.PinInputsCleared -= OnPinsCleared;
+        Unloaded += (_, _) =>
+        {
+            viewModel.PinInputsCleared -= OnPinsCleared;
+            viewModel.StopUpdateProgressTimer();
+        };
     }
 
     private void OnCurrentPinChanged(object sender, RoutedEventArgs e)

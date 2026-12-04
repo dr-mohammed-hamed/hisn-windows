@@ -67,6 +67,10 @@ public interface IIpcClient : IAsyncDisposable
         string packagePath,
         CancellationToken cancellationToken = default) =>
         Task.FromResult<UpdateActionResultDto?>(null);
+
+    Task<UpdateActionResultDto?> DownloadAndApplyUpdateAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<UpdateActionResultDto?>(null);
 }
 
 public interface IIpcServer : IAsyncDisposable

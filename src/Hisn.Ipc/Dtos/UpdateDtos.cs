@@ -6,7 +6,10 @@ public sealed record UpdateStatusDto(
     string? AvailableVersion,
     string? ReleaseNotes,
     string? LastError,
-    bool IsCloudConfigured);
+    bool IsCloudConfigured,
+    string Stage = "Idle",
+    int DownloadProgressPercent = 0,
+    bool IsMandatoryUpdate = false);
 
 public sealed record ApplyLocalUpdateRequestDto(string PackagePath);
 

@@ -247,3 +247,11 @@ The database is powered by **SQLite WAL (Write-Ahead Logging)** mode located at:
 - **Diagnostics Export Path Hardening (`DiagnosticsBundleExporter`):** Added `HasAnyReparsePointInHierarchy` ancestor junction/symlink checks, random filename suffix, and `FileMode.CreateNew` exclusive creation.
 - **Watchdog SCM Retry & Instant Recovery (`WindowsServiceControlGateway`, `WatchdogMonitoringService`):** Replaced infinite `WaitUntilCancelledFallback` with 5s `WaitBeforeRetryFallback` and raced `WaitForServiceStateChangeAsync` against the 15s heartbeat loop for immediate recovery.
 - **Offline UDP DNS Budget & v1.0 UI Polish (`UpstreamDnsForwarder`, `MainWindow.xaml`):** Capped offline UDP fallback to `750ms`/IP and `1800ms` total budget, and collapsed the incomplete `NavAccountability` item for v1.0.0.
+
+---
+
+## 12. Cloud OTA Auto-Update Pipeline
+- **R2 Manifest & Package Downloader (`Hisn.Cloud.Services.CloudflareR2OtaUpdater`):** Fetches `version.json` with `Cache-Control: no-cache, no-store`, enforces HTTPS (allowing `http://localhost`/`127.0.0.1` for local testing), validates `MaxPackageSizeBytes` before/during streaming, and reports download progress (`0.0 -> 1.0`).
+- **Event-Driven Background Auto-Updater (`Hisn.Service.HostedServices.OtaUpdateBackgroundService`):** Runs an initial post-startup check and listens to `NetworkChange.NetworkAddressChanged` with a `5s` debounce timer and `15m` `Environment.TickCount64` cooldown (zero polling).
+- **Cloud Update Orchestration (`Hisn.Service.Services.SelfUpdateOrchestrator.DownloadAndApplyCloudUpdateAsync`):** Downloads the `.hisnup` package, verifies SHA-256 + ECDSA P-384 (`SignedUpdateVerifier`), launches the detached applier (`ISafeUpdateApplierGateway`), cleans up temporary downloads, and resets `_updateInProgress` on failure while recording tamper events.
+- **Release Packaging & Sandbox Deployment (`scripts/Publish-HisnOtaRelease.ps1`, `HisnSandbox.wsb`):** Automates self-contained `win-x64` publishing, ECDSA P-384 `.hisnup` signing, `version.json` manifest generation, R2 upload via `wrangler`, and writable Sandbox installation under `C:\Program Files\Hisn`.

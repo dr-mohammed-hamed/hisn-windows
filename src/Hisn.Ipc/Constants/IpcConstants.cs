@@ -26,4 +26,5 @@ public static class IpcConstants
     public const string CommandGetUpdateStatus = "GetUpdateStatus";
     public const string CommandCheckForUpdates = "CheckForUpdates";
     public const string CommandApplyLocalUpdate = "ApplyLocalUpdate";
+    public const string CommandDownloadAndApplyUpdate = "DownloadAndApplyUpdate";
 }

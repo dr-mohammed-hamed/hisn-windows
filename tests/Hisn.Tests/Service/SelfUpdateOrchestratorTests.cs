@@ -8,6 +8,7 @@ using Hisn.Cloud.Models;
 using Hisn.Cloud.Services;
 using Hisn.Core.Contracts;
 using Hisn.Core.Models;
+using Hisn.Ipc.Dtos;
 using Hisn.Platform.Windows.Implementations;
 using Hisn.Service.Services;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -175,6 +176,259 @@ public sealed class SelfUpdateOrchestratorTests : IDisposable
         var status = await orchestrator.GetStatusAsync();
         Assert.False(status.IsUpdateInProgress);
         Assert.NotNull(status.LastError);
+    }
+
+    [Fact]
+    public async Task DownloadAndApplyCloudUpdateAsync_ValidSignedPackage_VerifiesSha256AndSignatureLaunchesApplierAndCleansTempFile()
+    {
+        using ECDsa signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        string publicKeyPem = signingKey.ExportSubjectPublicKeyInfoPem();
+
+        var payloadFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            ["Hisn.Service.exe"] = Encoding.UTF8.GetBytes("fake-service-exe-v1.0.2"),
+            ["Hisn.Service.dll"] = Encoding.UTF8.GetBytes("fake-service-dll-v1.0.2")
+        };
+
+        string sourcePackagePath = Path.Combine(_tempRoot, "cloud-valid-1.0.2.hisnup");
+        CreateSignedPackage(
+            sourcePackagePath,
+            signingKey,
+            targetVersion: "1.0.2",
+            isMandatory: true,
+            releaseNotes: "Cloud OTA release 1.0.2",
+            payloadFiles);
+
+        string sha256Hex = Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(sourcePackagePath)));
+        string downloadedTempCopy = Path.Combine(_tempRoot, "downloaded-1.0.2.hisnup");
+        File.Copy(sourcePackagePath, downloadedTempCopy);
+
+        var manifest = new OtaManifestDto(
+            TargetVersion: "1.0.2",
+            DownloadUrl: "https://updates.example.com/hisn-1.0.2.hisnup",
+            Sha256Hash: sha256Hex,
+            ExpectedAuthenticodeSubject: "CN=Hisn",
+            PackageSizeBytes: new FileInfo(sourcePackagePath).Length,
+            ReleasedAtUtc: DateTimeOffset.UtcNow,
+            IsMandatorySecurityUpdate: true,
+            ReleaseNotes: "Cloud OTA release 1.0.2");
+
+        string dataRoot = Path.Combine(_tempRoot, "programdata");
+        string installRoot = Path.Combine(_tempRoot, "install");
+        Directory.CreateDirectory(installRoot);
+
+        var verifier = new SignedUpdateVerifier(publicKeyPem);
+        var otaUpdater = new FakeOtaUpdater(manifest, downloadedTempCopy);
+        var applierGateway = new StubUpdateApplierGateway();
+        var aclGateway = new StubSystemAclGateway();
+        var recorder = new SpyBlackBoxRecorder();
+
+        var orchestrator = new SelfUpdateOrchestrator(
+            verifier,
+            otaUpdater,
+            applierGateway,
+            aclGateway,
+            recorder,
+            watchdogPeerMonitor: null,
+            NullLogger<SelfUpdateOrchestrator>.Instance,
+            baseDataDirectory: dataRoot,
+            installDirectory: installRoot,
+            isCloudConfigured: true,
+            currentVersionOverride: "1.0.1");
+
+        UpdateActionResultDto result = await orchestrator.DownloadAndApplyCloudUpdateAsync();
+
+        Assert.True(result.Success);
+        Assert.Equal("1.0.2", result.TargetVersion);
+        Assert.True(result.RestartInitiated);
+        Assert.Empty(recorder.TamperEvents);
+        Assert.Single(applierGateway.LaunchedAppliers);
+        Assert.False(File.Exists(downloadedTempCopy));
+
+        var status = await orchestrator.GetStatusAsync();
+        Assert.True(status.IsUpdateInProgress);
+        Assert.Equal("Applying", status.Stage);
+        Assert.Equal("1.0.2", status.AvailableVersion);
+        Assert.Equal("Cloud OTA release 1.0.2", status.ReleaseNotes);
+        Assert.Equal(100, status.DownloadProgressPercent);
+        Assert.Null(status.LastError);
+    }
+
+    [Fact]
+    public async Task DownloadAndApplyCloudUpdateAsync_Sha256Mismatch_RejectsPackageRecordsTamperCleansTempAndResetsState()
+    {
+        using ECDsa signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        string publicKeyPem = signingKey.ExportSubjectPublicKeyInfoPem();
+
+        var payloadFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            ["Hisn.Service.dll"] = Encoding.UTF8.GetBytes("clean-binary")
+        };
+
+        string downloadedTempCopy = Path.Combine(_tempRoot, "downloaded-mismatch.hisnup");
+        CreateSignedPackage(
+            downloadedTempCopy,
+            signingKey,
+            targetVersion: "1.0.2",
+            isMandatory: false,
+            releaseNotes: "Mismatch test",
+            payloadFiles);
+
+        var manifest = new OtaManifestDto(
+            TargetVersion: "1.0.2",
+            DownloadUrl: "https://updates.example.com/hisn-1.0.2.hisnup",
+            Sha256Hash: new string('0', 64),
+            ExpectedAuthenticodeSubject: "CN=Hisn",
+            PackageSizeBytes: new FileInfo(downloadedTempCopy).Length,
+            ReleasedAtUtc: DateTimeOffset.UtcNow,
+            IsMandatorySecurityUpdate: false,
+            ReleaseNotes: "Mismatch test");
+
+        string dataRoot = Path.Combine(_tempRoot, "programdata");
+        string installRoot = Path.Combine(_tempRoot, "install");
+        Directory.CreateDirectory(installRoot);
+
+        var verifier = new SignedUpdateVerifier(publicKeyPem);
+        var otaUpdater = new FakeOtaUpdater(manifest, downloadedTempCopy);
+        var applierGateway = new StubUpdateApplierGateway();
+        var aclGateway = new StubSystemAclGateway();
+        var recorder = new SpyBlackBoxRecorder();
+
+        var orchestrator = new SelfUpdateOrchestrator(
+            verifier,
+            otaUpdater,
+            applierGateway,
+            aclGateway,
+            recorder,
+            watchdogPeerMonitor: null,
+            NullLogger<SelfUpdateOrchestrator>.Instance,
+            baseDataDirectory: dataRoot,
+            installDirectory: installRoot,
+            isCloudConfigured: true,
+            currentVersionOverride: "1.0.1");
+
+        UpdateActionResultDto result = await orchestrator.DownloadAndApplyCloudUpdateAsync();
+
+        Assert.False(result.Success);
+        Assert.False(result.RestartInitiated);
+        Assert.Empty(applierGateway.LaunchedAppliers);
+        Assert.False(File.Exists(downloadedTempCopy));
+
+        Assert.Single(recorder.TamperEvents);
+        Assert.Equal("SelfUpdate", recorder.TamperEvents[0].Source);
+        Assert.Contains("SHA-256", recorder.TamperEvents[0].Message, StringComparison.Ordinal);
+
+        var status = await orchestrator.GetStatusAsync();
+        Assert.False(status.IsUpdateInProgress);
+        Assert.Equal("Failed", status.Stage);
+        Assert.NotNull(status.LastError);
+
+        // Verify _updateInProgress was reset to 0 by confirming a subsequent call is not blocked by "already in progress"
+        UpdateActionResultDto secondAttempt = await orchestrator.DownloadAndApplyCloudUpdateAsync();
+        Assert.DoesNotContain("already in progress", secondAttempt.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task CheckAndAutoApplyCloudUpdateAsync_NewerUpdateFound_AutomaticallyDownloadsAndApplies()
+    {
+        using ECDsa signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        string publicKeyPem = signingKey.ExportSubjectPublicKeyInfoPem();
+
+        var payloadFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            ["Hisn.Service.exe"] = Encoding.UTF8.GetBytes("fake-service-exe-v1.0.3"),
+            ["Hisn.Service.dll"] = Encoding.UTF8.GetBytes("fake-service-dll-v1.0.3")
+        };
+
+        string downloadedTempCopy = Path.Combine(_tempRoot, "auto-apply-1.0.3.hisnup");
+        CreateSignedPackage(
+            downloadedTempCopy,
+            signingKey,
+            targetVersion: "1.0.3",
+            isMandatory: true,
+            releaseNotes: "Auto-apply release 1.0.3",
+            payloadFiles);
+
+        string sha256Hex = Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(downloadedTempCopy)));
+
+        var manifest = new OtaManifestDto(
+            TargetVersion: "1.0.3",
+            DownloadUrl: "https://updates.example.com/hisn-1.0.3.hisnup",
+            Sha256Hash: sha256Hex,
+            ExpectedAuthenticodeSubject: "CN=Hisn",
+            PackageSizeBytes: new FileInfo(downloadedTempCopy).Length,
+            ReleasedAtUtc: DateTimeOffset.UtcNow,
+            IsMandatorySecurityUpdate: true,
+            ReleaseNotes: "Auto-apply release 1.0.3");
+
+        string dataRoot = Path.Combine(_tempRoot, "programdata");
+        string installRoot = Path.Combine(_tempRoot, "install");
+        Directory.CreateDirectory(installRoot);
+
+        var verifier = new SignedUpdateVerifier(publicKeyPem);
+        var otaUpdater = new FakeOtaUpdater(manifest, downloadedTempCopy);
+        var applierGateway = new StubUpdateApplierGateway();
+        var aclGateway = new StubSystemAclGateway();
+        var recorder = new SpyBlackBoxRecorder();
+
+        var orchestrator = new SelfUpdateOrchestrator(
+            verifier,
+            otaUpdater,
+            applierGateway,
+            aclGateway,
+            recorder,
+            watchdogPeerMonitor: null,
+            NullLogger<SelfUpdateOrchestrator>.Instance,
+            baseDataDirectory: dataRoot,
+            installDirectory: installRoot,
+            isCloudConfigured: true,
+            currentVersionOverride: "1.0.1");
+
+        await orchestrator.CheckAndAutoApplyCloudUpdateAsync();
+
+        Assert.Equal(1, otaUpdater.CheckCalls);
+        Assert.Equal(1, otaUpdater.DownloadCalls);
+        Assert.Single(applierGateway.LaunchedAppliers);
+        Assert.Equal("1.0.3", applierGateway.LaunchedAppliers[0].TargetVersion);
+        Assert.False(File.Exists(downloadedTempCopy));
+        Assert.Empty(recorder.TamperEvents);
+
+        var status = await orchestrator.GetStatusAsync();
+        Assert.True(status.IsUpdateInProgress);
+        Assert.Equal("Applying", status.Stage);
+        Assert.Equal("1.0.3", status.AvailableVersion);
+    }
+
+    private sealed class FakeOtaUpdater : IOtaUpdater
+    {
+        private readonly OtaManifestDto? _manifest;
+        private readonly string _downloadedPackagePath;
+
+        public FakeOtaUpdater(OtaManifestDto? manifest, string downloadedPackagePath)
+        {
+            _manifest = manifest;
+            _downloadedPackagePath = downloadedPackagePath;
+        }
+
+        public int CheckCalls { get; private set; }
+        public int DownloadCalls { get; private set; }
+
+        public Task<OtaManifestDto?> CheckForUpdatesAsync(string currentVersion, CancellationToken cancellationToken = default)
+        {
+            CheckCalls++;
+            return Task.FromResult(_manifest);
+        }
+
+        public Task<string> DownloadUpdatePackageAsync(
+            OtaManifestDto manifest,
+            IProgress<double>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            DownloadCalls++;
+            progress?.Report(0.5);
+            progress?.Report(1.0);
+            return Task.FromResult(_downloadedPackagePath);
+        }
     }
 
     private sealed class StubOtaUpdater : IOtaUpdater

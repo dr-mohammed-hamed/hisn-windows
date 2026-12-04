@@ -171,7 +171,25 @@
             </ui:TextBlock.Style>
           </ui:TextBlock>
 
+          <StackPanel Visibility="{Binding IsCloudDownloadInProgress, Converter={StaticResource BoolToVisibility}}"
+                      Margin="0,0,0,10">
+            <ui:TextBlock Text="{Binding UpdateStageText}"
+                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                          TextWrapping="Wrap"
+                          Margin="0,0,0,6" />
+            <ProgressBar Minimum="0"
+                         Maximum="100"
+                         Value="{Binding DownloadProgressPercent, Mode=OneWay}"
+                         Height="6" />
+          </StackPanel>
+
           <StackPanel Orientation="Horizontal">
+            <ui:Button Command="{Binding DownloadAndApplyUpdateCommand}"
+                       Content="{DynamicResource BtnDownloadAndInstallUpdate}"
+                       Icon="{ui:SymbolIcon ArrowDownload24}"
+                       Appearance="Primary"
+                       Margin="0,0,8,0"
+                       Visibility="{Binding HasAvailableCloudUpdate, Converter={StaticResource BoolToVisibility}}" />
             <ui:Button Command="{Binding CheckForUpdatesCommand}"
                        Content="{DynamicResource BtnCheckForUpdates}"
                        Icon="{ui:SymbolIcon ArrowSync24}"
