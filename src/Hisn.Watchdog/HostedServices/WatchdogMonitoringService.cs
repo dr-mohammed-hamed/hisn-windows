@@ -39,7 +39,7 @@ public sealed class WatchdogMonitoringService : BackgroundService
         {
             try
             {
-                var isHealthy = await PingProtectionServiceAsync(stoppingToken).ConfigureAwait(false);
+                var isHealthy = await PingProtectionServiceAsync(stoppingToken, logger: _logger).ConfigureAwait(false);
                 if (isHealthy)
                 {
                     if (_consecutiveFailures > 0)
@@ -130,13 +130,16 @@ public sealed class WatchdogMonitoringService : BackgroundService
         }
     }
 
-    private static async Task<bool> PingProtectionServiceAsync(CancellationToken cancellationToken)
+    internal static async Task<bool> PingProtectionServiceAsync(
+        CancellationToken cancellationToken,
+        string pipeName = IpcConstants.PipeName,
+        ILogger? logger = null)
     {
         try
         {
             await using var pipeClient = new NamedPipeClientStream(
                 ".",
-                IpcConstants.PipeName,
+                pipeName,
                 PipeDirection.InOut,
                 PipeOptions.Asynchronous);
 
@@ -145,8 +148,8 @@ public sealed class WatchdogMonitoringService : BackgroundService
 
             await pipeClient.ConnectAsync(timeoutCts.Token).ConfigureAwait(false);
 
-            using var reader = new StreamReader(pipeClient, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
-            await using var writer = new StreamWriter(pipeClient, Encoding.UTF8, bufferSize: 4096, leaveOpen: true) { AutoFlush = true };
+            using var reader = new StreamReader(pipeClient, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+            await using var writer = new StreamWriter(pipeClient, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), bufferSize: 4096, leaveOpen: true) { AutoFlush = true };
 
             var envelope = IpcEnvelope.Create(IpcConstants.CommandPing, new PingRequest());
             var json = JsonSerializer.Serialize(envelope, JsonOptions);
@@ -158,11 +161,13 @@ public sealed class WatchdogMonitoringService : BackgroundService
                 return false;
             }
 
-            var response = JsonSerializer.Deserialize<IpcResponse<bool>>(responseLine, JsonOptions);
+            responseLine = responseLine.TrimStart('\uFEFF');
+            var response = JsonSerializer.Deserialize<IpcResponse<bool?>>(responseLine, JsonOptions);
             return response is { Success: true, Data: true };
         }
-        catch
+        catch (Exception ex)
         {
+            logger?.LogDebug(ex, "Watchdog pipe ping failed for pipe '{PipeName}'.", pipeName);
             return false;
         }
     }

@@ -23,7 +23,12 @@ public sealed class StubInstalledAppsDiscoveryGateway : ISafeInstalledAppsDiscov
         }
     }
 
-    public Task<IReadOnlyList<DiscoveredAppInfo>> DiscoverAppsAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<DiscoveredAppInfo>> DiscoverAppsAsync(CancellationToken cancellationToken = default) =>
+        DiscoverAppsAsync(forceRefresh: false, cancellationToken);
+
+    public Task<IReadOnlyList<DiscoveredAppInfo>> DiscoverAppsAsync(
+        bool forceRefresh,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 

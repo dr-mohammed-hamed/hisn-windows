@@ -14,5 +14,10 @@ public interface ISafeInstalledAppsDiscoveryGateway
 {
     Task<IReadOnlyList<DiscoveredAppInfo>> DiscoverAppsAsync(CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<DiscoveredAppInfo>> DiscoverAppsAsync(
+        bool forceRefresh,
+        CancellationToken cancellationToken = default) =>
+        DiscoverAppsAsync(cancellationToken);
+
     DiscoveredAppInfo? InspectExecutableFile(string filePath);
 }

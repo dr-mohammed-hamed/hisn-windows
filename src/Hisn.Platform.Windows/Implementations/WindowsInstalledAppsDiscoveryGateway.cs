@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Hisn.Core.Models;
 using Hisn.Platform.Windows.Data;
@@ -6,7 +7,7 @@ using Microsoft.Win32;
 
 namespace Hisn.Platform.Windows.Implementations;
 
-public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDiscoveryGateway
+public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDiscoveryGateway, IDisposable
 {
     private static readonly string[] UninstallRegistrySubKeys =
     [
@@ -41,6 +42,12 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
     ];
 
     private readonly ISafeAppSignatureVerifier _signatureVerifier;
+    private readonly CancellationTokenSource _disposeCts = new();
+    private readonly object _cacheSync = new();
+    private IReadOnlyList<DiscoveredAppInfo>? _cachedApps;
+    private Task<IReadOnlyList<DiscoveredAppInfo>>? _inFlightDiscovery;
+    private bool _inFlightIsForced;
+    private bool _disposed;
 
     public WindowsInstalledAppsDiscoveryGateway(ISafeAppSignatureVerifier signatureVerifier)
     {
@@ -48,9 +55,87 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         _signatureVerifier = signatureVerifier;
     }
 
-    public async Task<IReadOnlyList<DiscoveredAppInfo>> DiscoverAppsAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<DiscoveredAppInfo>> DiscoverAppsAsync(CancellationToken cancellationToken = default) =>
+        DiscoverAppsAsync(forceRefresh: false, cancellationToken);
+
+    public async Task<IReadOnlyList<DiscoveredAppInfo>> DiscoverAppsAsync(
+        bool forceRefresh,
+        CancellationToken cancellationToken = default)
     {
-        return await Task.Run(() => DiscoverAppsInternal(cancellationToken), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        while (true)
+        {
+            Task<IReadOnlyList<DiscoveredAppInfo>> taskToAwait;
+            bool waitBeforeForcedRetry = false;
+
+            lock (_cacheSync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+
+                if (!forceRefresh && _cachedApps is { } cached)
+                {
+                    return cached;
+                }
+
+                if (_inFlightDiscovery is { } existingScan)
+                {
+                    taskToAwait = existingScan;
+                    waitBeforeForcedRetry = forceRefresh && !_inFlightIsForced;
+                }
+                else
+                {
+                    var shutdownToken = _disposeCts.Token;
+                    _inFlightIsForced = forceRefresh;
+                    taskToAwait = RunDiscoveryScanAsync(shutdownToken);
+                    _inFlightDiscovery = taskToAwait;
+                }
+            }
+
+            var result = await taskToAwait.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!waitBeforeForcedRetry)
+            {
+                return result;
+            }
+        }
+    }
+
+    private async Task<IReadOnlyList<DiscoveredAppInfo>> RunDiscoveryScanAsync(CancellationToken shutdownToken)
+    {
+        try
+        {
+            var results = await Task.Run(() => DiscoverAppsInternal(shutdownToken), shutdownToken).ConfigureAwait(false);
+            IReadOnlyList<DiscoveredAppInfo> snapshot = results.AsReadOnly();
+            lock (_cacheSync)
+            {
+                _cachedApps = snapshot;
+            }
+
+            return snapshot;
+        }
+        finally
+        {
+            lock (_cacheSync)
+            {
+                _inFlightDiscovery = null;
+                _inFlightIsForced = false;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_cacheSync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _disposeCts.Cancel();
+            _disposeCts.Dispose();
+        }
     }
 
     public DiscoveredAppInfo? InspectExecutableFile(string filePath)
@@ -129,19 +214,26 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         CollectFromRegistryHive(Registry.CurrentUser, UninstallRegistrySubKeys, discovered, cancellationToken);
         CollectCommonBrowsers(discovered, cancellationToken);
 
-        var results = new List<DiscoveredAppInfo>(discovered.Count);
-        foreach (var item in discovered.Values)
+        var parallelResults = new ConcurrentBag<DiscoveredAppInfo>();
+        var parallelOptions = new ParallelOptions
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 4),
+            CancellationToken = cancellationToken
+        };
+
+        Parallel.ForEach(discovered.Values, parallelOptions, item =>
+        {
             var signature = _signatureVerifier.VerifyExecutable(item.NormalizedPath);
-            results.Add(new DiscoveredAppInfo(
+            parallelResults.Add(new DiscoveredAppInfo(
                 item.NormalizedPath,
                 item.DisplayName,
                 item.TrustTier,
                 item.IsRunning,
                 signature,
                 item.WarningReasonKey));
-        }
+        });
+
+        var results = parallelResults.ToList();
 
         results.Sort(static (a, b) =>
         {

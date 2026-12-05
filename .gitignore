@@ -73,3 +73,6 @@ graphify-out/
 AGENTS.md
 CLAUDE.md
 HISN_WINDOWS_CONTEXT.md
+
+# Local WinRE recovery script
+scripts/Hisn-WinRE-Cleanup.cmd

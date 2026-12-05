@@ -1,10 +1,10 @@
-using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Hisn.Core.Models;
 using Hisn.Ipc.Contracts;
 using Hisn.Ipc.Dtos;
+using Hisn.UI.Collections;
 using Hisn.UI.Services;
 
 namespace Hisn.UI.ViewModels;
@@ -87,12 +87,15 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     public const string FilterBlocked = "Blocked";
     public const string FilterSystem = "System";
 
+    private const long CacheValidityMilliseconds = 60_000;
+
     private readonly IIpcClient _ipcClient;
     private readonly LocalizationService _localizationService;
     private readonly SemaphoreSlim _operationLock = new(1, 1);
     private readonly List<AppRowViewModel> _allApps = [];
     private DevicePolicyBundle? _loadedPolicy;
     private DevicePolicyBundle? _pendingWeakeningPolicy;
+    private long _lastLoadedTimestampMs = -1;
 
     [ObservableProperty]
     private bool _blockNewAppsByDefault;
@@ -128,12 +131,21 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     private bool _isLoading;
 
     [ObservableProperty]
+    private bool _isInitialLoading;
+
+    [ObservableProperty]
+    private bool _isRefreshing;
+
+    [ObservableProperty]
+    private bool _hasLoadError;
+
+    [ObservableProperty]
     private string _statusMessage = string.Empty;
 
     [ObservableProperty]
     private bool _hasNoFilteredApps;
 
-    public ObservableCollection<AppRowViewModel> FilteredApps { get; } = [];
+    public RangeObservableCollection<AppRowViewModel> FilteredApps { get; } = [];
 
     public bool IsFilterAll => string.Equals(SelectedFilter, FilterAll, StringComparison.OrdinalIgnoreCase);
     public bool IsFilterAllowed => string.Equals(SelectedFilter, FilterAllowed, StringComparison.OrdinalIgnoreCase);
@@ -169,17 +181,53 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         SelectedFilter = string.IsNullOrWhiteSpace(filter) ? FilterAll : filter;
     }
 
+    public Task LoadAppsIfStaleAsync(CancellationToken cancellationToken = default)
+    {
+        if (_allApps.Count > 0 &&
+            _lastLoadedTimestampMs >= 0 &&
+            (Environment.TickCount64 - _lastLoadedTimestampMs) < CacheValidityMilliseconds)
+        {
+            return Task.CompletedTask;
+        }
+
+        return LoadAppsCoreAsync(forceRefresh: false, cancellationToken);
+    }
+
     [RelayCommand]
-    public async Task LoadAppsAsync(CancellationToken cancellationToken = default)
+    public Task LoadAppsAsync(CancellationToken cancellationToken = default)
+        => LoadAppsCoreAsync(forceRefresh: false, cancellationToken);
+
+    [RelayCommand]
+    public Task RefreshAppsAsync(CancellationToken cancellationToken = default)
+        => LoadAppsCoreAsync(forceRefresh: true, cancellationToken);
+
+    [RelayCommand]
+    public Task RetryLoadAsync(CancellationToken cancellationToken = default)
+        => LoadAppsCoreAsync(forceRefresh: false, cancellationToken);
+
+    private async Task LoadAppsCoreAsync(bool forceRefresh, CancellationToken cancellationToken)
     {
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsLoading = true;
+        HasLoadError = false;
         StatusMessage = string.Empty;
+
+        if (_allApps.Count == 0)
+        {
+            IsInitialLoading = true;
+            IsRefreshing = false;
+            HasNoFilteredApps = false;
+        }
+        else
+        {
+            IsInitialLoading = false;
+            IsRefreshing = true;
+        }
 
         try
         {
             var snapshotTask = _ipcClient.GetProtectionSnapshotAsync(cancellationToken);
-            var appsTask = _ipcClient.GetManagedAppsAsync(cancellationToken);
+            var appsTask = _ipcClient.GetManagedAppsAsync(forceRefresh, cancellationToken);
 
             await Task.WhenAll(snapshotTask, appsTask).ConfigureAwait(true);
 
@@ -193,8 +241,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             if (response is null)
             {
                 StatusMessage = _localizationService.GetString("StatusServiceOffline");
-                _allApps.Clear();
-                ApplyFilter();
+                IsInitialLoading = false;
+                IsRefreshing = false;
+                if (_allApps.Count == 0)
+                {
+                    HasLoadError = true;
+                    ApplyFilter();
+                }
+
                 return;
             }
 
@@ -215,6 +269,10 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
                     pinnedPublisher: existingRule?.PinnedPublisher));
             }
 
+            _lastLoadedTimestampMs = Environment.TickCount64;
+            IsInitialLoading = false;
+            IsRefreshing = false;
+            HasLoadError = false;
             ApplyFilter();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -224,6 +282,8 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         finally
         {
             IsLoading = false;
+            IsInitialLoading = false;
+            IsRefreshing = false;
             _operationLock.Release();
         }
     }
@@ -324,7 +384,7 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             {
                 app.IsAllowed = revertAllowed;
             }
-            else
+            else if (SelectedFilter is FilterAllowed or FilterBlocked)
             {
                 ApplyFilter();
             }
@@ -668,13 +728,9 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
                 a.NormalizedPath.Contains(query, StringComparison.OrdinalIgnoreCase));
         }
 
-        FilteredApps.Clear();
-        foreach (var item in items)
-        {
-            FilteredApps.Add(item);
-        }
+        FilteredApps.ReplaceAll(items.ToList());
 
-        HasNoFilteredApps = FilteredApps.Count == 0;
+        HasNoFilteredApps = !IsInitialLoading && !HasLoadError && FilteredApps.Count == 0;
     }
 
     public void Dispose() => _operationLock.Dispose();

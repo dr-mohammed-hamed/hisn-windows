@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 namespace Hisn.UI.Views;
 
-public partial class AppManagementPage : Page, IDisposable
+public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposable
 {
     private readonly AppManagementViewModel _viewModel;
     private readonly LocalizationService _localizationService;
@@ -44,7 +44,7 @@ public partial class AppManagementPage : Page, IDisposable
             _lifetimeCts?.Cancel();
             _lifetimeCts?.Dispose();
             _lifetimeCts = new CancellationTokenSource();
-            await _viewModel.LoadAppsAsync(_lifetimeCts.Token);
+            await _viewModel.LoadAppsIfStaleAsync(_lifetimeCts.Token);
         }
         catch (OperationCanceledException)
         {

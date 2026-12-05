@@ -17,6 +17,7 @@ public sealed class NamedPipeIpcClient : IIpcClient
     };
 
     private static readonly TimeSpan IpcRequestTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan ManagedAppsRequestTimeout = TimeSpan.FromSeconds(45);
 
     private readonly string _pipeName;
     private volatile bool _disposed;
@@ -247,14 +248,20 @@ public sealed class NamedPipeIpcClient : IIpcClient
         }
     }
 
-    public async Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default)
+    public Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default)
+        => GetManagedAppsAsync(forceRefresh: false, cancellationToken);
+
+    public async Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(
+        bool forceRefresh,
+        CancellationToken cancellationToken = default)
     {
         try
         {
             var response = await SendRequestAsync<GetManagedAppsRequest, GetManagedAppsResponseDto>(
                 IpcConstants.CommandGetManagedApps,
-                new GetManagedAppsRequest(),
-                cancellationToken).ConfigureAwait(false);
+                new GetManagedAppsRequest(forceRefresh),
+                cancellationToken,
+                ManagedAppsRequestTimeout).ConfigureAwait(false);
 
             return response is { Success: true } ? response.Data : null;
         }
@@ -476,7 +483,8 @@ public sealed class NamedPipeIpcClient : IIpcClient
     private async Task<IpcResponse<TResponse>?> SendRequestAsync<TRequest, TResponse>(
         string commandName,
         TRequest payload,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? timeoutOverride = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -494,10 +502,10 @@ public sealed class NamedPipeIpcClient : IIpcClient
             await pipeClient.ConnectAsync(connectCts.Token).ConfigureAwait(false);
 
             using var ioCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            ioCts.CancelAfter(IpcRequestTimeout);
+            ioCts.CancelAfter(timeoutOverride ?? IpcRequestTimeout);
 
-            using var reader = new StreamReader(pipeClient, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
-            var writer = new StreamWriter(pipeClient, Encoding.UTF8, bufferSize: 4096, leaveOpen: true) { AutoFlush = true };
+            using var reader = new StreamReader(pipeClient, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+            var writer = new StreamWriter(pipeClient, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), bufferSize: 4096, leaveOpen: true) { AutoFlush = true };
             await using (writer.ConfigureAwait(false))
             {
                 var envelope = IpcEnvelope.Create(commandName, payload);
@@ -510,6 +518,8 @@ public sealed class NamedPipeIpcClient : IIpcClient
                 {
                     return null;
                 }
+
+                responseLine = responseLine.TrimStart('\uFEFF');
 
                 return JsonSerializer.Deserialize<IpcResponse<TResponse>>(responseLine, JsonOptions);
             }

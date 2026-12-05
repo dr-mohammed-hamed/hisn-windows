@@ -39,6 +39,11 @@ public interface IIpcClient : IAsyncDisposable
 
     Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default);
 
+    Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(
+        bool forceRefresh,
+        CancellationToken cancellationToken = default) =>
+        GetManagedAppsAsync(cancellationToken);
+
     Task<InspectAppFileResponseDto> InspectAppFileAsync(
         string filePath,
         CancellationToken cancellationToken = default);

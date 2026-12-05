@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Hisn.UI.Services;
@@ -15,6 +16,7 @@ public partial class MainWindow : FluentWindow
 {
     private readonly LocalizationService _localizationService;
     private bool _isExplicitExit;
+    private bool _hasInitialNavigated;
 
     public MainWindow(
         MainViewModel viewModel,
@@ -43,7 +45,12 @@ public partial class MainWindow : FluentWindow
         RootNavigation.Navigated += OnRootNavigationNavigated;
         Loaded += (_, _) =>
         {
-            RootNavigation.Navigate(typeof(HomePage));
+            if (!_hasInitialNavigated)
+            {
+                _hasInitialNavigated = true;
+                RootNavigation.Navigate(typeof(HomePage));
+            }
+
             ApplyCurrentFlowDirection();
             if (!TrayIcon.IsRegistered)
             {
@@ -85,7 +92,6 @@ public partial class MainWindow : FluentWindow
             TrayIcon.Register();
         }
 
-        RootNavigation.Navigate(typeof(HomePage));
         ApplyCurrentFlowDirection();
     }
 
@@ -170,6 +176,30 @@ public partial class MainWindow : FluentWindow
     private void OnRootNavigationNavigated(NavigationView sender, NavigatedEventArgs args)
     {
         ApplyCurrentFlowDirection();
+        ApplyPageScrollMode(args.Page);
+    }
+
+    private void ApplyPageScrollMode(object? navigatedPage)
+    {
+        if (FindVisualChild<NavigationViewContentPresenter>(RootNavigation) is not { } presenter ||
+            FindVisualChild<DynamicScrollViewer>(presenter) is not { } scrollViewer)
+        {
+            return;
+        }
+
+        var activePage = navigatedPage ?? presenter.Content;
+        if (activePage is IVirtualizedScrollPage)
+        {
+            scrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            if (activePage is FrameworkElement pageElement)
+            {
+                pageElement.VerticalAlignment = VerticalAlignment.Stretch;
+            }
+        }
+        else
+        {
+            scrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        }
     }
 
     private void ApplyCurrentFlowDirection()

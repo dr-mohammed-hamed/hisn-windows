@@ -39,6 +39,7 @@ public sealed class NamedPipeServerHost : BackgroundService
     private readonly string _pipeName;
     private readonly SemaphoreSlim _clientConcurrencyGate = new(32, 32);
     private static readonly TimeSpan PipeRequestTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan ManagedAppsPipeRequestTimeout = TimeSpan.FromSeconds(45);
 
     [ActivatorUtilitiesConstructor]
     public NamedPipeServerHost(
@@ -102,6 +103,25 @@ public sealed class NamedPipeServerHost : BackgroundService
     {
         _logger.LogInformation("Named Pipe Server Host listening on '{PipeName}'...", _pipeName);
 
+        if (_appDiscoveryGateway is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _appDiscoveryGateway.DiscoverAppsAsync(forceRefresh: false, stoppingToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    // Service shutting down
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Background app discovery warm-up failed.");
+                }
+            }, CancellationToken.None);
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             NamedPipeServerStream? pipeServer = null;
@@ -153,28 +173,31 @@ public sealed class NamedPipeServerHost : BackgroundService
         {
             await using (pipe.ConfigureAwait(false))
             {
-                using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                requestCts.CancelAfter(PipeRequestTimeout);
+                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                readCts.CancelAfter(PipeRequestTimeout);
 
-                using var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
-                var writer = new StreamWriter(pipe, Encoding.UTF8, bufferSize: 4096, leaveOpen: true) { AutoFlush = true };
+                using var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+                var writer = new StreamWriter(pipe, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), bufferSize: 4096, leaveOpen: true) { AutoFlush = true };
                 await using (writer.ConfigureAwait(false))
                 {
-                    var (requestLine, oversized) = await ReadBoundedLineAsync(reader, IpcConstants.MaxMessageSizeBytes, requestCts.Token).ConfigureAwait(false);
+                    var (requestLine, oversized) = await ReadBoundedLineAsync(reader, IpcConstants.MaxMessageSizeBytes, readCts.Token).ConfigureAwait(false);
                     if (oversized)
                     {
                         var errorResp = IpcResponse.Fail<object?>(Guid.Empty, $"IPC message exceeds maximum size of {IpcConstants.MaxMessageSizeBytes} bytes.");
-                        await writer.WriteLineAsync(JsonSerializer.Serialize(errorResp, JsonOptions).AsMemory(), requestCts.Token).ConfigureAwait(false);
+                        await writer.WriteLineAsync(JsonSerializer.Serialize(errorResp, JsonOptions).AsMemory(), readCts.Token).ConfigureAwait(false);
                         return;
                     }
 
+                    requestLine = requestLine?.TrimStart('\uFEFF');
                     if (string.IsNullOrWhiteSpace(requestLine))
                     {
                         return;
                     }
 
-                    var responseJson = await RouteCommandAsync(pipe, requestLine, requestCts.Token).ConfigureAwait(false);
-                    await writer.WriteLineAsync(responseJson.AsMemory(), requestCts.Token).ConfigureAwait(false);
+                    var responseJson = await RouteCommandAsync(pipe, requestLine, cancellationToken).ConfigureAwait(false);
+                    using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    writeCts.CancelAfter(PipeRequestTimeout);
+                    await writer.WriteLineAsync(responseJson.AsMemory(), writeCts.Token).ConfigureAwait(false);
                 }
             }
         }
@@ -244,6 +267,18 @@ public sealed class NamedPipeServerHost : BackgroundService
                 IpcResponse.Fail<object?>(Guid.Empty, "Empty IPC envelope."),
                 JsonOptions);
         }
+
+        var commandTimeout = string.Equals(envelope.CommandName, IpcConstants.CommandGetManagedApps, StringComparison.Ordinal)
+            ? ManagedAppsPipeRequestTimeout
+            : PipeRequestTimeout;
+        using var commandCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        commandCts.CancelAfter(commandTimeout);
+
+        return await RouteCommandEnvelopeAsync(pipe, envelope, commandCts.Token).ConfigureAwait(false);
+    }
+
+    private async Task<string> RouteCommandEnvelopeAsync(NamedPipeServerStream pipe, IpcEnvelope<JsonElement> envelope, CancellationToken cancellationToken)
+    {
 
         if (envelope.ProtocolVersion != IpcConstants.ProtocolVersion)
         {
@@ -496,8 +531,15 @@ public sealed class NamedPipeServerHost : BackgroundService
                         JsonOptions);
                 }
 
+                var forceRefresh = false;
+                if (envelope.Payload.ValueKind == JsonValueKind.Object)
+                {
+                    var req = envelope.Payload.Deserialize<GetManagedAppsRequest>(JsonOptions);
+                    forceRefresh = req?.ForceRefresh ?? false;
+                }
+
                 var config = _protectionEngine.CurrentPolicy.EffectiveAppFirewall;
-                var discovered = await _appDiscoveryGateway.DiscoverAppsAsync(cancellationToken).ConfigureAwait(false);
+                var discovered = await _appDiscoveryGateway.DiscoverAppsAsync(forceRefresh, cancellationToken).ConfigureAwait(false);
                 var rulesByPath = BuildRuleLookup(config.Rules);
                 var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var apps = new List<ManagedAppItemDto>(discovered.Count + config.Rules.Count);

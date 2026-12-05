@@ -3,7 +3,7 @@ using Hisn.Core.Models;
 
 namespace Hisn.Ipc.Dtos;
 
-public sealed record GetManagedAppsRequest();
+public sealed record GetManagedAppsRequest(bool ForceRefresh = false);
 
 public sealed record ManagedAppItemDto(
     string NormalizedPath,

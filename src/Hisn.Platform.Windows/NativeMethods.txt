@@ -44,6 +44,7 @@ QueueUserAPC
 OpenThread
 GetCurrentThreadId
 CloseHandle
+LocalFree
 StartTraceW
 ControlTraceW
 EnableTraceEx2

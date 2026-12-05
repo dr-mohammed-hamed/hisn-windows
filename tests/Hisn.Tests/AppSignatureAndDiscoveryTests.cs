@@ -146,4 +146,37 @@ public sealed class AppSignatureAndDiscoveryTests
         Assert.NotNull(discovered);
         Assert.NotEmpty(discovered);
     }
+
+    [Fact]
+    public async Task WindowsInstalledAppsDiscoveryGateway_DiscoverAppsAsync_CachesResultsUntilForceRefresh()
+    {
+        var countingVerifier = new CountingAppSignatureVerifier();
+        var gateway = new WindowsInstalledAppsDiscoveryGateway(countingVerifier);
+
+        var firstScan = await gateway.DiscoverAppsAsync(forceRefresh: false);
+        var countAfterFirstScan = Volatile.Read(ref countingVerifier.CallCount);
+        Assert.NotEmpty(firstScan);
+        Assert.True(countAfterFirstScan > 0);
+
+        var cachedScan = await gateway.DiscoverAppsAsync(forceRefresh: false);
+        Assert.Equal(countAfterFirstScan, Volatile.Read(ref countingVerifier.CallCount));
+        Assert.Equal(firstScan.Count, cachedScan.Count);
+
+        var forcedScan = await gateway.DiscoverAppsAsync(forceRefresh: true);
+        var countAfterForcedScan = Volatile.Read(ref countingVerifier.CallCount);
+        Assert.True(countAfterForcedScan > countAfterFirstScan);
+        Assert.NotEmpty(forcedScan);
+    }
+
+    private sealed class CountingAppSignatureVerifier : ISafeAppSignatureVerifier
+    {
+        private readonly StubAppSignatureVerifier _inner = new();
+        public int CallCount;
+
+        public AppSignatureInfo VerifyExecutable(string filePath)
+        {
+            Interlocked.Increment(ref CallCount);
+            return _inner.VerifyExecutable(filePath);
+        }
+    }
 }

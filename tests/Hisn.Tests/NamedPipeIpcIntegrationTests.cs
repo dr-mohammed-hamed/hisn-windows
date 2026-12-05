@@ -1,10 +1,14 @@
+using System.IO.Pipes;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Hisn.Core.Contracts;
 using Hisn.Core.Engine;
 using Hisn.Core.Models;
 using Hisn.Data.Database;
 using Hisn.Data.Migrations;
 using Hisn.Data.Repositories;
+using Hisn.Ipc.Dtos;
 using Hisn.Platform.Windows.Gateways;
 using Hisn.Platform.Windows.Implementations;
 using Hisn.Service.Dns;
@@ -13,6 +17,7 @@ using Hisn.Service.Services;
 using Hisn.Service.Shields;
 using Hisn.Service.Strategies;
 using Hisn.UI.Services;
+using Hisn.Watchdog.HostedServices;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -21,6 +26,7 @@ namespace Hisn.Tests;
 
 public sealed class NamedPipeIpcIntegrationTests : IAsyncLifetime, IDisposable
 {
+    private static readonly JsonSerializerOptions BomTestJsonOptions = new() { PropertyNameCaseInsensitive = true };
     private readonly string _tempDir;
     private readonly string _pipeName;
     private readonly ProtectionEngine _engine;
@@ -110,6 +116,54 @@ public sealed class NamedPipeIpcIntegrationTests : IAsyncLifetime, IDisposable
     public async Task PingServiceAsync_ReturnsTrue()
     {
         var alive = await _client.PingServiceAsync();
+        Assert.True(alive);
+    }
+
+    [Fact]
+    public async Task WatchdogPingProtectionServiceAsync_SucceedsAgainstNamedPipeServerHost()
+    {
+        var alive = await WatchdogMonitoringService.PingProtectionServiceAsync(
+            CancellationToken.None,
+            _pipeName,
+            NullLogger.Instance);
+
+        Assert.True(alive);
+    }
+
+    [Fact]
+    public async Task WatchdogPingProtectionServiceAsync_SucceedsWhenServerEmitsUtf8Bom()
+    {
+        var bomPipeName = $"Hisn_Watchdog_Bom_Test_{Guid.NewGuid():N}";
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var pipeServer = new NamedPipeServerStream(
+            bomPipeName,
+            PipeDirection.InOut,
+            1,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous);
+
+        var serverTask = Task.Run(async () =>
+        {
+            await pipeServer.WaitForConnectionAsync(cts.Token);
+            using var reader = new StreamReader(pipeServer, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+            var requestLine = await reader.ReadLineAsync(cts.Token);
+            Assert.NotNull(requestLine);
+            var envelope = JsonSerializer.Deserialize<IpcEnvelope<PingRequest>>(requestLine, BomTestJsonOptions);
+            Assert.NotNull(envelope);
+
+            var response = IpcResponse.Ok<bool?>(envelope.CorrelationId, true);
+            var json = JsonSerializer.Serialize(response, BomTestJsonOptions);
+
+            await using var writer = new StreamWriter(pipeServer, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), bufferSize: 1024, leaveOpen: true) { AutoFlush = true };
+            await writer.WriteLineAsync(json.AsMemory(), cts.Token);
+        }, cts.Token);
+
+        var alive = await WatchdogMonitoringService.PingProtectionServiceAsync(
+            cts.Token,
+            bomPipeName,
+            NullLogger.Instance);
+
+        await serverTask;
         Assert.True(alive);
     }
 

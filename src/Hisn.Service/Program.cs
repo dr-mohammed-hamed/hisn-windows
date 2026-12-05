@@ -365,12 +365,13 @@ public static class Program
             await pipe.ConnectAsync(IpcConstants.ConnectTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
 
             using var writer = new StreamWriter(pipe, new UTF8Encoding(false), bufferSize: 1024, leaveOpen: true) { AutoFlush = true };
-            using var reader = new StreamReader(pipe, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
+            using var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 1024, leaveOpen: true);
 
             var envelope = IpcEnvelope.Create<object?>(IpcConstants.CommandPrepareUninstall, null);
-            await writer.WriteLineAsync(JsonSerializer.Serialize(envelope, PipeJsonOptions)).ConfigureAwait(false);
+            await writer.WriteLineAsync(JsonSerializer.Serialize(envelope, PipeJsonOptions).AsMemory(), cancellationToken).ConfigureAwait(false);
 
             var responseLine = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            responseLine = responseLine?.TrimStart('\uFEFF');
             if (string.IsNullOrWhiteSpace(responseLine))
             {
                 return null;
@@ -420,12 +421,13 @@ public static class Program
             await pipe.ConnectAsync(IpcConstants.ConnectTimeoutMilliseconds, cancellationToken).ConfigureAwait(false);
 
             using var writer = new StreamWriter(pipe, new UTF8Encoding(false), bufferSize: 1024, leaveOpen: true) { AutoFlush = true };
-            using var reader = new StreamReader(pipe, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
+            using var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 1024, leaveOpen: true);
 
             var envelope = IpcEnvelope.Create(IpcConstants.CommandApplyLocalUpdate, new ApplyLocalUpdateRequestDto(packagePath));
-            await writer.WriteLineAsync(JsonSerializer.Serialize(envelope, PipeJsonOptions)).ConfigureAwait(false);
+            await writer.WriteLineAsync(JsonSerializer.Serialize(envelope, PipeJsonOptions).AsMemory(), cancellationToken).ConfigureAwait(false);
 
             var responseLine = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            responseLine = responseLine?.TrimStart('\uFEFF');
             if (string.IsNullOrWhiteSpace(responseLine))
             {
                 return null;

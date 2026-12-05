@@ -90,6 +90,9 @@
   <sys:String x:Key="AppsWarnDialogConfirm">Yes, Block Internet</sys:String>
   <sys:String x:Key="AppsWarnDialogCancel">Cancel</sys:String>
   <sys:String x:Key="AppsEmptyState">No apps match the current search or filter.</sys:String>
+  <sys:String x:Key="AppsLoadingMessage">Scanning installed applications...</sys:String>
+  <sys:String x:Key="AppsRefreshingMessage">Refreshing applications list...</sys:String>
+  <sys:String x:Key="AppsBtnRetry">Retry</sys:String>
   <sys:String x:Key="AppsInspectFailed">Failed to inspect application file.</sys:String>
   <sys:String x:Key="AppsSaveSuccess">App firewall rules updated.</sys:String>
 

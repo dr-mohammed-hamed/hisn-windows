@@ -118,13 +118,13 @@ public sealed class AtomicUpdateApplier
             // 2. Backup existing target directory files.
             if (Directory.Exists(options.TargetDirectory))
             {
-                CopyDirectory(options.TargetDirectory, options.BackupDirectory, preserveUnlistedRootFiles: false);
+                await CopyDirectoryAsync(options.TargetDirectory, options.BackupDirectory, preserveUnlistedRootFiles: false, cancellationToken).ConfigureAwait(false);
                 backupCreated = true;
                 _logger.LogInformation("Backed up existing installation to '{BackupDirectory}'.", options.BackupDirectory);
             }
 
             // 3. Copy staged payload into target directory (preserving Uninstall-Hisn.ps1 / Uninstall-Hisn.cmd).
-            CopyDirectory(options.StagingDirectory, options.TargetDirectory, preserveUnlistedRootFiles: true);
+            await CopyDirectoryAsync(options.StagingDirectory, options.TargetDirectory, preserveUnlistedRootFiles: true, cancellationToken).ConfigureAwait(false);
             _logger.LogInformation("Applied staged payload to '{TargetDirectory}'.", options.TargetDirectory);
 
             // 4. Start Watchdog first, then Protection Service.
@@ -140,7 +140,14 @@ public sealed class AtomicUpdateApplier
 
             if (hadUiRunning)
             {
-                await _gateway.RelaunchUiInActiveSessionAsync(options.TargetDirectory, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await _gateway.RelaunchUiInActiveSessionAsync(options.TargetDirectory, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Updated service is healthy, but failed to relaunch UI in active session.");
+                }
             }
 
             _logger.LogInformation("Atomic update to {TargetVersion} completed and verified healthy.", options.TargetVersion);
@@ -200,17 +207,19 @@ public sealed class AtomicUpdateApplier
     private async Task TryRollbackAsync(UpdateApplierOptions options, CancellationToken cancellationToken)
     {
         _logger.LogWarning("Rolling back '{Target}' from '{Backup}'.", options.TargetDirectory, options.BackupDirectory);
+        try
+        {
+            await _gateway.StopServiceWithWaitAsync(IpcConstants.WatchdogServiceName, ServiceOperationTimeout, cancellationToken).ConfigureAwait(false);
+            await _gateway.StopServiceWithWaitAsync(IpcConstants.ProtectionServiceName, ServiceOperationTimeout, cancellationToken).ConfigureAwait(false);
+            await _gateway.TerminateUiProcessesAsync(cancellationToken).ConfigureAwait(false);
 
-        await _gateway.StopServiceWithWaitAsync(IpcConstants.WatchdogServiceName, ServiceOperationTimeout, cancellationToken).ConfigureAwait(false);
-        await _gateway.StopServiceWithWaitAsync(IpcConstants.ProtectionServiceName, ServiceOperationTimeout, cancellationToken).ConfigureAwait(false);
-        await _gateway.TerminateUiProcessesAsync(cancellationToken).ConfigureAwait(false);
-
-        CopyDirectory(options.BackupDirectory, options.TargetDirectory, preserveUnlistedRootFiles: true);
-
-        await _gateway.StartServiceWithWaitAsync(IpcConstants.WatchdogServiceName, ServiceOperationTimeout, cancellationToken).ConfigureAwait(false);
-        await _gateway.StartServiceWithWaitAsync(IpcConstants.ProtectionServiceName, ServiceOperationTimeout, cancellationToken).ConfigureAwait(false);
-
-        _logger.LogInformation("Rollback to {PreviousVersion} completed.", options.PreviousVersion);
+            await CopyDirectoryAsync(options.BackupDirectory, options.TargetDirectory, preserveUnlistedRootFiles: true, cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Rollback to {PreviousVersion} completed.", options.PreviousVersion);
+        }
+        finally
+        {
+            await TryRestartServicesBestEffortAsync(CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     private async Task TryRestartServicesBestEffortAsync(CancellationToken cancellationToken)
@@ -234,26 +243,57 @@ public sealed class AtomicUpdateApplier
         }
     }
 
-    private static void CopyDirectory(string sourceDir, string destinationDir, bool preserveUnlistedRootFiles)
+    private static async Task CopyDirectoryAsync(
+        string sourceDir,
+        string destinationDir,
+        bool preserveUnlistedRootFiles,
+        CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(destinationDir);
 
         foreach (var filePath in Directory.EnumerateFiles(sourceDir))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             var fileName = Path.GetFileName(filePath);
             if (preserveUnlistedRootFiles && PreservedRootFiles.Contains(fileName) && File.Exists(Path.Combine(destinationDir, fileName)))
             {
                 continue;
             }
 
-            File.Copy(filePath, Path.Combine(destinationDir, fileName), overwrite: true);
+            await CopyFileWithRetryAsync(filePath, Path.Combine(destinationDir, fileName), cancellationToken).ConfigureAwait(false);
         }
 
         foreach (var subDir in Directory.EnumerateDirectories(sourceDir))
         {
             var dirName = Path.GetFileName(subDir);
-            CopyDirectory(subDir, Path.Combine(destinationDir, dirName), preserveUnlistedRootFiles: false);
+            await CopyDirectoryAsync(subDir, Path.Combine(destinationDir, dirName), preserveUnlistedRootFiles: false, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private static async Task CopyFileWithRetryAsync(
+        string sourcePath,
+        string destinationPath,
+        CancellationToken cancellationToken)
+    {
+        const int maxAttempts = 10;
+        for (var attempt = 1; attempt < maxAttempts; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            try
+            {
+                File.Copy(sourcePath, destinationPath, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        File.Copy(sourcePath, destinationPath, overwrite: true);
     }
 
     private static async Task<bool> DefaultVerifyPipeHealthAsync(CancellationToken cancellationToken)

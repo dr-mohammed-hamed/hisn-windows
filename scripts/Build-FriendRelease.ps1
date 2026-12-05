@@ -140,15 +140,20 @@ try {
     $isActiveHardened = $isProtectionRunning -or $isAclProtected
     if ($isActiveHardened) {
         $updatePackage = Get-ChildItem -Path $PSScriptRoot -Filter "Hisn-Update-v*.hisnup" -File -ErrorAction SilentlyContinue |
-            Sort-Object Name -Descending |
+            Sort-Object {
+                if ($_.BaseName -match 'v(\d+(?:\.\d+)+)') { [version]$Matches[1] } else { [version]'0.0.0' }
+            } -Descending |
             Select-Object -First 1
 
-        if ($updatePackage -and (Test-Path $installedServiceExe)) {
+        $bundledServiceExe = Join-Path $PSScriptRoot "bin\Hisn.Service.exe"
+        $updateClientExe = if (Test-Path $bundledServiceExe) { $bundledServiceExe } else { $installedServiceExe }
+
+        if ($updatePackage -and (Test-Path $updateClientExe)) {
             Write-Host "`n[*] تم اكتشاف نسخة محصّنة نشطة من حِصْن؛ جاري الترقية الفورية عبر الحزمة الموقّعة:" -ForegroundColor Cyan
             Write-Host "    $($updatePackage.Name)" -ForegroundColor White
             Write-Host "[*] Active hardened Hisn detected; applying signed update package immediately..." -ForegroundColor Cyan
 
-            & $installedServiceExe --install-update $updatePackage.FullName
+            & $updateClientExe --install-update $updatePackage.FullName
             $updateExit = $LASTEXITCODE
             if ($updateExit -eq 0) {
                 Write-Host "`n[✓] تم ترقية حِصْن فوراً عبر التحديث الموقّع بنجاح دون الحاجة لمهلة الـ 48 ساعة!" -ForegroundColor Green

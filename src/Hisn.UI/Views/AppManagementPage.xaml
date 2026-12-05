@@ -4,11 +4,19 @@
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
       Title="AppManagementPage">
 
-  <StackPanel Margin="32" MaxWidth="880" HorizontalAlignment="Left">
-    <ui:TextBlock Text="{DynamicResource AppsPageTitle}" FontTypography="Title" />
+  <Grid Margin="32,24,32,24" MaxWidth="920" HorizontalAlignment="Stretch">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <ui:TextBlock Grid.Row="0" Text="{DynamicResource AppsPageTitle}" FontTypography="Title" />
 
     <!-- Card 1: Master Default-Block & Guardian Lock Toggles -->
-    <ui:Card Margin="0,16,0,0">
+    <ui:Card Grid.Row="1" Margin="0,12,0,0">
       <StackPanel>
         <ui:CardControl>
           <ui:CardControl.Header>
@@ -41,7 +49,8 @@
     </ui:Card>
 
     <!-- Guardian Authorization Prompt (shown when unblocking apps with Guardian lock enabled) -->
-    <ui:Card Margin="0,12,0,0"
+    <ui:Card Grid.Row="2"
+             Margin="0,12,0,0"
              Visibility="{Binding IsGuardianPromptVisible, Converter={StaticResource BoolToVisibility}}">
       <StackPanel>
         <ui:TextBlock Text="{DynamicResource GuardianAuthHeader}" FontTypography="BodyStrong" />
@@ -66,7 +75,7 @@
     </ui:Card>
 
     <!-- Card 2: Search, Filters & Actions Toolbar -->
-    <ui:Card Margin="0,12,0,0">
+    <ui:Card Grid.Row="3" Margin="0,12,0,0">
       <StackPanel>
         <Grid>
           <Grid.ColumnDefinitions>
@@ -77,7 +86,7 @@
 
           <ui:TextBox Grid.Column="0"
                       PlaceholderText="{DynamicResource AppsSearchPlaceholder}"
-                      Text="{Binding SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                      Text="{Binding SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=200}"
                       Icon="{ui:SymbolIcon Search24}"
                       MinWidth="240" />
 
@@ -91,7 +100,7 @@
           <ui:Button Grid.Column="2"
                      Content="{DynamicResource AppsBtnRefresh}"
                      Icon="{ui:SymbolIcon ArrowClockwise24}"
-                     Command="{Binding LoadAppsCommand}"
+                     Command="{Binding RefreshAppsCommand}"
                      Margin="8,0,0,0" />
         </Grid>
 
@@ -168,6 +177,9 @@
                 <DataTrigger Binding="{Binding StatusMessage}" Value="">
                   <Setter Property="Visibility" Value="Collapsed" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding HasLoadError}" Value="True">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
               </Style.Triggers>
             </Style>
           </ui:TextBlock.Style>
@@ -175,27 +187,113 @@
       </StackPanel>
     </ui:Card>
 
-    <!-- Card 3: Applications List -->
-    <ui:Card Margin="0,12,0,0">
-      <StackPanel>
-        <ui:TextBlock Text="{DynamicResource AppsEmptyState}"
-                      Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                      HorizontalAlignment="Center"
-                      Margin="0,12,0,12">
-          <ui:TextBlock.Style>
-            <Style TargetType="ui:TextBlock">
-              <Setter Property="Visibility" Value="Collapsed" />
-              <Style.Triggers>
-                <DataTrigger Binding="{Binding HasNoFilteredApps}" Value="True">
-                  <Setter Property="Visibility" Value="Visible" />
-                </DataTrigger>
-              </Style.Triggers>
-            </Style>
-          </ui:TextBlock.Style>
-        </ui:TextBlock>
+    <!-- Card 3: Applications List (Virtualized Viewport) -->
+    <ui:Card Grid.Row="4"
+             Margin="0,12,0,0"
+             VerticalAlignment="Stretch"
+             VerticalContentAlignment="Stretch">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-        <ItemsControl ItemsSource="{Binding FilteredApps}">
-          <ItemsControl.ItemTemplate>
+        <StackPanel Grid.Row="0">
+          <!-- Inline Refreshing Bar (keeps existing list visible underneath) -->
+          <StackPanel Orientation="Horizontal"
+                      Margin="0,0,0,10"
+                      Visibility="{Binding IsRefreshing, Converter={StaticResource BoolToVisibility}}">
+            <ui:ProgressRing Width="16"
+                             Height="16"
+                             IsIndeterminate="True"
+                             VerticalAlignment="Center" />
+            <ui:TextBlock Text="{DynamicResource AppsRefreshingMessage}"
+                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                          Margin="8,0,0,0"
+                          VerticalAlignment="Center" />
+          </StackPanel>
+
+          <!-- Initial Loading State -->
+          <StackPanel HorizontalAlignment="Center"
+                      Margin="0,24,0,24"
+                      Visibility="{Binding IsInitialLoading, Converter={StaticResource BoolToVisibility}}">
+            <ui:ProgressRing Width="36"
+                             Height="36"
+                             IsIndeterminate="True"
+                             HorizontalAlignment="Center" />
+            <ui:TextBlock Text="{DynamicResource AppsLoadingMessage}"
+                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                          HorizontalAlignment="Center"
+                          Margin="0,12,0,0" />
+          </StackPanel>
+
+          <!-- Error / Retry State -->
+          <StackPanel HorizontalAlignment="Center"
+                      Margin="0,20,0,20"
+                      Visibility="{Binding HasLoadError, Converter={StaticResource BoolToVisibility}}">
+            <ui:TextBlock Text="{Binding StatusMessage}"
+                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                          TextWrapping="Wrap"
+                          HorizontalAlignment="Center"
+                          Margin="0,0,0,12" />
+            <ui:Button Content="{DynamicResource AppsBtnRetry}"
+                       Icon="{ui:SymbolIcon ArrowClockwise24}"
+                       Command="{Binding RetryLoadCommand}"
+                       Appearance="Primary"
+                       HorizontalAlignment="Center" />
+          </StackPanel>
+
+          <ui:TextBlock Text="{DynamicResource AppsEmptyState}"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        HorizontalAlignment="Center"
+                        Margin="0,12,0,12">
+            <ui:TextBlock.Style>
+              <Style TargetType="ui:TextBlock">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding HasNoFilteredApps}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </ui:TextBlock.Style>
+          </ui:TextBlock>
+        </StackPanel>
+
+        <ListBox Grid.Row="1"
+                 ItemsSource="{Binding FilteredApps}"
+                 Background="Transparent"
+                 BorderThickness="0"
+                 Padding="0"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.VirtualizationMode="Recycling"
+                 VirtualizingPanel.ScrollUnit="Pixel"
+                 ScrollViewer.CanContentScroll="True"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+              <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+              <Setter Property="Padding" Value="0" />
+              <Setter Property="Margin" Value="0" />
+              <Setter Property="Background" Value="Transparent" />
+              <Setter Property="BorderThickness" Value="0" />
+              <Setter Property="Focusable" Value="False" />
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ListBoxItem">
+                    <ContentPresenter />
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </ListBox.ItemContainerStyle>
+          <ListBox.ItemTemplate>
             <DataTemplate>
               <Border Padding="12,10"
                       Margin="0,0,0,8"
@@ -283,9 +381,9 @@
                 </Grid>
               </Border>
             </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </StackPanel>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
     </ui:Card>
-  </StackPanel>
+  </Grid>
 </Page>

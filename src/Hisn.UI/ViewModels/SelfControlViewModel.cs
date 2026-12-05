@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Hisn.Core.Models;
 using Hisn.Ipc.Contracts;
+using Hisn.UI.Collections;
 using Hisn.UI.Services;
 
 namespace Hisn.UI.ViewModels;
@@ -106,9 +107,9 @@ public sealed partial class SelfControlViewModel : ObservableObject
 
     public ObservableCollection<YouTubeLevelOption> YouTubeLevels { get; } = [];
 
-    public ObservableCollection<string> BlockedDomains { get; } = [];
+    public RangeObservableCollection<string> BlockedDomains { get; } = [];
 
-    public ObservableCollection<string> AllowedDomains { get; } = [];
+    public RangeObservableCollection<string> AllowedDomains { get; } = [];
 
     public SelfControlViewModel(IIpcClient ipcClient, LocalizationService localizationService)
     {
@@ -160,17 +161,8 @@ public sealed partial class SelfControlViewModel : ObservableObject
                 IsBlockBraveTor = browser.BlockBraveTor;
                 IsProcessGuardEnabled = proc.Enabled;
 
-                BlockedDomains.Clear();
-                foreach (var domain in p.CustomBlocklist)
-                {
-                    BlockedDomains.Add(domain);
-                }
-
-                AllowedDomains.Clear();
-                foreach (var domain in p.CustomAllowlist)
-                {
-                    AllowedDomains.Add(domain);
-                }
+                BlockedDomains.ReplaceAll(p.CustomBlocklist);
+                AllowedDomains.ReplaceAll(p.CustomAllowlist);
             }
             else
             {

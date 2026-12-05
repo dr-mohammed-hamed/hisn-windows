@@ -24,5 +24,6 @@
     <ProjectReference Include="..\..\src\Hisn.Platform.Windows\Hisn.Platform.Windows.csproj" />
     <ProjectReference Include="..\..\src\Hisn.Service\Hisn.Service.csproj" />
     <ProjectReference Include="..\..\src\Hisn.UI\Hisn.UI.csproj" />
+    <ProjectReference Include="..\..\src\Hisn.Watchdog\Hisn.Watchdog.csproj" />
   </ItemGroup>
 </Project>

@@ -101,8 +101,41 @@
                        Margin="8,0,0,0" />
           </StackPanel>
 
-          <ItemsControl ItemsSource="{Binding BlockedDomains}" Margin="0,8,0,12">
-            <ItemsControl.ItemTemplate>
+          <ListBox ItemsSource="{Binding BlockedDomains}"
+                   Margin="0,8,0,12"
+                   MaxHeight="240"
+                   Background="Transparent"
+                   BorderThickness="0"
+                   Padding="0"
+                   VirtualizingPanel.IsVirtualizing="True"
+                   VirtualizingPanel.VirtualizationMode="Recycling"
+                   VirtualizingPanel.ScrollUnit="Pixel"
+                   ScrollViewer.CanContentScroll="True"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <VirtualizingStackPanel />
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                      <ContentPresenter />
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
               <DataTemplate>
                 <Border Padding="8,4" Margin="0,0,0,4" CornerRadius="4"
                         Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
@@ -120,8 +153,8 @@
                   </Grid>
                 </Border>
               </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+            </ListBox.ItemTemplate>
+          </ListBox>
 
           <ui:TextBlock Text="{DynamicResource CustomAllowlistTitle}" FontTypography="BodyStrong" Margin="0,4,0,0" />
           <ui:TextBlock Text="{DynamicResource CustomAllowlistHint}"
@@ -140,8 +173,41 @@
                        Margin="8,0,0,0" />
           </StackPanel>
 
-          <ItemsControl ItemsSource="{Binding AllowedDomains}" Margin="0,8,0,0">
-            <ItemsControl.ItemTemplate>
+          <ListBox ItemsSource="{Binding AllowedDomains}"
+                   Margin="0,8,0,0"
+                   MaxHeight="240"
+                   Background="Transparent"
+                   BorderThickness="0"
+                   Padding="0"
+                   VirtualizingPanel.IsVirtualizing="True"
+                   VirtualizingPanel.VirtualizationMode="Recycling"
+                   VirtualizingPanel.ScrollUnit="Pixel"
+                   ScrollViewer.CanContentScroll="True"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <VirtualizingStackPanel />
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                      <ContentPresenter />
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
               <DataTemplate>
                 <Border Padding="8,4" Margin="0,0,0,4" CornerRadius="4"
                         Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
@@ -159,8 +225,8 @@
                   </Grid>
                 </Border>
               </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+            </ListBox.ItemTemplate>
+          </ListBox>
         </StackPanel>
       </ui:Card>
 

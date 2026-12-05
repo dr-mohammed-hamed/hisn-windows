@@ -90,6 +90,9 @@
   <sys:String x:Key="AppsWarnDialogConfirm">نعم، أغلق النت</sys:String>
   <sys:String x:Key="AppsWarnDialogCancel">إلغاء</sys:String>
   <sys:String x:Key="AppsEmptyState">لا توجد تطبيقات مطابقة للبحث أو التصفية.</sys:String>
+  <sys:String x:Key="AppsLoadingMessage">جاري فحص التطبيقات المثبتة...</sys:String>
+  <sys:String x:Key="AppsRefreshingMessage">جاري تحديث قائمة التطبيقات...</sys:String>
+  <sys:String x:Key="AppsBtnRetry">إعادة المحاولة</sys:String>
   <sys:String x:Key="AppsInspectFailed">تعذر فحص ملف التطبيق.</sys:String>
   <sys:String x:Key="AppsSaveSuccess">تم تحديث قواعد جدار التطبيقات.</sys:String>
 

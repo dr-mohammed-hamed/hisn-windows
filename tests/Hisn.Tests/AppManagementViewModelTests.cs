@@ -277,8 +277,10 @@ public sealed class AppManagementViewModelTests
     private sealed class FakeAppIpcClient(IReadOnlyList<ManagedAppItemDto> initialApps) : IIpcClient
     {
         public List<DevicePolicyBundle> UpdatedPolicies { get; } = [];
+        public List<bool> GetManagedAppsForceRefreshCalls { get; } = [];
         public ManagedAppItemDto? InspectedApp { get; init; }
         public bool ReturnNullSnapshot { get; init; }
+        public bool ReturnNullManagedApps { get; set; }
         public bool FailPolicyUpdate { get; init; }
         public bool RequireTokenOnWeakening { get; init; }
         public GuardianStatusDto? GuardianStatus { get; init; }
@@ -345,7 +347,17 @@ public sealed class AppManagementViewModelTests
             Task.FromResult(new DiagnosticsExportResultDto(false, null, "NotImplemented"));
 
         public Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<GetManagedAppsResponseDto?>(new GetManagedAppsResponseDto(false, initialApps));
+            GetManagedAppsAsync(forceRefresh: false, cancellationToken);
+
+        public Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(
+            bool forceRefresh,
+            CancellationToken cancellationToken = default)
+        {
+            GetManagedAppsForceRefreshCalls.Add(forceRefresh);
+            return Task.FromResult<GetManagedAppsResponseDto?>(ReturnNullManagedApps
+                ? null
+                : new GetManagedAppsResponseDto(false, initialApps));
+        }
 
         public Task<InspectAppFileResponseDto> InspectAppFileAsync(
             string filePath,
@@ -453,5 +465,56 @@ public sealed class AppManagementViewModelTests
 
         var updated = Assert.Single(ipcClient.UpdatedPolicies);
         Assert.True(updated.AppFirewall?.RequireGuardianForWeakening);
+    }
+
+    [Fact]
+    public async Task LoadAppsAsync_WhenServiceOfflineOnInitialLoad_SetsLoadErrorAndRetryReloadsApps()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(@"C:\Apps\Tool.exe", "Tool", AppTrustTier.UserManaged, IsAllowed: true, IsRunning: false, AppSignatureStatus.Unsigned, null, null)
+        ])
+        {
+            ReturnNullManagedApps = true
+        };
+        var localization = new LocalizationService();
+        var viewModel = new AppManagementViewModel(ipcClient, localization);
+
+        await viewModel.LoadAppsAsync();
+
+        Assert.True(viewModel.HasLoadError);
+        Assert.False(viewModel.HasNoFilteredApps);
+        Assert.False(viewModel.IsInitialLoading);
+        Assert.Single(ipcClient.GetManagedAppsForceRefreshCalls);
+
+        ipcClient.ReturnNullManagedApps = false;
+        await viewModel.RetryLoadCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.HasLoadError);
+        Assert.False(viewModel.HasNoFilteredApps);
+        Assert.False(viewModel.IsInitialLoading);
+        Assert.Equal([false, false], ipcClient.GetManagedAppsForceRefreshCalls);
+        Assert.Single(viewModel.FilteredApps);
+    }
+
+    [Fact]
+    public async Task RefreshAppsCommand_WhenAppsAlreadyLoaded_ForcesRefreshAndKeepsHasNoFilteredAppsFalse()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(@"C:\Apps\Tool.exe", "Tool", AppTrustTier.UserManaged, IsAllowed: true, IsRunning: false, AppSignatureStatus.Unsigned, null, null)
+        ]);
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        await viewModel.LoadAppsAsync();
+        Assert.Single(viewModel.FilteredApps);
+        Assert.False(viewModel.HasNoFilteredApps);
+
+        await viewModel.RefreshAppsCommand.ExecuteAsync(null);
+
+        Assert.Equal([false, true], ipcClient.GetManagedAppsForceRefreshCalls);
+        Assert.False(viewModel.HasNoFilteredApps);
+        Assert.False(viewModel.IsRefreshing);
+        Assert.Single(viewModel.FilteredApps);
     }
 }
