@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using Hisn.Core.Models;
 using Hisn.Ipc.Contracts;
@@ -34,6 +35,36 @@ public sealed class UiDesignSystemTests
         var appConv = new BoolToAppearanceConverter();
         Assert.Equal(ControlAppearance.Primary, appConv.Convert(true, typeof(ControlAppearance), null, CultureInfo.InvariantCulture));
         Assert.Equal(ControlAppearance.Secondary, appConv.Convert(false, typeof(ControlAppearance), null, CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void ThemeService_PersistsAndReloadsPreference_AcrossInstances()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "HisnThemeTest_" + Guid.NewGuid().ToString("N"));
+        var themeFile = Path.Combine(tempDir, "ui-theme.txt");
+        try
+        {
+            var initial = new ThemeService(themeFile);
+            Assert.Equal(AppThemePreference.System, initial.CurrentTheme);
+
+            initial.ApplyTheme(AppThemePreference.Dark);
+            Assert.Equal(AppThemePreference.Dark, initial.CurrentTheme);
+            Assert.True(File.Exists(themeFile));
+
+            var reloaded = new ThemeService(themeFile);
+            Assert.Equal(AppThemePreference.Dark, reloaded.CurrentTheme);
+
+            File.WriteAllText(themeFile, "InvalidThemeValue");
+            var fallback = new ThemeService(themeFile);
+            Assert.Equal(AppThemePreference.System, fallback.CurrentTheme);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 
     [Fact]

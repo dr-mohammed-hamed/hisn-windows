@@ -110,21 +110,33 @@
                       Orientation="Horizontal"
                       Margin="12,0,0,0"
                       VerticalAlignment="Center">
-            <ui:Button Content="{DynamicResource AppsFilterAll}"
-                       Command="{Binding SetFilterCommand}"
+            <ui:Button Command="{Binding SetFilterCommand}"
                        CommandParameter="All"
                        Appearance="{Binding IsFilterAll, Converter={StaticResource BoolToAppearance}}"
-                       Margin="0,0,6,0" />
-            <ui:Button Content="{DynamicResource AppsFilterAllowed}"
-                       Command="{Binding SetFilterCommand}"
+                       Margin="0,0,6,0">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{DynamicResource AppsFilterAll}" />
+                <TextBlock Text="{Binding TotalAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+              </StackPanel>
+            </ui:Button>
+            <ui:Button Command="{Binding SetFilterCommand}"
                        CommandParameter="Allowed"
                        Appearance="{Binding IsFilterAllowed, Converter={StaticResource BoolToAppearance}}"
-                       Margin="0,0,6,0" />
-            <ui:Button Content="{DynamicResource AppsFilterBlocked}"
-                       Command="{Binding SetFilterCommand}"
+                       Margin="0,0,6,0">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{DynamicResource AppsFilterAllowed}" />
+                <TextBlock Text="{Binding AllowedAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+              </StackPanel>
+            </ui:Button>
+            <ui:Button Command="{Binding SetFilterCommand}"
                        CommandParameter="Blocked"
                        Appearance="{Binding IsFilterBlocked, Converter={StaticResource BoolToAppearance}}"
-                       Margin="0,0,6,0" />
+                       Margin="0,0,6,0">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{DynamicResource AppsFilterBlocked}" />
+                <TextBlock Text="{Binding BlockedAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+              </StackPanel>
+            </ui:Button>
             <ui:Button Content="{DynamicResource AppsFilterSystem}"
                        Command="{Binding SetFilterCommand}"
                        CommandParameter="System"

@@ -96,6 +96,7 @@ public partial class App : Application, IDisposable
         _activationEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEventName);
 
         _host.Start();
+        _host.Services.GetRequiredService<Hisn.UI.Services.ThemeService>().Initialize();
 
         var startMinimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
         var mainWindow = _host.Services.GetRequiredService<MainWindow>();
