@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Hisn.Core.Models;
@@ -13,15 +14,22 @@ namespace Hisn.UI.ViewModels;
 public sealed partial class AppRowViewModel : ObservableObject
 {
     private readonly LocalizationService _localizationService;
+    private int _iconLoadRequested;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusBadgeText))]
     [NotifyPropertyChangedFor(nameof(StatusTone))]
     private bool _isAllowed;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAppIcon))]
+    private ImageSource? _appIcon;
+
     public string NormalizedPath { get; }
     public string DisplayName { get; }
     public AppTrustTier TrustTier { get; }
+    public AppCategory Category { get; }
+    public string? IconCachePath { get; }
     public bool IsRunning { get; }
     public AppSignatureStatus SignatureStatus { get; }
     public string? PublisherName { get; }
@@ -29,10 +37,12 @@ public sealed partial class AppRowViewModel : ObservableObject
     public string? PinnedPublisher { get; set; }
     public bool IsManuallyAdded { get; set; }
 
+    public bool HasAppIcon => AppIcon is not null;
     public bool IsImmutable => TrustTier == AppTrustTier.ImmutableLifeline;
     public bool IsToggleEnabled => !IsImmutable;
     public bool IsDefaultWarning => TrustTier == AppTrustTier.DefaultAllowedWithWarning;
     public bool HasTrustBadge => TrustTier != AppTrustTier.UserManaged;
+    public bool HasCategoryBadge => Category != AppCategory.DesktopApp;
     public bool IsSigned => SignatureStatus == AppSignatureStatus.ValidSigned && !string.IsNullOrWhiteSpace(PublisherName);
 
     public string StatusBadgeText => IsAllowed
@@ -43,7 +53,12 @@ public sealed partial class AppRowViewModel : ObservableObject
     {
         AppTrustTier.ImmutableLifeline => SymbolRegular.ShieldLock24,
         AppTrustTier.DefaultAllowedWithWarning => SymbolRegular.Warning24,
-        _ => SymbolRegular.Apps24
+        _ => Category switch
+        {
+            AppCategory.BackgroundOrCli => SymbolRegular.WindowConsole20,
+            AppCategory.SystemComponent => SymbolRegular.Settings24,
+            _ => SymbolRegular.Apps24
+        }
     };
 
     public string StatusTone => IsAllowed ? "Success" : "Error";
@@ -54,6 +69,13 @@ public sealed partial class AppRowViewModel : ObservableObject
     {
         AppTrustTier.ImmutableLifeline => _localizationService.GetString("AppsBadgeImmutable"),
         AppTrustTier.DefaultAllowedWithWarning => _localizationService.GetString("AppsBadgeDefaultWarning"),
+        _ => string.Empty
+    };
+
+    public string CategoryBadgeText => Category switch
+    {
+        AppCategory.BackgroundOrCli => _localizationService.GetString("AppsBadgeCategoryBackground"),
+        AppCategory.SystemComponent => _localizationService.GetString("AppsBadgeCategorySystem"),
         _ => string.Empty
     };
 
@@ -76,6 +98,8 @@ public sealed partial class AppRowViewModel : ObservableObject
         NormalizedPath = dto.NormalizedPath;
         DisplayName = dto.DisplayName;
         TrustTier = dto.TrustTier;
+        Category = dto.Category;
+        IconCachePath = dto.IconCachePath;
         _isAllowed = dto.IsAllowed;
         IsRunning = dto.IsRunning;
         SignatureStatus = dto.SignatureStatus;
@@ -85,16 +109,25 @@ public sealed partial class AppRowViewModel : ObservableObject
         IsManuallyAdded = isManuallyAdded;
     }
 
+    public bool TryMarkIconLoadRequested() =>
+        Interlocked.CompareExchange(ref _iconLoadRequested, 1, 0) == 0;
+
+    public void ResetIconLoadRequested() =>
+        Interlocked.Exchange(ref _iconLoadRequested, 0);
+
     public void RefreshLocalizedText()
     {
         OnPropertyChanged(nameof(StatusBadgeText));
         OnPropertyChanged(nameof(TrustBadgeText));
+        OnPropertyChanged(nameof(CategoryBadgeText));
         OnPropertyChanged(nameof(SignatureBadgeText));
     }
 }
 
 public sealed partial class AppManagementViewModel : ObservableObject, IDisposable
 {
+    public const string FilterApps = "Apps";
+    public const string FilterBackground = "Background";
     public const string FilterAll = "All";
     public const string FilterAllowed = "Allowed";
     public const string FilterBlocked = "Blocked";
@@ -104,6 +137,7 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
 
     private readonly IIpcClient _ipcClient;
     private readonly LocalizationService _localizationService;
+    private readonly AppIconLoaderService? _iconLoader;
     private readonly SemaphoreSlim _operationLock = new(1, 1);
     private readonly List<AppRowViewModel> _allApps = [];
     private DevicePolicyBundle? _loadedPolicy;
@@ -131,14 +165,17 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     public event EventHandler? PinInputCleared;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCrossCategorySearchActive))]
     private string _searchQuery = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFilterApps))]
+    [NotifyPropertyChangedFor(nameof(IsFilterBackground))]
     [NotifyPropertyChangedFor(nameof(IsFilterAll))]
     [NotifyPropertyChangedFor(nameof(IsFilterAllowed))]
     [NotifyPropertyChangedFor(nameof(IsFilterBlocked))]
     [NotifyPropertyChangedFor(nameof(IsFilterSystem))]
-    private string _selectedFilter = FilterAll;
+    private string _selectedFilter = FilterApps;
 
     [ObservableProperty]
     private bool _isLoading;
@@ -159,6 +196,15 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     private bool _hasNoFilteredApps;
 
     [ObservableProperty]
+    private int _desktopAppsCount;
+
+    [ObservableProperty]
+    private int _backgroundAppsCount;
+
+    [ObservableProperty]
+    private int _systemAppsCount;
+
+    [ObservableProperty]
     private int _totalAppsCount;
 
     [ObservableProperty]
@@ -169,6 +215,9 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
 
     public RangeObservableCollection<AppRowViewModel> FilteredApps { get; } = [];
 
+    public bool IsCrossCategorySearchActive => !string.IsNullOrWhiteSpace(SearchQuery);
+    public bool IsFilterApps => string.Equals(SelectedFilter, FilterApps, StringComparison.OrdinalIgnoreCase);
+    public bool IsFilterBackground => string.Equals(SelectedFilter, FilterBackground, StringComparison.OrdinalIgnoreCase);
     public bool IsFilterAll => string.Equals(SelectedFilter, FilterAll, StringComparison.OrdinalIgnoreCase);
     public bool IsFilterAllowed => string.Equals(SelectedFilter, FilterAllowed, StringComparison.OrdinalIgnoreCase);
     public bool IsFilterBlocked => string.Equals(SelectedFilter, FilterBlocked, StringComparison.OrdinalIgnoreCase);
@@ -180,10 +229,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     /// </summary>
     public Func<string, string, Task<bool>>? ConfirmWarningAsync { get; set; }
 
-    public AppManagementViewModel(IIpcClient ipcClient, LocalizationService localizationService)
+    public AppManagementViewModel(
+        IIpcClient ipcClient,
+        LocalizationService localizationService,
+        AppIconLoaderService? iconLoader = null)
     {
         _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
         _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+        _iconLoader = iconLoader;
         _localizationService.LanguageChanged += (_, _) =>
         {
             foreach (var app in _allApps)
@@ -193,6 +246,46 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         };
     }
 
+    public async Task EnsureRowIconLoadedAsync(AppRowViewModel? row, CancellationToken cancellationToken = default)
+    {
+        if (row is null || _iconLoader is null || row.HasAppIcon || !row.TryMarkIconLoadRequested())
+        {
+            return;
+        }
+
+        if (_iconLoader.TryGetCached(row.NormalizedPath, out var cached))
+        {
+            row.AppIcon = cached;
+            return;
+        }
+
+        try
+        {
+            var loaded = await _iconLoader
+                .GetIconAsync(row.NormalizedPath, row.IconCachePath, cancellationToken)
+                .ConfigureAwait(true);
+
+            if (loaded is not null)
+            {
+                row.AppIcon = loaded;
+            }
+            else
+            {
+                row.ResetIconLoadRequested();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            row.ResetIconLoadRequested();
+            throw;
+        }
+        catch
+        {
+            row.ResetIconLoadRequested();
+            throw;
+        }
+    }
+
     partial void OnSearchQueryChanged(string value) => ApplyFilter();
 
     partial void OnSelectedFilterChanged(string value) => ApplyFilter();
@@ -200,7 +293,7 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private void SetFilter(string? filter)
     {
-        SelectedFilter = string.IsNullOrWhiteSpace(filter) ? FilterAll : filter;
+        SelectedFilter = string.IsNullOrWhiteSpace(filter) ? FilterApps : filter;
     }
 
     public Task LoadAppsIfStaleAsync(CancellationToken cancellationToken = default)
@@ -230,24 +323,23 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     private async Task LoadAppsCoreAsync(bool forceRefresh, CancellationToken cancellationToken)
     {
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
-        IsLoading = true;
-        HasLoadError = false;
-        StatusMessage = string.Empty;
-
-        if (_allApps.Count == 0)
-        {
-            IsInitialLoading = true;
-            IsRefreshing = false;
-            HasNoFilteredApps = false;
-        }
-        else
-        {
-            IsInitialLoading = false;
-            IsRefreshing = true;
-        }
-
         try
         {
+            IsLoading = true;
+            HasLoadError = false;
+            StatusMessage = string.Empty;
+
+            if (_allApps.Count == 0)
+            {
+                IsInitialLoading = true;
+                IsRefreshing = false;
+                HasNoFilteredApps = false;
+            }
+            else
+            {
+                IsInitialLoading = false;
+                IsRefreshing = true;
+            }
             var snapshotTask = _ipcClient.GetProtectionSnapshotAsync(cancellationToken);
             var appsTask = _ipcClient.GetManagedAppsAsync(forceRefresh, cancellationToken);
 
@@ -741,19 +833,27 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         var query = SearchQuery?.Trim() ?? string.Empty;
         IEnumerable<AppRowViewModel> items = _allApps;
 
-        items = SelectedFilter switch
-        {
-            FilterAllowed => items.Where(static a => a.IsAllowed),
-            FilterBlocked => items.Where(static a => !a.IsAllowed),
-            FilterSystem => items.Where(static a => a.TrustTier is AppTrustTier.ImmutableLifeline or AppTrustTier.DefaultAllowedWithWarning),
-            _ => items
-        };
-
         if (!string.IsNullOrWhiteSpace(query))
         {
             items = items.Where(a =>
                 a.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                a.NormalizedPath.Contains(query, StringComparison.OrdinalIgnoreCase));
+                a.NormalizedPath.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(a.PublisherName) &&
+                 a.PublisherName.Contains(query, StringComparison.OrdinalIgnoreCase)));
+        }
+        else
+        {
+            items = SelectedFilter switch
+            {
+                FilterApps => items.Where(static a => a.Category == AppCategory.DesktopApp || a.IsManuallyAdded),
+                FilterBackground => items.Where(static a => a.Category == AppCategory.BackgroundOrCli),
+                FilterSystem => items.Where(static a =>
+                    a.Category == AppCategory.SystemComponent ||
+                    a.TrustTier is AppTrustTier.ImmutableLifeline or AppTrustTier.DefaultAllowedWithWarning),
+                FilterAllowed => items.Where(static a => a.IsAllowed),
+                FilterBlocked => items.Where(static a => !a.IsAllowed),
+                _ => items
+            };
         }
 
         FilteredApps.ReplaceAll(items.ToList());
@@ -764,6 +864,11 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
 
     private void UpdateSummaryCounts()
     {
+        DesktopAppsCount = _allApps.Count(static a => a.Category == AppCategory.DesktopApp || a.IsManuallyAdded);
+        BackgroundAppsCount = _allApps.Count(static a => a.Category == AppCategory.BackgroundOrCli);
+        SystemAppsCount = _allApps.Count(static a =>
+            a.Category == AppCategory.SystemComponent ||
+            a.TrustTier is AppTrustTier.ImmutableLifeline or AppTrustTier.DefaultAllowedWithWarning);
         TotalAppsCount = _allApps.Count;
         AllowedAppsCount = _allApps.Count(static a => a.IsAllowed);
         BlockedAppsCount = _allApps.Count(static a => !a.IsAllowed);

@@ -14,12 +14,16 @@
     <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
   </Style>
 
-  <Style x:Key="HisnCardRowStyle" TargetType="ui:CardControl">
+  <Style x:Key="HisnCardRowStyle"
+         TargetType="ui:CardControl"
+         BasedOn="{StaticResource {x:Type ui:CardControl}}">
     <Setter Property="Margin" Value="0,0,0,6" />
     <Setter Property="Padding" Value="16,12" />
   </Style>
 
-  <Style x:Key="HisnCardExpanderStyle" TargetType="ui:CardExpander">
+  <Style x:Key="HisnCardExpanderStyle"
+         TargetType="ui:CardExpander"
+         BasedOn="{StaticResource {x:Type ui:CardExpander}}">
     <Setter Property="Margin" Value="0,0,0,8" />
     <Setter Property="ContentPadding" Value="16" />
   </Style>

@@ -9,6 +9,13 @@ public enum AppTrustTier
     UserManaged = 2
 }
 
+public enum AppCategory
+{
+    DesktopApp = 0,
+    BackgroundOrCli = 1,
+    SystemComponent = 2
+}
+
 public enum AppSignatureStatus
 {
     NotChecked = 0,

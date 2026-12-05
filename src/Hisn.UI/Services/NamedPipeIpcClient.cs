@@ -303,6 +303,34 @@ public sealed class NamedPipeIpcClient : IIpcClient
         }
     }
 
+    public async Task<GetAppIconResponseDto?> GetAppIconAsync(
+        string normalizedPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(normalizedPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var response = await SendRequestAsync<GetAppIconRequest, GetAppIconResponseDto>(
+                IpcConstants.CommandGetAppIcon,
+                new GetAppIconRequest(normalizedPath),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true } ? response.Data : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public async Task<UninstallStatusDto?> GetUninstallStatusAsync(CancellationToken cancellationToken = default)
     {
         try

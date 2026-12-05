@@ -8,7 +8,9 @@ public sealed record DiscoveredAppInfo(
     AppTrustTier TrustTier,
     bool IsRunning,
     AppSignatureInfo Signature,
-    string? WarningReasonKey);
+    string? WarningReasonKey,
+    AppCategory Category = AppCategory.DesktopApp,
+    string? IconCachePath = null);
 
 public interface ISafeInstalledAppsDiscoveryGateway
 {

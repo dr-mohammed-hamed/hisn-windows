@@ -29,6 +29,7 @@ public sealed class AppFirewallIpcTests : IAsyncLifetime, IDisposable
     private readonly UpstreamDnsForwarder _forwarder;
     private readonly LocalDnsProxyServer _dnsProxy;
     private readonly StubInstalledAppsDiscoveryGateway _appDiscoveryGateway;
+    private readonly StubAppIconExtractorGateway _appIconExtractor;
     private readonly NamedPipeServerHost _server;
     private readonly NamedPipeIpcClient _client;
 
@@ -64,6 +65,7 @@ public sealed class AppFirewallIpcTests : IAsyncLifetime, IDisposable
         _forwarder = new UpstreamDnsForwarder(NullLogger<UpstreamDnsForwarder>.Instance);
         _dnsProxy = new LocalDnsProxyServer(_forwarder, NullLogger<LocalDnsProxyServer>.Instance, listenPort: 0);
         _appDiscoveryGateway = new StubInstalledAppsDiscoveryGateway();
+        _appIconExtractor = new StubAppIconExtractorGateway();
 
         _server = new NamedPipeServerHost(
             _engine,
@@ -75,7 +77,8 @@ public sealed class AppFirewallIpcTests : IAsyncLifetime, IDisposable
             _dnsProxy,
             _guardianLockService,
             diagnosticsExporter: null,
-            _appDiscoveryGateway);
+            _appDiscoveryGateway,
+            appIconExtractor: _appIconExtractor);
 
         _client = new NamedPipeIpcClient(_pipeName);
     }
@@ -237,5 +240,62 @@ public sealed class AppFirewallIpcTests : IAsyncLifetime, IDisposable
         Assert.False(emptyResult.Success);
         Assert.Null(emptyResult.App);
         Assert.False(string.IsNullOrWhiteSpace(emptyResult.ErrorMessage));
+    }
+
+    [Fact]
+    public async Task GetManagedApps_PropagatesCategoryAndCachedIconPath()
+    {
+        var nodePath = Path.Combine(_tempDir, "node.exe");
+        var iconPath = Path.Combine(_tempDir, "node.png");
+        await File.WriteAllBytesAsync(nodePath, [0x4D, 0x5A]);
+        await File.WriteAllBytesAsync(iconPath, [0x89, 0x50, 0x4E, 0x47]);
+
+        _appDiscoveryGateway.SetApps([
+            new DiscoveredAppInfo(
+                nodePath,
+                "Node.js",
+                AppTrustTier.UserManaged,
+                IsRunning: true,
+                new AppSignatureInfo(AppSignatureStatus.ValidSigned, "OpenJS", null, null),
+                WarningReasonKey: null,
+                Category: AppCategory.BackgroundOrCli)
+        ]);
+        _appIconExtractor.SetIconPath(nodePath, iconPath);
+
+        var response = await _client.GetManagedAppsAsync();
+        Assert.NotNull(response);
+        var item = Assert.Single(response.Apps);
+        Assert.Equal(AppCategory.BackgroundOrCli, item.Category);
+        Assert.Equal(iconPath, item.IconCachePath);
+    }
+
+    [Fact]
+    public async Task GetAppIcon_ReturnsCachedPathForValidExe_AndRejectsUncPaths()
+    {
+        var appPath = Path.Combine(_tempDir, "app.exe");
+        var iconPath = Path.Combine(_tempDir, "app.png");
+        await File.WriteAllBytesAsync(appPath, [0x4D, 0x5A]);
+        await File.WriteAllBytesAsync(iconPath, [0x89, 0x50, 0x4E, 0x47]);
+        _appIconExtractor.SetIconPath(appPath, iconPath);
+
+        var validResponse = await _client.GetAppIconAsync(appPath);
+        Assert.NotNull(validResponse);
+        Assert.True(validResponse.Success);
+        Assert.Equal(iconPath, validResponse.IconCachePath);
+
+        var uncResponse = await _client.GetAppIconAsync(@"\\evil-server\share\app.exe");
+        Assert.NotNull(uncResponse);
+        Assert.False(uncResponse.Success);
+        Assert.Null(uncResponse.IconCachePath);
+
+        var relativeResponse = await _client.GetAppIconAsync("cmd.exe");
+        Assert.NotNull(relativeResponse);
+        Assert.False(relativeResponse.Success);
+        Assert.Null(relativeResponse.IconCachePath);
+
+        var adsResponse = await _client.GetAppIconAsync($"{appPath}:stream.exe");
+        Assert.NotNull(adsResponse);
+        Assert.False(adsResponse.Success);
+        Assert.Null(adsResponse.IconCachePath);
     }
 }

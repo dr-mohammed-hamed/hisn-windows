@@ -73,10 +73,15 @@
   <sys:String x:Key="AppsMasterBlockToggleTitle">Block internet for any new app</sys:String>
   <sys:String x:Key="AppsMasterBlockToggleSubtitle">When enabled, any newly installed browser or app is automatically blocked from the internet until explicitly allowed.</sys:String>
   <sys:String x:Key="AppsSearchPlaceholder">Search by app name or path...</sys:String>
+  <sys:String x:Key="AppsFilterApps">Apps</sys:String>
+  <sys:String x:Key="AppsFilterBackground">Background &amp; CLI</sys:String>
   <sys:String x:Key="AppsFilterAll">All</sys:String>
   <sys:String x:Key="AppsFilterAllowed">Allowed</sys:String>
   <sys:String x:Key="AppsFilterBlocked">Blocked</sys:String>
   <sys:String x:Key="AppsFilterSystem">System</sys:String>
+  <sys:String x:Key="AppsBadgeCategoryBackground">Background / CLI</sys:String>
+  <sys:String x:Key="AppsBadgeCategorySystem">System</sys:String>
+  <sys:String x:Key="AppsSearchAcrossAllHint">Searching across all categories (including background and system processes).</sys:String>
   <sys:String x:Key="AppsBtnAddExe">Add App (.exe)</sys:String>
   <sys:String x:Key="AppsBtnRefresh">Refresh</sys:String>
   <sys:String x:Key="AppsStatusAllowed">Internet Allowed</sys:String>

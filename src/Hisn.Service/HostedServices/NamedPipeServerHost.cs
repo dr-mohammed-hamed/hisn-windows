@@ -35,6 +35,7 @@ public sealed class NamedPipeServerHost : BackgroundService
     private readonly IWindowsTeardownManager? _teardownManager;
     private readonly WatchdogPeerMonitorService? _watchdogPeerMonitor;
     private readonly SelfUpdateOrchestrator? _updateOrchestrator;
+    private readonly ISafeAppIconExtractorGateway? _appIconExtractor;
     private readonly ILogger<NamedPipeServerHost> _logger;
     private readonly string _pipeName;
     private readonly SemaphoreSlim _clientConcurrencyGate = new(32, 32);
@@ -54,8 +55,9 @@ public sealed class NamedPipeServerHost : BackgroundService
         ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null,
         IWindowsTeardownManager? teardownManager = null,
         WatchdogPeerMonitorService? watchdogPeerMonitor = null,
-        SelfUpdateOrchestrator? updateOrchestrator = null)
-        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway, teardownManager, watchdogPeerMonitor, updateOrchestrator)
+        SelfUpdateOrchestrator? updateOrchestrator = null,
+        ISafeAppIconExtractorGateway? appIconExtractor = null)
+        : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway, teardownManager, watchdogPeerMonitor, updateOrchestrator, appIconExtractor)
     {
     }
 
@@ -82,7 +84,8 @@ public sealed class NamedPipeServerHost : BackgroundService
         ISafeInstalledAppsDiscoveryGateway? appDiscoveryGateway = null,
         IWindowsTeardownManager? teardownManager = null,
         WatchdogPeerMonitorService? watchdogPeerMonitor = null,
-        SelfUpdateOrchestrator? updateOrchestrator = null)
+        SelfUpdateOrchestrator? updateOrchestrator = null,
+        ISafeAppIconExtractorGateway? appIconExtractor = null)
     {
         _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
         _policyRepository = policyRepository ?? throw new ArgumentNullException(nameof(policyRepository));
@@ -97,6 +100,7 @@ public sealed class NamedPipeServerHost : BackgroundService
         _teardownManager = teardownManager;
         _watchdogPeerMonitor = watchdogPeerMonitor;
         _updateOrchestrator = updateOrchestrator;
+        _appIconExtractor = appIconExtractor;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -584,7 +588,9 @@ public sealed class NamedPipeServerHost : BackgroundService
                             IsRunning: false,
                             SignatureStatus: AppSignatureStatus.NotChecked,
                             PublisherName: rule.PinnedPublisher,
-                            WarningReasonKey: null));
+                            WarningReasonKey: null,
+                            Category: tier == AppTrustTier.DefaultAllowedWithWarning ? AppCategory.SystemComponent : AppCategory.DesktopApp,
+                            IconCachePath: _appIconExtractor?.TryGetCachedIconPath(rule.NormalizedPath)));
                     }
                 }
 
@@ -610,28 +616,10 @@ public sealed class NamedPipeServerHost : BackgroundService
                         JsonOptions);
                 }
 
-                if (string.IsNullOrWhiteSpace(req.FilePath))
+                if (!TryValidateLocalExecutablePath(req.FilePath, out var normalizedPath, out var validationError))
                 {
                     return JsonSerializer.Serialize(
-                        IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(false, null, "File path must not be empty.")),
-                        JsonOptions);
-                }
-
-                var normalizedPath = Hisn.Platform.Windows.Data.AppFirewallDefaults.ExpandAndNormalizePath(req.FilePath);
-                if (string.IsNullOrWhiteSpace(normalizedPath) ||
-                    !Path.IsPathFullyQualified(normalizedPath) ||
-                    normalizedPath.StartsWith(@"\\", StringComparison.Ordinal) ||
-                    (Uri.TryCreate(normalizedPath, UriKind.Absolute, out var parsedUri) && parsedUri.IsUnc))
-                {
-                    return JsonSerializer.Serialize(
-                        IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(false, null, "Only local fully qualified .exe paths can be inspected.")),
-                        JsonOptions);
-                }
-
-                if (!normalizedPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                {
-                    return JsonSerializer.Serialize(
-                        IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(false, null, "Only .exe files can be inspected.")),
+                        IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(false, null, validationError)),
                         JsonOptions);
                 }
 
@@ -657,9 +645,43 @@ public sealed class NamedPipeServerHost : BackgroundService
                     rulesByPath.TryGetValue(normalizedPath, out matchingRule);
                 }
 
+                _appIconExtractor?.GetOrExtractIconPath(inspected.NormalizedPath);
                 var item = MapToManagedAppItem(inspected, matchingRule, config.BlockNewAppsByDefault);
                 return JsonSerializer.Serialize(
                     IpcResponse.Ok(envelope.CorrelationId, new InspectAppFileResponseDto(true, item, null)),
+                    JsonOptions);
+            }
+
+            case IpcConstants.CommandGetAppIcon:
+            {
+                if (_appIconExtractor is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(envelope.CorrelationId, new GetAppIconResponseDto(false, null, "Icon extractor is not configured.")),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<GetAppIconRequest>(JsonOptions);
+                if (req is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(envelope.CorrelationId, new GetAppIconResponseDto(false, null, "Invalid GetAppIconRequest payload.")),
+                        JsonOptions);
+                }
+
+                if (!TryValidateLocalExecutablePath(req.NormalizedPath, out var normalizedPath, out var validationError))
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Ok(envelope.CorrelationId, new GetAppIconResponseDto(false, null, validationError)),
+                        JsonOptions);
+                }
+
+                var iconPath = await Task.Run(
+                    () => _appIconExtractor.GetOrExtractIconPath(normalizedPath),
+                    cancellationToken).ConfigureAwait(false);
+
+                return JsonSerializer.Serialize(
+                    IpcResponse.Ok(envelope.CorrelationId, new GetAppIconResponseDto(iconPath is not null, iconPath)),
                     JsonOptions);
             }
 
@@ -757,12 +779,80 @@ public sealed class NamedPipeServerHost : BackgroundService
         return map;
     }
 
-    private static ManagedAppItemDto MapToManagedAppItem(
+    private static bool TryValidateLocalExecutablePath(
+        string? rawPath,
+        out string normalizedPath,
+        out string? errorMessage)
+    {
+        normalizedPath = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            errorMessage = "Executable path must not be empty.";
+            return false;
+        }
+
+        var expanded = Environment.ExpandEnvironmentVariables(rawPath.Trim());
+        if (string.IsNullOrWhiteSpace(expanded) ||
+            !Path.IsPathFullyQualified(expanded) ||
+            expanded.StartsWith(@"\\", StringComparison.Ordinal) ||
+            expanded.IndexOf(':', 2) >= 0)
+        {
+            errorMessage = "Only local fully qualified .exe paths are supported.";
+            return false;
+        }
+
+        normalizedPath = Hisn.Platform.Windows.Data.AppFirewallDefaults.ExpandAndNormalizePath(expanded);
+        if (string.IsNullOrWhiteSpace(normalizedPath) ||
+            !Path.IsPathFullyQualified(normalizedPath) ||
+            normalizedPath.StartsWith(@"\\", StringComparison.Ordinal) ||
+            (Uri.TryCreate(normalizedPath, UriKind.Absolute, out var parsedUri) && parsedUri.IsUnc))
+        {
+            normalizedPath = string.Empty;
+            errorMessage = "Only local fully qualified .exe paths are supported.";
+            return false;
+        }
+
+        var root = Path.GetPathRoot(normalizedPath);
+        if (!string.IsNullOrEmpty(root) &&
+            root.Length >= 2 &&
+            root[1] == ':')
+        {
+            try
+            {
+                if (new DriveInfo(root).DriveType == DriveType.Network)
+                {
+                    normalizedPath = string.Empty;
+                    errorMessage = "Network drive paths are not supported.";
+                    return false;
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException)
+            {
+                normalizedPath = string.Empty;
+                errorMessage = "Only local fully qualified .exe paths are supported.";
+                return false;
+            }
+        }
+
+        if (!normalizedPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            normalizedPath = string.Empty;
+            errorMessage = "Only .exe files are supported.";
+            return false;
+        }
+
+        errorMessage = null;
+        return true;
+    }
+
+    private ManagedAppItemDto MapToManagedAppItem(
         DiscoveredAppInfo app,
         AppNetworkRule? matchingRule,
         bool blockNewAppsByDefault)
     {
         var isAllowed = ComputeIsAllowed(app.TrustTier, matchingRule, blockNewAppsByDefault);
+        var iconCachePath = app.IconCachePath ?? _appIconExtractor?.TryGetCachedIconPath(app.NormalizedPath);
         return new ManagedAppItemDto(
             NormalizedPath: app.NormalizedPath,
             DisplayName: app.DisplayName,
@@ -771,7 +861,9 @@ public sealed class NamedPipeServerHost : BackgroundService
             IsRunning: app.IsRunning,
             SignatureStatus: app.Signature.Status,
             PublisherName: app.Signature.PublisherName,
-            WarningReasonKey: app.WarningReasonKey);
+            WarningReasonKey: app.WarningReasonKey,
+            Category: app.Category,
+            IconCachePath: iconCachePath);
     }
 
     private static bool ComputeIsAllowed(

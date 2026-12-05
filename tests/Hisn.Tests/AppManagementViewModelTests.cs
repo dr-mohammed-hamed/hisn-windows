@@ -22,11 +22,13 @@ public sealed class AppManagementViewModelTests
                 IsRunning: true,
                 SignatureStatus: AppSignatureStatus.ValidSigned,
                 PublisherName: "Microsoft Windows",
-                WarningReasonKey: "WarnSystem")
+                WarningReasonKey: "WarnSystem",
+                Category: AppCategory.SystemComponent)
         ]);
         var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService())
         {
-            ConfirmWarningAsync = (_, _) => Task.FromResult(false)
+            ConfirmWarningAsync = (_, _) => Task.FromResult(false),
+            SelectedFilter = AppManagementViewModel.FilterSystem
         };
 
         await viewModel.LoadAppsAsync();
@@ -51,11 +53,13 @@ public sealed class AppManagementViewModelTests
                 IsRunning: true,
                 SignatureStatus: AppSignatureStatus.ValidSigned,
                 PublisherName: "Microsoft Windows",
-                WarningReasonKey: "WarnSystem")
+                WarningReasonKey: "WarnSystem",
+                Category: AppCategory.SystemComponent)
         ]);
         var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService())
         {
-            ConfirmWarningAsync = (_, _) => Task.FromResult(true)
+            ConfirmWarningAsync = (_, _) => Task.FromResult(true),
+            SelectedFilter = AppManagementViewModel.FilterSystem
         };
 
         await viewModel.LoadAppsAsync();
@@ -114,7 +118,8 @@ public sealed class AppManagementViewModelTests
                 IsRunning: true,
                 SignatureStatus: AppSignatureStatus.ValidSigned,
                 PublisherName: "Hisn",
-                WarningReasonKey: null),
+                WarningReasonKey: null,
+                Category: AppCategory.SystemComponent),
             new ManagedAppItemDto(
                 @"C:\Program Files\Google\Chrome\Application\chrome.exe",
                 "Google Chrome",
@@ -123,7 +128,8 @@ public sealed class AppManagementViewModelTests
                 IsRunning: true,
                 SignatureStatus: AppSignatureStatus.ValidSigned,
                 PublisherName: "Google LLC",
-                WarningReasonKey: null),
+                WarningReasonKey: null,
+                Category: AppCategory.DesktopApp),
             new ManagedAppItemDto(
                 @"C:\Tools\curl.exe",
                 "cURL",
@@ -132,12 +138,19 @@ public sealed class AppManagementViewModelTests
                 IsRunning: false,
                 SignatureStatus: AppSignatureStatus.Unsigned,
                 PublisherName: null,
-                WarningReasonKey: null)
+                WarningReasonKey: null,
+                Category: AppCategory.BackgroundOrCli)
         ]);
         var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
 
         await viewModel.LoadAppsAsync();
-        Assert.Equal(3, viewModel.FilteredApps.Count);
+        Assert.Equal(AppManagementViewModel.FilterApps, viewModel.SelectedFilter);
+        var defaultApp = Assert.Single(viewModel.FilteredApps);
+        Assert.Equal("Google Chrome", defaultApp.DisplayName);
+
+        viewModel.SelectedFilter = AppManagementViewModel.FilterBackground;
+        var bgApp = Assert.Single(viewModel.FilteredApps);
+        Assert.Equal("cURL", bgApp.DisplayName);
 
         viewModel.SelectedFilter = AppManagementViewModel.FilterBlocked;
         Assert.Single(viewModel.FilteredApps);
@@ -151,14 +164,64 @@ public sealed class AppManagementViewModelTests
         Assert.Equal(2, viewModel.FilteredApps.Count);
 
         viewModel.SelectedFilter = AppManagementViewModel.FilterAll;
-        viewModel.SearchQuery = "chrome";
+        Assert.Equal(3, viewModel.FilteredApps.Count);
+
+        viewModel.SelectedFilter = AppManagementViewModel.FilterApps;
+        viewModel.SearchQuery = "curl";
         Assert.Single(viewModel.FilteredApps);
-        Assert.Equal("Google Chrome", viewModel.FilteredApps[0].DisplayName);
+        Assert.Equal("cURL", viewModel.FilteredApps[0].DisplayName);
 
         viewModel.BlockNewAppsByDefault = true;
         await viewModel.SaveBlockNewAppsCommand.ExecuteAsync(null);
         var policy = Assert.Single(ipcClient.UpdatedPolicies);
         Assert.True(policy.EffectiveAppFirewall.BlockNewAppsByDefault);
+    }
+
+    [Fact]
+    public async Task DefaultFilter_HidesBackgroundCliAndSystemApps_WhileSearchFindsThemAcrossAllCategories()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(@"C:\Windows\System32\svchost.exe", "Service Host", AppTrustTier.DefaultAllowedWithWarning, true, true, AppSignatureStatus.ValidSigned, "Microsoft", "WarnSvchost", AppCategory.SystemComponent),
+            new ManagedAppItemDto(@"C:\Program Files\nodejs\node.exe", "Node.js", AppTrustTier.UserManaged, true, true, AppSignatureStatus.ValidSigned, "OpenJS", null, AppCategory.BackgroundOrCli),
+            new ManagedAppItemDto(@"C:\Program Files\Mozilla Firefox\firefox.exe", "Firefox", AppTrustTier.UserManaged, true, true, AppSignatureStatus.ValidSigned, "Mozilla", null, AppCategory.DesktopApp)
+        ]);
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        await viewModel.LoadAppsAsync();
+        Assert.Single(viewModel.FilteredApps);
+        Assert.Equal("Firefox", viewModel.FilteredApps[0].DisplayName);
+        Assert.Equal(1, viewModel.DesktopAppsCount);
+        Assert.Equal(1, viewModel.BackgroundAppsCount);
+        Assert.Equal(1, viewModel.SystemAppsCount);
+
+        viewModel.SearchQuery = "node";
+        Assert.True(viewModel.IsCrossCategorySearchActive);
+        var foundNode = Assert.Single(viewModel.FilteredApps);
+        Assert.Equal("Node.js", foundNode.DisplayName);
+
+        viewModel.SearchQuery = "svchost";
+        var foundSvchost = Assert.Single(viewModel.FilteredApps);
+        Assert.Equal("Service Host", foundSvchost.DisplayName);
+    }
+
+    [Fact]
+    public async Task BlockedFilter_ShowsBlockedAppsAcrossAllCategories()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(@"C:\Program Files\Firefox\firefox.exe", "Firefox", AppTrustTier.UserManaged, false, false, AppSignatureStatus.ValidSigned, "Mozilla", null, AppCategory.DesktopApp),
+            new ManagedAppItemDto(@"C:\Tools\uvx.exe", "uvx", AppTrustTier.UserManaged, false, false, AppSignatureStatus.Unsigned, null, null, AppCategory.BackgroundOrCli),
+            new ManagedAppItemDto(@"C:\Program Files\Chrome\chrome.exe", "Chrome", AppTrustTier.UserManaged, true, true, AppSignatureStatus.ValidSigned, "Google", null, AppCategory.DesktopApp)
+        ]);
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        await viewModel.LoadAppsAsync();
+        viewModel.SelectedFilter = AppManagementViewModel.FilterBlocked;
+
+        Assert.Equal(2, viewModel.FilteredApps.Count);
+        Assert.Contains(viewModel.FilteredApps, a => a.DisplayName == "Firefox");
+        Assert.Contains(viewModel.FilteredApps, a => a.DisplayName == "uvx");
     }
 
     [Fact]

@@ -26,6 +26,38 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
 
     private void OnPinCleared(object? sender, EventArgs e) => GuardianPinBox.Password = string.Empty;
 
+    private async void OnAppRowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: AppRowViewModel row })
+        {
+            await LoadRowIconSafelyAsync(row);
+        }
+    }
+
+    private async void OnAppRowDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is AppRowViewModel row)
+        {
+            await LoadRowIconSafelyAsync(row);
+        }
+    }
+
+    private async Task LoadRowIconSafelyAsync(AppRowViewModel row)
+    {
+        try
+        {
+            await _viewModel.EnsureRowIconLoadedAsync(row, _lifetimeCts?.Token ?? CancellationToken.None);
+        }
+        catch (OperationCanceledException)
+        {
+            // Page unloaded
+        }
+        catch (Exception)
+        {
+            // Keep fallback SymbolIcon; never crash the WPF Dispatcher from async void
+        }
+    }
+
     private void OnGuardianPinChanged(object sender, RoutedEventArgs e)
     {
         if (sender is Wpf.Ui.Controls.PasswordBox box)

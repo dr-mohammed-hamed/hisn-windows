@@ -106,26 +106,17 @@
                       Icon="{ui:SymbolIcon Search24}"
                       MinWidth="240" />
 
-          <StackPanel Grid.Column="1"
-                      Orientation="Horizontal"
-                      Margin="12,0,0,0"
-                      VerticalAlignment="Center">
+          <WrapPanel Grid.Column="1"
+                     Orientation="Horizontal"
+                     Margin="12,0,0,0"
+                     VerticalAlignment="Center">
             <ui:Button Command="{Binding SetFilterCommand}"
-                       CommandParameter="All"
-                       Appearance="{Binding IsFilterAll, Converter={StaticResource BoolToAppearance}}"
+                       CommandParameter="Apps"
+                       Appearance="{Binding IsFilterApps, Converter={StaticResource BoolToAppearance}}"
                        Margin="0,0,6,0">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource AppsFilterAll}" />
-                <TextBlock Text="{Binding TotalAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
-              </StackPanel>
-            </ui:Button>
-            <ui:Button Command="{Binding SetFilterCommand}"
-                       CommandParameter="Allowed"
-                       Appearance="{Binding IsFilterAllowed, Converter={StaticResource BoolToAppearance}}"
-                       Margin="0,0,6,0">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource AppsFilterAllowed}" />
-                <TextBlock Text="{Binding AllowedAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+                <TextBlock Text="{DynamicResource AppsFilterApps}" />
+                <TextBlock Text="{Binding DesktopAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
               </StackPanel>
             </ui:Button>
             <ui:Button Command="{Binding SetFilterCommand}"
@@ -137,12 +128,40 @@
                 <TextBlock Text="{Binding BlockedAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
               </StackPanel>
             </ui:Button>
-            <ui:Button Content="{DynamicResource AppsFilterSystem}"
-                       Command="{Binding SetFilterCommand}"
+            <ui:Button Command="{Binding SetFilterCommand}"
+                       CommandParameter="Background"
+                       Appearance="{Binding IsFilterBackground, Converter={StaticResource BoolToAppearance}}"
+                       Margin="0,0,6,0">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{DynamicResource AppsFilterBackground}" />
+                <TextBlock Text="{Binding BackgroundAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+              </StackPanel>
+            </ui:Button>
+            <ui:Button Command="{Binding SetFilterCommand}"
                        CommandParameter="System"
-                       Appearance="{Binding IsFilterSystem, Converter={StaticResource BoolToAppearance}}" />
-          </StackPanel>
+                       Appearance="{Binding IsFilterSystem, Converter={StaticResource BoolToAppearance}}"
+                       Margin="0,0,6,0">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{DynamicResource AppsFilterSystem}" />
+                <TextBlock Text="{Binding SystemAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+              </StackPanel>
+            </ui:Button>
+            <ui:Button Command="{Binding SetFilterCommand}"
+                       CommandParameter="All"
+                       Appearance="{Binding IsFilterAll, Converter={StaticResource BoolToAppearance}}">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{DynamicResource AppsFilterAll}" />
+                <TextBlock Text="{Binding TotalAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+              </StackPanel>
+            </ui:Button>
+          </WrapPanel>
         </Grid>
+
+        <TextBlock Text="{DynamicResource AppsSearchAcrossAllHint}"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                   FontSize="12"
+                   Visibility="{Binding IsCrossCategorySearchActive, Converter={StaticResource BoolToVisibility}}"
+                   Margin="0,6,0,0" />
 
         <ui:InfoBar IsOpen="True"
                     IsClosable="False"
@@ -258,6 +277,8 @@
           <ListBox.ItemTemplate>
             <DataTemplate>
               <Border Style="{StaticResource HisnRowSurfaceBorderStyle}"
+                      Loaded="OnAppRowLoaded"
+                      DataContextChanged="OnAppRowDataContextChanged"
                       Margin="0,0,0,8">
                 <Grid>
                   <Grid.ColumnDefinitions>
@@ -274,14 +295,24 @@
                           Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                           Margin="0,0,12,0"
                           VerticalAlignment="Center">
-                    <ui:SymbolIcon Symbol="{Binding RowIcon}"
-                                   FontSize="18"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" />
+                    <Grid>
+                      <Image Source="{Binding AppIcon}"
+                             Width="24"
+                             Height="24"
+                             RenderOptions.BitmapScalingMode="HighQuality"
+                             Visibility="{Binding HasAppIcon, Converter={StaticResource BoolToVisibility}}"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Center" />
+                      <ui:SymbolIcon Symbol="{Binding RowIcon}"
+                                     FontSize="18"
+                                     Visibility="{Binding HasAppIcon, Converter={StaticResource InverseBoolToVisibility}}"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" />
+                    </Grid>
                   </Border>
 
                   <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <!-- Title + Trust Tier Badge -->
+                    <!-- Title + Trust Tier Badge + Category Badge -->
                     <StackPanel Orientation="Horizontal">
                       <ui:TextBlock Text="{Binding DisplayName}"
                                     FontTypography="BodyStrong"
@@ -292,11 +323,25 @@
                                                    Visibility="{Binding HasTrustBadge, Converter={StaticResource BoolToVisibility}}"
                                                    Margin="8,0,0,0"
                                                    VerticalAlignment="Center" />
+
+                      <Border CornerRadius="10"
+                              Padding="8,2"
+                              BorderThickness="1"
+                              BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                              Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                              Visibility="{Binding HasCategoryBadge, Converter={StaticResource BoolToVisibility}}"
+                              Margin="6,0,0,0"
+                              VerticalAlignment="Center">
+                        <ui:TextBlock Text="{Binding CategoryBadgeText}"
+                                      FontTypography="Caption"
+                                      Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                      </Border>
                     </StackPanel>
 
                     <!-- Normalized .exe Path (strictly LeftToRight) -->
                     <TextBlock FlowDirection="LeftToRight"
                                Text="{Binding NormalizedPath}"
+                               ToolTip="{Binding NormalizedPath}"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                FontSize="12"
                                TextTrimming="CharacterEllipsis"

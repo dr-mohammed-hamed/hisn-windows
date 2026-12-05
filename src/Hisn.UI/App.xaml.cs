@@ -32,6 +32,7 @@ public partial class App : Application, IDisposable
                 services.AddSingleton<LocalizationService>();
                 services.AddSingleton<Hisn.UI.Services.ThemeService>();
                 services.AddSingleton<IIpcClient, NamedPipeIpcClient>();
+                services.AddSingleton<AppIconLoaderService>();
 
                 // WPF-UI Navigation & Feedback Services
                 services.AddSingleton<INavigationViewPageProvider, DependencyInjectionNavigationViewPageProvider>();

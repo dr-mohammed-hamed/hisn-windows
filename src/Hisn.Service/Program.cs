@@ -80,6 +80,7 @@ public static class Program
                         services.AddSingleton<ISafeAppFirewallWfpGateway, StubAppFirewallWfpGateway>();
                         services.AddSingleton<ISafeAppSignatureVerifier, StubAppSignatureVerifier>();
                         services.AddSingleton<ISafeInstalledAppsDiscoveryGateway, StubInstalledAppsDiscoveryGateway>();
+                        services.AddSingleton<ISafeAppIconExtractorGateway, StubAppIconExtractorGateway>();
                         services.AddSingleton<ISafeUpdateApplierGateway, StubUpdateApplierGateway>();
                     }
                     else
@@ -96,6 +97,7 @@ public static class Program
                         services.AddSingleton<ISafeAppFirewallWfpGateway, WindowsAppFirewallWfpGateway>();
                         services.AddSingleton<ISafeAppSignatureVerifier, WindowsAppSignatureVerifier>();
                         services.AddSingleton<ISafeInstalledAppsDiscoveryGateway, WindowsInstalledAppsDiscoveryGateway>();
+                        services.AddSingleton<ISafeAppIconExtractorGateway, WindowsAppIconExtractorGateway>();
                         services.AddSingleton<ISafeUpdateApplierGateway, WindowsUpdateApplierGateway>();
                     }
 

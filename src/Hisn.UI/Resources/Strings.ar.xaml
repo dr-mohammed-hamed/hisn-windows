@@ -73,10 +73,15 @@
   <sys:String x:Key="AppsMasterBlockToggleTitle">حظر النت عن أي تطبيق جديد</sys:String>
   <sys:String x:Key="AppsMasterBlockToggleSubtitle">عند التفعيل، يُقطع الإنترنت تلقائياً عن أي متصفح أو تطبيق جديد يُثبّت حتى تسمح له صراحةً.</sys:String>
   <sys:String x:Key="AppsSearchPlaceholder">ابحث باسم التطبيق أو المسار...</sys:String>
+  <sys:String x:Key="AppsFilterApps">التطبيقات</sys:String>
+  <sys:String x:Key="AppsFilterBackground">الخلفية وCLI</sys:String>
   <sys:String x:Key="AppsFilterAll">الكل</sys:String>
   <sys:String x:Key="AppsFilterAllowed">مسموح</sys:String>
   <sys:String x:Key="AppsFilterBlocked">محظور</sys:String>
   <sys:String x:Key="AppsFilterSystem">النظام</sys:String>
+  <sys:String x:Key="AppsBadgeCategoryBackground">خلفية / CLI</sys:String>
+  <sys:String x:Key="AppsBadgeCategorySystem">نظام</sys:String>
+  <sys:String x:Key="AppsSearchAcrossAllHint">جاري البحث في جميع الفئات (بما في ذلك عمليات الخلفية والنظام).</sys:String>
   <sys:String x:Key="AppsBtnAddExe">إضافة تطبيق (.exe)</sys:String>
   <sys:String x:Key="AppsBtnRefresh">تحديث</sys:String>
   <sys:String x:Key="AppsStatusAllowed">النت مفتوح</sys:String>

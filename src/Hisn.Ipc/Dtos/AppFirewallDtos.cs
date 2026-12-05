@@ -13,7 +13,9 @@ public sealed record ManagedAppItemDto(
     bool IsRunning,
     AppSignatureStatus SignatureStatus,
     string? PublisherName,
-    string? WarningReasonKey);
+    string? WarningReasonKey,
+    AppCategory Category = AppCategory.DesktopApp,
+    string? IconCachePath = null);
 
 public sealed record GetManagedAppsResponseDto
 {
@@ -59,3 +61,10 @@ public sealed record InspectAppFileResponseDto(
     bool Success,
     ManagedAppItemDto? App,
     string? ErrorMessage);
+
+public sealed record GetAppIconRequest(string NormalizedPath);
+
+public sealed record GetAppIconResponseDto(
+    bool Success,
+    string? IconCachePath,
+    string? ErrorMessage = null);

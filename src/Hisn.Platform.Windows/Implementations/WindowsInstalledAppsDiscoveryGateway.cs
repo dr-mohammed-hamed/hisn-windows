@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Hisn.Core.Models;
 using Hisn.Platform.Windows.Data;
 using Hisn.Platform.Windows.Gateways;
+using Hisn.Platform.Windows.Helpers;
 using Microsoft.Win32;
 
 namespace Hisn.Platform.Windows.Implementations;
@@ -40,6 +41,10 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         (@"Microsoft\Edge\Application\msedge.exe", "Microsoft Edge"),
         (@"Programs\Microsoft VS Code\Code.exe", "Visual Studio Code")
     ];
+
+    private static readonly string SystemRootPrefix =
+        EnsureTrailingSeparator(AppFirewallDefaults.ExpandAndNormalizePath(
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows)));
 
     private readonly ISafeAppSignatureVerifier _signatureVerifier;
     private readonly CancellationTokenSource _disposeCts = new();
@@ -154,6 +159,16 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         var (trustTier, defaultDisplayName, warningReasonKey) = ResolveTrustTierAndMetadata(normalizedPath);
         var displayName = defaultDisplayName ?? ResolveExecutableDisplayName(normalizedPath);
         var signature = _signatureVerifier.VerifyExecutable(normalizedPath);
+        var subsystem = PeSubsystemDetector.Detect(normalizedPath);
+        var isManuallyAddedGui = trustTier == AppTrustTier.UserManaged
+            && subsystem == PeExecutableSubsystem.WindowsGui
+            && !IsUnderSystemRoot(normalizedPath);
+        var category = ClassifyExecutable(
+            normalizedPath,
+            trustTier,
+            isFromInstalledRegistryOrKnownBrowser: isManuallyAddedGui,
+            hasMainWindow: false,
+            subsystem);
 
         return new DiscoveredAppInfo(
             normalizedPath,
@@ -161,7 +176,8 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
             trustTier,
             IsRunning: false,
             signature,
-            warningReasonKey);
+            warningReasonKey,
+            category);
     }
 
     private List<DiscoveredAppInfo> DiscoverAppsInternal(CancellationToken cancellationToken)
@@ -224,23 +240,32 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         Parallel.ForEach(discovered.Values, parallelOptions, item =>
         {
             var signature = _signatureVerifier.VerifyExecutable(item.NormalizedPath);
+            var subsystem = PeSubsystemDetector.Detect(item.NormalizedPath);
+            var category = ClassifyExecutable(
+                item.NormalizedPath,
+                item.TrustTier,
+                item.IsInstalledApp,
+                item.HasMainWindow,
+                subsystem);
+
             parallelResults.Add(new DiscoveredAppInfo(
                 item.NormalizedPath,
                 item.DisplayName,
                 item.TrustTier,
                 item.IsRunning,
                 signature,
-                item.WarningReasonKey));
+                item.WarningReasonKey,
+                category));
         });
 
         var results = parallelResults.ToList();
 
         results.Sort(static (a, b) =>
         {
-            var tierComparison = a.TrustTier.CompareTo(b.TrustTier);
-            if (tierComparison != 0)
+            var categoryComparison = a.Category.CompareTo(b.Category);
+            if (categoryComparison != 0)
             {
-                return tierComparison;
+                return categoryComparison;
             }
 
             var runningComparison = b.IsRunning.CompareTo(a.IsRunning);
@@ -266,9 +291,11 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string? rawPath = null;
+                bool hasMainWindow = false;
                 try
                 {
                     rawPath = process.MainModule?.FileName;
+                    hasMainWindow = process.MainWindowHandle != IntPtr.Zero;
                 }
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
                 {
@@ -294,7 +321,9 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
                     displayName,
                     AppTrustTier.UserManaged,
                     isRunning: true,
-                    warningReasonKey: null);
+                    warningReasonKey: null,
+                    isInstalledApp: false,
+                    hasMainWindow: hasMainWindow);
             }
         }
         finally
@@ -325,7 +354,7 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using var appKey = SafeOpenSubKey(uninstallKey, appKeyName);
-                if (appKey is null)
+                if (appKey is null || IsHiddenSystemUninstallEntry(appKey))
                 {
                     continue;
                 }
@@ -352,7 +381,8 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
                     resolvedName,
                     AppTrustTier.UserManaged,
                     isRunning: false,
-                    warningReasonKey: null);
+                    warningReasonKey: null,
+                    isInstalledApp: true);
             }
         }
     }
@@ -476,7 +506,8 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
                 displayName,
                 AppTrustTier.UserManaged,
                 isRunning: false,
-                warningReasonKey: null);
+                warningReasonKey: null,
+                isInstalledApp: true);
         }
 
         foreach (var localAppData in ResolveUserLocalAppDataPaths())
@@ -498,7 +529,8 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
                     displayName,
                     AppTrustTier.UserManaged,
                     isRunning: false,
-                    warningReasonKey: null);
+                    warningReasonKey: null,
+                    isInstalledApp: true);
             }
         }
     }
@@ -634,13 +666,79 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         return string.IsNullOrWhiteSpace(fileName) ? normalizedPath : fileName;
     }
 
+    private static string EnsureTrailingSeparator(string path) =>
+        string.IsNullOrEmpty(path) || path.EndsWith(Path.DirectorySeparatorChar)
+            ? path
+            : path + Path.DirectorySeparatorChar;
+
+    internal static bool IsUnderSystemRoot(string normalizedPath) =>
+        !string.IsNullOrEmpty(SystemRootPrefix) &&
+        normalizedPath.StartsWith(SystemRootPrefix, StringComparison.OrdinalIgnoreCase);
+
+    internal static AppCategory ClassifyExecutable(
+        string normalizedPath,
+        AppTrustTier trustTier,
+        bool isFromInstalledRegistryOrKnownBrowser,
+        bool hasMainWindow,
+        PeExecutableSubsystem subsystem)
+    {
+        if (trustTier is AppTrustTier.ImmutableLifeline or AppTrustTier.DefaultAllowedWithWarning)
+        {
+            return AppCategory.SystemComponent;
+        }
+
+        if (IsUnderSystemRoot(normalizedPath))
+        {
+            return AppCategory.SystemComponent;
+        }
+
+        if (subsystem == PeExecutableSubsystem.WindowsCui)
+        {
+            return AppCategory.BackgroundOrCli;
+        }
+
+        if (isFromInstalledRegistryOrKnownBrowser)
+        {
+            return AppCategory.DesktopApp;
+        }
+
+        if (hasMainWindow && subsystem == PeExecutableSubsystem.WindowsGui)
+        {
+            return AppCategory.DesktopApp;
+        }
+
+        return AppCategory.BackgroundOrCli;
+    }
+
+    private static bool IsHiddenSystemUninstallEntry(RegistryKey appKey)
+    {
+        if (appKey.GetValue("SystemComponent") is int sysComp && sysComp == 1)
+        {
+            return true;
+        }
+
+        if (appKey.GetValue("ParentKeyName") is string parentKey && !string.IsNullOrWhiteSpace(parentKey))
+        {
+            return true;
+        }
+
+        if (appKey.GetValue("ReleaseType") is string releaseType && !string.IsNullOrWhiteSpace(releaseType))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     private static void AddOrMerge(
         Dictionary<string, DiscoveredEntry> discovered,
         string normalizedPath,
         string displayName,
         AppTrustTier trustTier,
         bool isRunning,
-        string? warningReasonKey)
+        string? warningReasonKey,
+        bool isInstalledApp = false,
+        bool hasMainWindow = false)
     {
         if (discovered.TryGetValue(normalizedPath, out var existing))
         {
@@ -650,12 +748,18 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
                 existing.DisplayName = displayName;
                 existing.WarningReasonKey = warningReasonKey;
             }
+            else if (isInstalledApp && !existing.IsInstalledApp && existing.TrustTier == AppTrustTier.UserManaged)
+            {
+                existing.DisplayName = displayName;
+            }
 
             if (isRunning)
             {
                 existing.IsRunning = true;
             }
 
+            existing.IsInstalledApp |= isInstalledApp;
+            existing.HasMainWindow |= hasMainWindow;
             return;
         }
 
@@ -665,7 +769,9 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
             DisplayName = displayName,
             TrustTier = trustTier,
             IsRunning = isRunning,
-            WarningReasonKey = warningReasonKey
+            WarningReasonKey = warningReasonKey,
+            IsInstalledApp = isInstalledApp,
+            HasMainWindow = hasMainWindow
         };
     }
 
@@ -676,5 +782,7 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         public AppTrustTier TrustTier { get; set; }
         public bool IsRunning { get; set; }
         public string? WarningReasonKey { get; set; }
+        public bool IsInstalledApp { get; set; }
+        public bool HasMainWindow { get; set; }
     }
 }

@@ -48,6 +48,11 @@ public interface IIpcClient : IAsyncDisposable
         string filePath,
         CancellationToken cancellationToken = default);
 
+    Task<GetAppIconResponseDto?> GetAppIconAsync(
+        string normalizedPath,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<GetAppIconResponseDto?>(null);
+
     Task<UninstallStatusDto?> GetUninstallStatusAsync(CancellationToken cancellationToken = default);
 
     Task<UninstallStatusDto?> RequestUninstallAsync(
