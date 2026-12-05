@@ -64,3 +64,12 @@ sandbox/HisnSandbox.generated.wsb
 
 # Wrangler local cache
 .wrangler/
+
+# Internal AI Tooling & Generated Graphify Output (Local Only)
+graphify-out/
+.agents/
+.cursorrules
+.specify/
+AGENTS.md
+CLAUDE.md
+HISN_WINDOWS_CONTEXT.md
