@@ -6,6 +6,8 @@ using Hisn.Core.Models;
 using Hisn.Ipc.Contracts;
 using Hisn.UI.Collections;
 using Hisn.UI.Services;
+using Wpf.Ui;
+using Wpf.Ui.Controls;
 
 namespace Hisn.UI.ViewModels;
 
@@ -13,7 +15,7 @@ public sealed record DnsProviderOption(FamilyDnsProvider Value, string Label);
 
 public sealed record YouTubeLevelOption(YouTubeRestrictedLevel Value, string Label);
 
-public sealed partial class SelfControlViewModel : ObservableObject
+public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
 {
     private static readonly string[] CommonDistractionDomains =
     [
@@ -25,6 +27,8 @@ public sealed partial class SelfControlViewModel : ObservableObject
 
     private readonly IIpcClient _ipcClient;
     private readonly LocalizationService _localizationService;
+    private readonly ISnackbarService? _snackbarService;
+    private readonly SemaphoreSlim _operationLock = new(1, 1);
     private DevicePolicyBundle? _loadedPolicy;
     private DevicePolicyBundle? _pendingWeakeningPolicy;
 
@@ -97,6 +101,9 @@ public sealed partial class SelfControlViewModel : ObservableObject
     [ObservableProperty]
     private bool _isBusy;
 
+    [ObservableProperty]
+    private bool _hasUnsavedChanges;
+
     public ObservableCollection<DnsProviderOption> DnsProviders { get; } =
     [
         new(FamilyDnsProvider.CloudflareFamily, "Cloudflare Family (1.1.1.3)"),
@@ -111,12 +118,64 @@ public sealed partial class SelfControlViewModel : ObservableObject
 
     public RangeObservableCollection<string> AllowedDomains { get; } = [];
 
-    public SelfControlViewModel(IIpcClient ipcClient, LocalizationService localizationService)
+    public SelfControlViewModel(
+        IIpcClient ipcClient,
+        LocalizationService localizationService,
+        ISnackbarService? snackbarService = null)
     {
         _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
         _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+        _snackbarService = snackbarService;
         RebuildYouTubeLevels();
         _localizationService.LanguageChanged += (_, _) => RebuildYouTubeLevels();
+        BlockedDomains.CollectionChanged += (_, _) => UpdateDirtyState();
+        AllowedDomains.CollectionChanged += (_, _) => UpdateDirtyState();
+    }
+
+    partial void OnSelectedDnsProviderChanged(FamilyDnsProvider value) => UpdateDirtyState();
+    partial void OnIsLocalDnsEnabledChanged(bool value) => UpdateDirtyState();
+    partial void OnIsBlockDirectDnsPort53Changed(bool value) => UpdateDirtyState();
+    partial void OnIsBlockDotPort853Changed(bool value) => UpdateDirtyState();
+    partial void OnIsBlockPublicDohChanged(bool value) => UpdateDirtyState();
+    partial void OnIsBlockCommonVpnPortsChanged(bool value) => UpdateDirtyState();
+    partial void OnIsIncognitoBlockedChanged(bool value) => UpdateDirtyState();
+    partial void OnIsSafeSearchEnforcedChanged(bool value) => UpdateDirtyState();
+    partial void OnSelectedYouTubeLevelChanged(YouTubeRestrictedLevel value) => UpdateDirtyState();
+    partial void OnIsBlockVpnExtensionsChanged(bool value) => UpdateDirtyState();
+    partial void OnIsBlockBraveTorChanged(bool value) => UpdateDirtyState();
+    partial void OnIsProcessGuardEnabledChanged(bool value) => UpdateDirtyState();
+
+    private void UpdateDirtyState()
+    {
+        if (_loadedPolicy is null)
+        {
+            HasUnsavedChanges = false;
+            return;
+        }
+
+        var loadedDns = _loadedPolicy.FamilyDnsProvider == FamilyDnsProvider.Custom
+            ? FamilyDnsProvider.CloudflareFamily
+            : _loadedPolicy.FamilyDnsProvider;
+        var localDns = _loadedPolicy.EffectiveLocalDns;
+        var net = _loadedPolicy.EffectiveNetworkShield;
+        var browser = _loadedPolicy.EffectiveBrowserShield;
+        var proc = _loadedPolicy.EffectiveProcessGuard;
+
+        HasUnsavedChanges =
+            SelectedDnsProvider != loadedDns ||
+            IsLocalDnsEnabled != localDns.Enabled ||
+            IsBlockDirectDnsPort53 != net.BlockDirectDnsPort53 ||
+            IsBlockDotPort853 != net.BlockDnsOverTlsPort853 ||
+            IsBlockPublicDoh != net.BlockKnownPublicDohServers ||
+            IsBlockCommonVpnPorts != net.BlockCommonVpnPorts ||
+            IsIncognitoBlocked != _loadedPolicy.BrowserIncognitoBlocked ||
+            IsSafeSearchEnforced != _loadedPolicy.SafeSearchEnforced ||
+            SelectedYouTubeLevel != _loadedPolicy.YouTubeRestrictedLevel ||
+            IsBlockVpnExtensions != browser.BlockKnownVpnExtensions ||
+            IsBlockBraveTor != browser.BlockBraveTor ||
+            IsProcessGuardEnabled != proc.Enabled ||
+            !BlockedDomains.SequenceEqual(_loadedPolicy.CustomBlocklist, StringComparer.OrdinalIgnoreCase) ||
+            !AllowedDomains.SequenceEqual(_loadedPolicy.CustomAllowlist, StringComparer.OrdinalIgnoreCase);
     }
 
     private void RebuildYouTubeLevels()
@@ -132,6 +191,7 @@ public sealed partial class SelfControlViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadPolicyAsync(CancellationToken cancellationToken)
     {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsBusy = true;
         try
         {
@@ -163,6 +223,7 @@ public sealed partial class SelfControlViewModel : ObservableObject
 
                 BlockedDomains.ReplaceAll(p.CustomBlocklist);
                 AllowedDomains.ReplaceAll(p.CustomAllowlist);
+                UpdateDirtyState();
             }
             else
             {
@@ -176,6 +237,7 @@ public sealed partial class SelfControlViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+            _operationLock.Release();
         }
     }
 
@@ -238,18 +300,19 @@ public sealed partial class SelfControlViewModel : ObservableObject
     [RelayCommand]
     private async Task SavePolicyAsync(CancellationToken cancellationToken)
     {
-        if (_loadedPolicy is null)
-        {
-            StatusMessage = _localizationService.GetString("PolicyNotLoadedError");
-            return;
-        }
-
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsBusy = true;
         StatusMessage = string.Empty;
         IsGuardianPromptVisible = false;
 
         try
         {
+            if (_loadedPolicy is null)
+            {
+                StatusMessage = _localizationService.GetString("PolicyNotLoadedError");
+                return;
+            }
+
             var updatedPolicy = BuildUpdatedPolicy(_loadedPolicy);
             var results = await _ipcClient.RequestPolicyUpdateAsync(updatedPolicy, token: null, cancellationToken).ConfigureAwait(true);
             var firstFailure = results.FirstOrDefault(r => !r.Success);
@@ -258,7 +321,14 @@ public sealed partial class SelfControlViewModel : ObservableObject
             {
                 _loadedPolicy = updatedPolicy;
                 _pendingWeakeningPolicy = null;
+                UpdateDirtyState();
                 StatusMessage = _localizationService.GetString("PolicySavedSuccess");
+                _snackbarService?.Show(
+                    _localizationService.GetString("SelfControlTitle"),
+                    StatusMessage,
+                    ControlAppearance.Success,
+                    new SymbolIcon(SymbolRegular.CheckmarkCircle24),
+                    TimeSpan.FromSeconds(3));
                 return;
             }
 
@@ -306,21 +376,23 @@ public sealed partial class SelfControlViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+            _operationLock.Release();
         }
     }
 
     [RelayCommand]
     private async Task AuthorizeAndSaveAsync(CancellationToken cancellationToken)
     {
-        if (_pendingWeakeningPolicy is null)
-        {
-            IsGuardianPromptVisible = false;
-            return;
-        }
-
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsBusy = true;
         try
         {
+            if (_pendingWeakeningPolicy is null)
+            {
+                IsGuardianPromptVisible = false;
+                return;
+            }
+
             var unlock = await _ipcClient.RequestUnlockTokenAsync(
                 string.IsNullOrWhiteSpace(GuardianPinInput) ? null : GuardianPinInput,
                 "Authorized policy update from UI",
@@ -352,8 +424,11 @@ public sealed partial class SelfControlViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+            _operationLock.Release();
         }
     }
+
+    public void Dispose() => _operationLock.Dispose();
 
     private async Task ApplyWithTokenAsync(
         DevicePolicyBundle policy,
@@ -367,7 +442,14 @@ public sealed partial class SelfControlViewModel : ObservableObject
             _loadedPolicy = policy;
             _pendingWeakeningPolicy = null;
             IsGuardianPromptVisible = false;
+            UpdateDirtyState();
             StatusMessage = _localizationService.GetString("PolicySavedSuccess");
+            _snackbarService?.Show(
+                _localizationService.GetString("SelfControlTitle"),
+                StatusMessage,
+                ControlAppearance.Success,
+                new SymbolIcon(SymbolRegular.CheckmarkCircle24),
+                TimeSpan.FromSeconds(3));
         }
         else
         {

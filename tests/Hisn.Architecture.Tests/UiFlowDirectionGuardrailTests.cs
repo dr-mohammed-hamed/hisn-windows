@@ -28,9 +28,12 @@ public class UiFlowDirectionGuardrailTests(WpfStaTestFixture wpfSta)
         {
             var services = new ServiceCollection();
             services.AddSingleton<LocalizationService>();
+            services.AddSingleton<Hisn.UI.Services.ThemeService>();
             services.AddSingleton<IIpcClient, OfflineStubIpcClient>();
             services.AddSingleton<INavigationViewPageProvider, DependencyInjectionNavigationViewPageProvider>();
             services.AddSingleton<INavigationService, NavigationService>();
+            services.AddSingleton<ISnackbarService, SnackbarService>();
+            services.AddSingleton<IContentDialogService, ContentDialogService>();
             services.AddSingleton<MainViewModel>();
             services.AddSingleton<HomeViewModel>();
             services.AddSingleton<SelfControlViewModel>();

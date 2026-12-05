@@ -2,22 +2,18 @@
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      xmlns:controls="clr-namespace:Hisn.UI.Controls"
       Title="AccountabilityPage">
 
-  <Grid Margin="32">
-    <StackPanel MaxWidth="700" HorizontalAlignment="Left">
-      <ui:TextBlock Text="{DynamicResource AccountabilityTitle}"
-                    FontTypography="Title" />
+  <StackPanel Style="{StaticResource HisnPageRootStackStyle}">
+    <controls:PageHeaderControl Title="{DynamicResource AccountabilityTitle}" />
 
-      <ui:Card Margin="0,16,0,0">
-        <StackPanel>
-          <ui:TextBlock Text="{DynamicResource PartnerStatusLabel}"
-                        FontTypography="BodyStrong" />
-          <ui:TextBlock Text="{Binding PairingStatus}"
-                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                        Margin="0,8,0,0" />
-        </StackPanel>
-      </ui:Card>
-    </StackPanel>
-  </Grid>
+    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+      <ui:CardControl.Header>
+        <controls:SettingRowHeaderControl Icon="People24"
+                                          Title="{DynamicResource PartnerStatusLabel}"
+                                          Description="{Binding PairingStatus}" />
+      </ui:CardControl.Header>
+    </ui:CardControl>
+  </StackPanel>
 </Page>

@@ -30,11 +30,14 @@ public partial class App : Application, IDisposable
             {
                 // Core Services
                 services.AddSingleton<LocalizationService>();
+                services.AddSingleton<Hisn.UI.Services.ThemeService>();
                 services.AddSingleton<IIpcClient, NamedPipeIpcClient>();
 
-                // WPF-UI Navigation Services
+                // WPF-UI Navigation & Feedback Services
                 services.AddSingleton<INavigationViewPageProvider, DependencyInjectionNavigationViewPageProvider>();
                 services.AddSingleton<INavigationService, NavigationService>();
+                services.AddSingleton<ISnackbarService, SnackbarService>();
+                services.AddSingleton<IContentDialogService, ContentDialogService>();
 
                 // ViewModels
                 services.AddSingleton<MainViewModel>();

@@ -2,217 +2,278 @@
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      xmlns:controls="clr-namespace:Hisn.UI.Controls"
+      xmlns:services="clr-namespace:Hisn.UI.Services"
       Title="SettingsPage">
 
-  <StackPanel Margin="32" MaxWidth="780" HorizontalAlignment="Left">
-      <ui:TextBlock Text="{DynamicResource SettingsTitle}" FontTypography="Title" />
+  <StackPanel Style="{StaticResource HisnPageRootStackStyle}">
+    <controls:PageHeaderControl Title="{DynamicResource SettingsTitle}"
+                                Subtitle="{DynamicResource SettingsSubtitle}" />
 
-      <!-- Language Card -->
-      <ui:CardControl Header="{DynamicResource LanguageLabel}" Margin="0,16,0,0">
-        <StackPanel Orientation="Horizontal">
-          <ui:Button Content="العربية" Command="{Binding SetArabicCommand}" Margin="0,0,8,0" />
-          <ui:Button Content="English" Command="{Binding SetEnglishCommand}" />
-        </StackPanel>
-      </ui:CardControl>
+    <!-- Section 1: Appearance & Language -->
+    <ui:TextBlock Text="{DynamicResource SettingsSectionAppearance}"
+                  Style="{StaticResource HisnSectionLabelStyle}"
+                  Margin="0,4,0,8" />
 
-      <!-- 1. Guardian Lock & Cooldown -->
-      <ui:Card Margin="0,12,0,0">
-        <StackPanel>
-          <ui:TextBlock Text="{DynamicResource GuardianLockTitle}" FontTypography="BodyStrong" />
-          <ui:TextBlock Text="{Binding GuardianStatusSummary}"
-                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap"
-                        Margin="0,4,0,10" />
+    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+      <ui:CardControl.Header>
+        <controls:SettingRowHeaderControl Icon="LocalLanguage24"
+                                          Title="{DynamicResource LanguageLabel}"
+                                          Description="{DynamicResource LanguageDesc}" />
+      </ui:CardControl.Header>
+      <StackPanel Orientation="Horizontal">
+        <ui:Button Content="العربية"
+                   Command="{Binding SetArabicCommand}"
+                   Appearance="{Binding IsArabicSelected, Converter={StaticResource BoolToAppearance}}"
+                   Margin="0,0,8,0" />
+        <ui:Button Content="English"
+                   Command="{Binding SetEnglishCommand}"
+                   Appearance="{Binding IsEnglishSelected, Converter={StaticResource BoolToAppearance}}" />
+      </StackPanel>
+    </ui:CardControl>
 
-          <StackPanel Visibility="{Binding HasPin, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,8">
-            <ui:TextBlock Text="{DynamicResource CurrentPinLabel}" Margin="0,0,0,4" />
-            <PasswordBox x:Name="CurrentPinBox" Width="260" HorizontalAlignment="Left" FlowDirection="LeftToRight" PasswordChanged="OnCurrentPinChanged" />
-          </StackPanel>
+    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+      <ui:CardControl.Header>
+        <controls:SettingRowHeaderControl Icon="DarkTheme24"
+                                          Title="{DynamicResource ThemeLabel}"
+                                          Description="{DynamicResource ThemeDesc}" />
+      </ui:CardControl.Header>
+      <ComboBox SelectedValue="{Binding SelectedTheme, Mode=TwoWay}"
+                SelectedValuePath="Tag"
+                MinWidth="200">
+        <ComboBoxItem Tag="{x:Static services:AppThemePreference.System}"
+                      Content="{DynamicResource ThemeSystem}" />
+        <ComboBoxItem Tag="{x:Static services:AppThemePreference.Dark}"
+                      Content="{DynamicResource ThemeDark}" />
+        <ComboBoxItem Tag="{x:Static services:AppThemePreference.Light}"
+                      Content="{DynamicResource ThemeLight}" />
+      </ComboBox>
+    </ui:CardControl>
 
-          <ui:TextBlock Text="{DynamicResource NewPinLabel}" Margin="0,0,0,4" />
-          <PasswordBox x:Name="NewPinBox" Width="260" HorizontalAlignment="Left" FlowDirection="LeftToRight" PasswordChanged="OnNewPinChanged" />
+    <!-- Section 2: Protection & Tamper Resistance -->
+    <ui:TextBlock Text="{DynamicResource SettingsSectionProtection}"
+                  Style="{StaticResource HisnSectionLabelStyle}" />
 
-          <ui:TextBlock Text="{DynamicResource CooldownDurationLabel}" Margin="0,10,0,4" />
-          <ComboBox ItemsSource="{Binding CooldownOptions}"
-                    SelectedValue="{Binding SelectedCooldownMinutes, Mode=TwoWay}"
-                    SelectedValuePath="Minutes"
-                    DisplayMemberPath="Label"
-                    Width="260"
-                    HorizontalAlignment="Left" />
-
-          <ui:Button Command="{Binding SaveGuardianLockCommand}"
-                     Content="{DynamicResource BtnSaveGuardianLock}"
-                     Appearance="Primary"
-                     Margin="0,12,0,0" />
-
-          <ui:TextBlock Text="{Binding GuardianActionMessage}"
-                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap"
-                        Margin="0,8,0,0" />
-        </StackPanel>
-      </ui:Card>
-
-      <!-- 2. Diagnostics ZIP Export -->
-      <ui:Card Margin="0,12,0,0">
-        <StackPanel>
-          <ui:TextBlock Text="{DynamicResource DiagnosticsExportTitle}" FontTypography="BodyStrong" />
-          <ui:TextBlock Text="{DynamicResource DiagnosticsExportDesc}"
-                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap"
-                        Margin="0,4,0,10" />
-          <ui:Button Command="{Binding ExportDiagnosticsCommand}"
-                     Content="{DynamicResource BtnExportDiagnostics}"
-                     Icon="{ui:SymbolIcon FolderZip24}"
-                     Appearance="Secondary" />
-          <ui:TextBlock Text="{Binding DiagnosticsExportStatus}"
-                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap"
-                        Margin="0,8,0,0" />
-        </StackPanel>
-      </ui:Card>
-
-      <!-- 3. Authorized Safe Pause / Teardown -->
-      <ui:Card Margin="0,12,0,0">
-        <StackPanel>
-          <ui:TextBlock Text="{DynamicResource SafePauseTitle}" FontTypography="BodyStrong" />
-          <ui:TextBlock Text="{DynamicResource SafePauseDesc}"
-                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap"
-                        Margin="0,4,0,10" />
-
-          <StackPanel Visibility="{Binding HasPin, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,8">
-            <ui:TextBlock Text="{DynamicResource GuardianPinForPauseLabel}" Margin="0,0,0,4" />
-            <PasswordBox x:Name="PausePinBox" Width="260" HorizontalAlignment="Left" FlowDirection="LeftToRight" PasswordChanged="OnPausePinChanged" />
-          </StackPanel>
-
-          <ui:Button Command="{Binding SafePauseProtectionCommand}"
-                     Content="{DynamicResource BtnSafePause}"
-                     Icon="{ui:SymbolIcon Pause24}"
-                     Appearance="Caution" />
-
-          <ui:TextBlock Text="{Binding PauseStatusMessage}"
-                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                        TextWrapping="Wrap"
-                        Margin="0,8,0,0" />
-        </StackPanel>
-      </ui:Card>
-
-      <!-- 4. Uninstall Protection (48-Hour Delay) -->
-      <ui:Card Margin="0,12,0,0">
-        <StackPanel>
-          <ui:TextBlock Text="{DynamicResource UninstallProtectionTitle}" FontTypography="BodyStrong" />
-          <ui:TextBlock Text="{Binding UninstallStatusMessage}"
-                        TextWrapping="Wrap"
-                        Margin="0,4,0,10">
-            <ui:TextBlock.Style>
-              <Style TargetType="ui:TextBlock">
-                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsUninstallReady}" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </ui:TextBlock.Style>
-          </ui:TextBlock>
-
-          <StackPanel Visibility="{Binding CanRequestUninstall, Converter={StaticResource BoolToVisibility}}">
-            <StackPanel Visibility="{Binding HasPin, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,8">
-              <ui:TextBlock Text="{DynamicResource GuardianPinForPauseLabel}" Margin="0,0,0,4" />
-              <PasswordBox x:Name="UninstallPinBox" Width="260" HorizontalAlignment="Left" FlowDirection="LeftToRight" PasswordChanged="OnUninstallPinChanged" />
-            </StackPanel>
-          </StackPanel>
-
-          <ui:TextBlock Text="{Binding UninstallActionError}"
-                        Foreground="{DynamicResource SystemFillColorCriticalBrush}"
-                        TextWrapping="Wrap"
-                        Margin="0,0,0,8" />
-
-          <StackPanel Orientation="Horizontal">
-            <ui:Button Command="{Binding RequestUninstallCommand}"
-                       Content="{DynamicResource BtnRequestUninstall}"
-                       Appearance="Caution"
-                       Visibility="{Binding CanRequestUninstall, Converter={StaticResource BoolToVisibility}}"
-                       Margin="0,0,8,0" />
-            <ui:Button Command="{Binding CancelUninstallCommand}"
-                       Content="{DynamicResource BtnCancelUninstall}"
-                       Appearance="Secondary"
-                       Visibility="{Binding HasPendingUninstall, Converter={StaticResource BoolToVisibility}}" />
-          </StackPanel>
-        </StackPanel>
-      </ui:Card>
-
-      <!-- 5. Hisn Updates Card -->
-      <ui:Card Margin="0,12,0,0">
-        <StackPanel>
-          <ui:TextBlock Text="{DynamicResource UpdatesTitle}" FontTypography="BodyStrong" />
-
-          <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-            <ui:TextBlock Text="{DynamicResource UpdatesCurrentVersionLabel}"
-                          Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            <ui:TextBlock Text="{Binding CurrentAppVersion}"
+    <!-- Guardian Lock & Cooldown -->
+    <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
+                     IsExpanded="False">
+      <ui:CardExpander.Header>
+        <controls:SettingRowHeaderControl Icon="LockClosed24"
+                                          Title="{DynamicResource GuardianLockTitle}"
+                                          Description="{Binding GuardianStatusSummary}" />
+      </ui:CardExpander.Header>
+      <StackPanel>
+        <StackPanel Visibility="{Binding HasPin, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,0,0,10">
+          <ui:TextBlock Text="{DynamicResource CurrentPinLabel}"
+                        Margin="0,0,0,4" />
+          <ui:PasswordBox x:Name="CurrentPinBox"
+                          PlaceholderText="{DynamicResource PinPlaceholder}"
+                          Width="280"
+                          HorizontalAlignment="Left"
                           FlowDirection="LeftToRight"
-                          FontWeight="SemiBold"
-                          Margin="6,0,0,0" />
-          </StackPanel>
-
-          <ui:TextBlock Text="{Binding UpdateStatusMessage}"
-                        TextWrapping="Wrap"
-                        Margin="0,6,0,10">
-            <ui:TextBlock.Style>
-              <Style TargetType="ui:TextBlock">
-                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsUpdateAvailable}" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </ui:TextBlock.Style>
-          </ui:TextBlock>
-
-          <StackPanel Visibility="{Binding IsCloudDownloadInProgress, Converter={StaticResource BoolToVisibility}}"
-                      Margin="0,0,0,10">
-            <ui:TextBlock Text="{Binding UpdateStageText}"
-                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                          TextWrapping="Wrap"
-                          Margin="0,0,0,6" />
-            <ProgressBar Minimum="0"
-                         Maximum="100"
-                         Value="{Binding DownloadProgressPercent, Mode=OneWay}"
-                         Height="6" />
-          </StackPanel>
-
-          <StackPanel Orientation="Horizontal">
-            <ui:Button Command="{Binding DownloadAndApplyUpdateCommand}"
-                       Content="{DynamicResource BtnDownloadAndInstallUpdate}"
-                       Icon="{ui:SymbolIcon ArrowDownload24}"
-                       Appearance="Primary"
-                       Margin="0,0,8,0"
-                       Visibility="{Binding HasAvailableCloudUpdate, Converter={StaticResource BoolToVisibility}}" />
-            <ui:Button Command="{Binding CheckForUpdatesCommand}"
-                       Content="{DynamicResource BtnCheckForUpdates}"
-                       Icon="{ui:SymbolIcon ArrowSync24}"
-                       Appearance="Primary"
-                       Margin="0,0,8,0" />
-            <ui:Button Command="{Binding InstallLocalUpdatePackageCommand}"
-                       Content="{DynamicResource BtnInstallLocalUpdate}"
-                       Icon="{ui:SymbolIcon Open24}"
-                       Appearance="Secondary" />
-          </StackPanel>
+                          PasswordChanged="OnCurrentPinChanged" />
         </StackPanel>
-      </ui:Card>
 
-      <!-- Version Card -->
-      <ui:Card Margin="0,12,0,0">
-        <StackPanel Orientation="Horizontal">
-          <ui:TextBlock Text="{DynamicResource VersionLabel}"
-                        Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-          <ui:TextBlock Text="{Binding Version}"
+        <ui:TextBlock Text="{DynamicResource NewPinLabel}"
+                      Margin="0,0,0,4" />
+        <ui:PasswordBox x:Name="NewPinBox"
+                        PlaceholderText="{DynamicResource PinPlaceholder}"
+                        Width="280"
+                        HorizontalAlignment="Left"
                         FlowDirection="LeftToRight"
-                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                        Margin="6,0,0,0" />
+                        PasswordChanged="OnNewPinChanged" />
+
+        <ui:TextBlock Text="{DynamicResource CooldownDurationLabel}"
+                      Margin="0,12,0,4" />
+        <ComboBox ItemsSource="{Binding CooldownOptions}"
+                  SelectedValue="{Binding SelectedCooldownMinutes, Mode=TwoWay}"
+                  SelectedValuePath="Minutes"
+                  DisplayMemberPath="Label"
+                  Width="280"
+                  HorizontalAlignment="Left" />
+
+        <ui:Button Command="{Binding SaveGuardianLockCommand}"
+                   Content="{DynamicResource BtnSaveGuardianLock}"
+                   Icon="{ui:SymbolIcon Save24}"
+                   Appearance="Primary"
+                   Margin="0,14,0,0" />
+
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Informational"
+                    Message="{Binding GuardianActionMessage}"
+                    Visibility="{Binding GuardianActionMessage, Converter={StaticResource StringNotEmptyToVisibility}}"
+                    Margin="0,12,0,0" />
+      </StackPanel>
+    </ui:CardExpander>
+
+    <!-- Safe Pause -->
+    <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
+                     IsExpanded="False">
+      <ui:CardExpander.Header>
+        <controls:SettingRowHeaderControl Icon="Pause24"
+                                          Title="{DynamicResource SafePauseTitle}"
+                                          Description="{DynamicResource SafePauseDesc}" />
+      </ui:CardExpander.Header>
+      <StackPanel>
+        <StackPanel Visibility="{Binding HasPin, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,0,0,10">
+          <ui:TextBlock Text="{DynamicResource GuardianPinForPauseLabel}"
+                        Margin="0,0,0,4" />
+          <ui:PasswordBox x:Name="PausePinBox"
+                          PlaceholderText="{DynamicResource PinPlaceholder}"
+                          Width="280"
+                          HorizontalAlignment="Left"
+                          FlowDirection="LeftToRight"
+                          PasswordChanged="OnPausePinChanged" />
         </StackPanel>
-      </ui:Card>
+
+        <ui:Button Command="{Binding SafePauseProtectionCommand}"
+                   Content="{DynamicResource BtnSafePause}"
+                   Icon="{ui:SymbolIcon Pause24}"
+                   Appearance="Caution" />
+
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Informational"
+                    Message="{Binding PauseStatusMessage}"
+                    Visibility="{Binding PauseStatusMessage, Converter={StaticResource StringNotEmptyToVisibility}}"
+                    Margin="0,12,0,0" />
+      </StackPanel>
+    </ui:CardExpander>
+
+    <!-- Uninstall Protection (48-Hour Delay) -->
+    <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
+                     IsExpanded="{Binding HasPendingUninstall, Mode=OneWay}">
+      <ui:CardExpander.Header>
+        <controls:SettingRowHeaderControl Icon="ShieldDismiss24"
+                                          Title="{DynamicResource UninstallProtectionTitle}"
+                                          Description="{Binding UninstallStatusMessage}" />
+      </ui:CardExpander.Header>
+      <StackPanel>
+        <StackPanel Visibility="{Binding CanRequestUninstall, Converter={StaticResource BoolToVisibility}}">
+          <StackPanel Visibility="{Binding HasPin, Converter={StaticResource BoolToVisibility}}"
+                      Margin="0,0,0,10">
+            <ui:TextBlock Text="{DynamicResource GuardianPinForPauseLabel}"
+                          Margin="0,0,0,4" />
+            <ui:PasswordBox x:Name="UninstallPinBox"
+                            PlaceholderText="{DynamicResource PinPlaceholder}"
+                            Width="280"
+                            HorizontalAlignment="Left"
+                            FlowDirection="LeftToRight"
+                            PasswordChanged="OnUninstallPinChanged" />
+          </StackPanel>
+        </StackPanel>
+
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Error"
+                    Message="{Binding UninstallActionError}"
+                    Visibility="{Binding UninstallActionError, Converter={StaticResource StringNotEmptyToVisibility}}"
+                    Margin="0,0,0,10" />
+
+        <StackPanel Orientation="Horizontal">
+          <ui:Button Command="{Binding RequestUninstallCommand}"
+                     Content="{DynamicResource BtnRequestUninstall}"
+                     Appearance="Caution"
+                     Visibility="{Binding CanRequestUninstall, Converter={StaticResource BoolToVisibility}}"
+                     Margin="0,0,8,0" />
+          <ui:Button Command="{Binding CancelUninstallCommand}"
+                     Content="{DynamicResource BtnCancelUninstall}"
+                     Appearance="Secondary"
+                     Visibility="{Binding HasPendingUninstall, Converter={StaticResource BoolToVisibility}}" />
+        </StackPanel>
+      </StackPanel>
+    </ui:CardExpander>
+
+    <!-- Section 3: Maintenance & Updates -->
+    <ui:TextBlock Text="{DynamicResource SettingsSectionMaintenance}"
+                  Style="{StaticResource HisnSectionLabelStyle}" />
+
+    <!-- Hisn Updates -->
+    <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
+                     IsExpanded="{Binding IsUpdateAvailable, Mode=OneWay}">
+      <ui:CardExpander.Header>
+        <controls:SettingRowHeaderControl Icon="ArrowSync24"
+                                          Title="{DynamicResource UpdatesTitle}"
+                                          Description="{Binding UpdateStatusMessage}" />
+      </ui:CardExpander.Header>
+      <StackPanel>
+        <StackPanel Orientation="Horizontal"
+                    VerticalAlignment="Center"
+                    Margin="0,0,0,12">
+          <ui:TextBlock Text="{DynamicResource UpdatesCurrentVersionLabel}"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        VerticalAlignment="Center" />
+          <controls:StatusBadgeControl Text="{Binding CurrentAppVersion}"
+                                       Tone="Neutral"
+                                       FlowDirection="LeftToRight"
+                                       Margin="8,0,0,0" />
+        </StackPanel>
+
+        <StackPanel Visibility="{Binding IsCloudDownloadInProgress, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,0,0,12">
+          <ui:TextBlock Text="{Binding UpdateStageText}"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap"
+                        Margin="0,0,0,6" />
+          <ProgressBar Minimum="0"
+                       Maximum="100"
+                       Value="{Binding DownloadProgressPercent, Mode=OneWay}"
+                       Height="6" />
+        </StackPanel>
+
+        <StackPanel Orientation="Horizontal">
+          <ui:Button Command="{Binding DownloadAndApplyUpdateCommand}"
+                     Content="{DynamicResource BtnDownloadAndInstallUpdate}"
+                     Icon="{ui:SymbolIcon ArrowDownload24}"
+                     Appearance="Primary"
+                     Margin="0,0,8,0"
+                     Visibility="{Binding HasAvailableCloudUpdate, Converter={StaticResource BoolToVisibility}}" />
+          <ui:Button Command="{Binding CheckForUpdatesCommand}"
+                     Content="{DynamicResource BtnCheckForUpdates}"
+                     Icon="{ui:SymbolIcon ArrowSync24}"
+                     Appearance="Primary"
+                     Margin="0,0,8,0" />
+          <ui:Button Command="{Binding InstallLocalUpdatePackageCommand}"
+                     Content="{DynamicResource BtnInstallLocalUpdate}"
+                     Icon="{ui:SymbolIcon Open24}"
+                     Appearance="Secondary" />
+        </StackPanel>
+      </StackPanel>
+    </ui:CardExpander>
+
+    <!-- Diagnostics Export -->
+    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+      <ui:CardControl.Header>
+        <controls:SettingRowHeaderControl Icon="FolderZip24"
+                                          Title="{DynamicResource DiagnosticsExportTitle}"
+                                          Description="{DynamicResource DiagnosticsExportDesc}" />
+      </ui:CardControl.Header>
+      <ui:Button Command="{Binding ExportDiagnosticsCommand}"
+                 Content="{DynamicResource BtnExportDiagnostics}"
+                 Icon="{ui:SymbolIcon FolderZip24}"
+                 Appearance="Secondary" />
+    </ui:CardControl>
+
+    <ui:InfoBar IsOpen="True"
+                IsClosable="False"
+                Severity="Informational"
+                Message="{Binding DiagnosticsExportStatus}"
+                Visibility="{Binding DiagnosticsExportStatus, Converter={StaticResource StringNotEmptyToVisibility}}"
+                Margin="0,0,0,8" />
+
+    <!-- About Hisn -->
+    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+      <ui:CardControl.Header>
+        <controls:SettingRowHeaderControl Icon="Info24"
+                                          Title="{DynamicResource AboutHisnTitle}"
+                                          Description="{DynamicResource VersionLabel}" />
+      </ui:CardControl.Header>
+      <controls:StatusBadgeControl Text="{Binding Version}"
+                                   Tone="Neutral"
+                                   FlowDirection="LeftToRight" />
+    </ui:CardControl>
   </StackPanel>
 </Page>

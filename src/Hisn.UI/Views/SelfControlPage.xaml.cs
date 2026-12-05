@@ -10,9 +10,10 @@ public partial class SelfControlPage : Page
     {
         InitializeComponent();
         DataContext = viewModel;
-        void OnPinCleared(object? _, EventArgs __) => GuardianPinBox.Clear();
+        void OnPinCleared(object? _, EventArgs __) => GuardianPinBox.Password = string.Empty;
         Loaded += (_, _) =>
         {
+            viewModel.PinInputCleared -= OnPinCleared;
             viewModel.PinInputCleared += OnPinCleared;
             if (viewModel.LoadPolicyCommand.CanExecute(null))
             {
@@ -24,7 +25,7 @@ public partial class SelfControlPage : Page
 
     private void OnGuardianPinChanged(object sender, RoutedEventArgs e)
     {
-        if (DataContext is SelfControlViewModel vm && sender is PasswordBox box)
+        if (DataContext is SelfControlViewModel vm && sender is Wpf.Ui.Controls.PasswordBox box)
         {
             vm.GuardianPinInput = box.Password;
         }

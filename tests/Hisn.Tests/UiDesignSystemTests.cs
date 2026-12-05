@@ -1,0 +1,201 @@
+using System.Globalization;
+using System.Windows;
+using Hisn.Core.Models;
+using Hisn.Ipc.Contracts;
+using Hisn.Ipc.Dtos;
+using Hisn.UI.Converters;
+using Hisn.UI.Services;
+using Hisn.UI.ViewModels;
+using Wpf.Ui.Controls;
+using Xunit;
+
+namespace Hisn.Tests;
+
+public sealed class UiDesignSystemTests
+{
+    [Fact]
+    public void UiConverters_ReturnExpectedValues()
+    {
+        var stringConv = new StringNotEmptyToVisibilityConverter();
+        Assert.Equal(Visibility.Collapsed, stringConv.Convert(null, typeof(Visibility), null, CultureInfo.InvariantCulture));
+        Assert.Equal(Visibility.Collapsed, stringConv.Convert("   ", typeof(Visibility), null, CultureInfo.InvariantCulture));
+        Assert.Equal(Visibility.Visible, stringConv.Convert("Hello", typeof(Visibility), null, CultureInfo.InvariantCulture));
+
+        var invBoolConv = new InverseBoolToVisibilityConverter();
+        Assert.Equal(Visibility.Collapsed, invBoolConv.Convert(true, typeof(Visibility), null, CultureInfo.InvariantCulture));
+        Assert.Equal(Visibility.Visible, invBoolConv.Convert(false, typeof(Visibility), null, CultureInfo.InvariantCulture));
+
+        var toneConv = new ToneToInfoBarSeverityConverter();
+        Assert.Equal(InfoBarSeverity.Success, toneConv.Convert("Success", typeof(InfoBarSeverity), null, CultureInfo.InvariantCulture));
+        Assert.Equal(InfoBarSeverity.Warning, toneConv.Convert("Warning", typeof(InfoBarSeverity), null, CultureInfo.InvariantCulture));
+        Assert.Equal(InfoBarSeverity.Error, toneConv.Convert("Error", typeof(InfoBarSeverity), null, CultureInfo.InvariantCulture));
+        Assert.Equal(InfoBarSeverity.Informational, toneConv.Convert("Neutral", typeof(InfoBarSeverity), null, CultureInfo.InvariantCulture));
+
+        var appConv = new BoolToAppearanceConverter();
+        Assert.Equal(ControlAppearance.Primary, appConv.Convert(true, typeof(ControlAppearance), null, CultureInfo.InvariantCulture));
+        Assert.Equal(ControlAppearance.Secondary, appConv.Convert(false, typeof(ControlAppearance), null, CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task HomeViewModel_ComputesBlockedRateAndShieldCounts_SafelyWithZeroQueries()
+    {
+        var zeroSnapshot = new ProtectionSnapshotDto(
+            IsOverallProtected: true,
+            DnsMode: DnsProtectionMode.FamilyEnforced,
+            ActiveProvider: FamilyDnsProvider.CloudflareFamily,
+            ShieldStatuses: [],
+            ActivePolicy: DevicePolicyBundle.Default,
+            SnapshotTimeUtc: DateTimeOffset.UtcNow,
+            ServiceVersion: "1.0.0",
+            TotalDnsQueries: 0,
+            BlockedDnsQueries: 0);
+
+        var ipc = new StubIpcClient(zeroSnapshot, []);
+        var vm = new HomeViewModel(ipc, new LocalizationService());
+
+        await vm.RefreshStatusCommand.ExecuteAsync(null);
+        Assert.Equal(0.0, vm.BlockedRatePercent);
+        Assert.Equal("0%", vm.BlockedRateText);
+        Assert.Equal("0 / 0", vm.ActiveShieldCountText);
+
+        ipc.Snapshot = new ProtectionSnapshotDto(
+            IsOverallProtected: true,
+            DnsMode: DnsProtectionMode.FamilyEnforced,
+            ActiveProvider: FamilyDnsProvider.CloudflareFamily,
+            ShieldStatuses:
+            [
+                new ShieldStatus("DnsShield", ShieldState.Active, "OK", DateTimeOffset.UtcNow),
+                new ShieldStatus("NetworkShield", ShieldState.Degraded, "Warn", DateTimeOffset.UtcNow)
+            ],
+            ActivePolicy: DevicePolicyBundle.Default,
+            SnapshotTimeUtc: DateTimeOffset.UtcNow,
+            ServiceVersion: "1.0.0",
+            TotalDnsQueries: 100,
+            BlockedDnsQueries: 25);
+
+        await vm.RefreshStatusCommand.ExecuteAsync(null);
+        Assert.Equal(25.0, vm.BlockedRatePercent);
+        Assert.Equal("25%", vm.BlockedRateText);
+        Assert.Equal("1 / 2", vm.ActiveShieldCountText);
+    }
+
+    [Fact]
+    public async Task SelfControlViewModel_TracksUnsavedChanges_AndResetsOnSave()
+    {
+        var snapshot = new ProtectionSnapshotDto(
+            IsOverallProtected: true,
+            DnsMode: DnsProtectionMode.FamilyEnforced,
+            ActiveProvider: FamilyDnsProvider.CloudflareFamily,
+            ShieldStatuses: [],
+            ActivePolicy: DevicePolicyBundle.Default,
+            SnapshotTimeUtc: DateTimeOffset.UtcNow,
+            ServiceVersion: "1.0.0");
+
+        var ipc = new StubIpcClient(snapshot, []);
+        var vm = new SelfControlViewModel(ipc, new LocalizationService());
+
+        Assert.False(vm.HasUnsavedChanges);
+
+        await vm.LoadPolicyCommand.ExecuteAsync(null);
+        Assert.False(vm.HasUnsavedChanges);
+
+        vm.IsIncognitoBlocked = !vm.IsIncognitoBlocked;
+        Assert.True(vm.HasUnsavedChanges);
+
+        await vm.SavePolicyCommand.ExecuteAsync(null);
+        Assert.False(vm.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public async Task AppManagementViewModel_ComputesTotalAllowedAndBlockedCounts()
+    {
+        var apps = new[]
+        {
+            new ManagedAppItemDto(@"C:\Apps\A\a.exe", "App A", AppTrustTier.UserManaged, IsAllowed: true, IsRunning: false, AppSignatureStatus.ValidSigned, "Pub A", null),
+            new ManagedAppItemDto(@"C:\Apps\B\b.exe", "App B", AppTrustTier.UserManaged, IsAllowed: true, IsRunning: false, AppSignatureStatus.ValidSigned, "Pub B", null),
+            new ManagedAppItemDto(@"C:\Apps\C\c.exe", "App C", AppTrustTier.UserManaged, IsAllowed: false, IsRunning: false, AppSignatureStatus.Unsigned, null, null)
+        };
+
+        var snapshot = new ProtectionSnapshotDto(
+            IsOverallProtected: true,
+            DnsMode: DnsProtectionMode.FamilyEnforced,
+            ActiveProvider: FamilyDnsProvider.CloudflareFamily,
+            ShieldStatuses: [],
+            ActivePolicy: DevicePolicyBundle.Default,
+            SnapshotTimeUtc: DateTimeOffset.UtcNow,
+            ServiceVersion: "1.0.0");
+
+        var ipc = new StubIpcClient(snapshot, apps);
+        using var vm = new AppManagementViewModel(ipc, new LocalizationService());
+
+        await vm.LoadAppsAsync();
+
+        Assert.Equal(3, vm.TotalAppsCount);
+        Assert.Equal(2, vm.AllowedAppsCount);
+        Assert.Equal(1, vm.BlockedAppsCount);
+    }
+
+    private sealed class StubIpcClient(
+        ProtectionSnapshotDto? snapshot,
+        IReadOnlyList<ManagedAppItemDto> apps) : IIpcClient
+    {
+        public ProtectionSnapshotDto? Snapshot { get; set; } = snapshot;
+
+        public Task<bool> PingServiceAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        public Task<ProtectionSnapshotDto?> GetProtectionSnapshotAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(Snapshot);
+
+        public Task<IReadOnlyList<ShieldResult>> RequestPolicyUpdateAsync(
+            DevicePolicyBundle policy,
+            ProtectionTransitionToken? token = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ShieldResult>>([ShieldResult.Ok("Policy")]);
+
+        public Task<IReadOnlyList<ShieldResult>> RequestEmergencyRollbackAsync(
+            string reason,
+            ProtectionTransitionToken? transitionToken,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ShieldResult>>([]);
+
+        public Task<GuardianStatusDto?> GetGuardianStatusAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<GuardianStatusDto?>(null);
+
+        public Task<SetGuardianLockResultDto> SetGuardianLockAsync(
+            string? newPin,
+            int cooldownMinutes,
+            string? currentPin,
+            ProtectionTransitionToken? transitionToken = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new SetGuardianLockResultDto(true, "Ok", null));
+
+        public Task<UnlockTokenResultDto> RequestUnlockTokenAsync(
+            string? pin,
+            string reason,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new UnlockTokenResultDto(false, "Denied", null, null, 0));
+
+        public Task<DiagnosticsExportResultDto> ExportDiagnosticsAsync(string outputDirectory, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new DiagnosticsExportResultDto(false, null, "NotSupported"));
+
+        public Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(CancellationToken cancellationToken = default) =>
+            GetManagedAppsAsync(forceRefresh: false, cancellationToken);
+
+        public Task<GetManagedAppsResponseDto?> GetManagedAppsAsync(bool forceRefresh, CancellationToken cancellationToken = default) =>
+            Task.FromResult<GetManagedAppsResponseDto?>(new GetManagedAppsResponseDto(false, apps));
+
+        public Task<InspectAppFileResponseDto> InspectAppFileAsync(string filePath, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new InspectAppFileResponseDto(false, null, "NotSupported"));
+
+        public Task<UninstallStatusDto?> GetUninstallStatusAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<UninstallStatusDto?>(null);
+
+        public Task<UninstallStatusDto?> RequestUninstallAsync(string reason, CancellationToken cancellationToken = default) =>
+            Task.FromResult<UninstallStatusDto?>(null);
+
+        public Task<UninstallStatusDto?> CancelUninstallAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<UninstallStatusDto?>(null);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}

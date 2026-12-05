@@ -171,4 +171,39 @@
   <sys:String x:Key="AppsRequireGuardianTitle">Require Guardian Lock to unblock apps</sys:String>
   <sys:String x:Key="AppsRequireGuardianSubtitle">When enabled, allowing a blocked app or weakening firewall rules requires Guardian PIN or cooldown authorization.</sys:String>
   <sys:String x:Key="CustomAllowlistHint">Allowlist overrides local blocklist and SafeSearch rules only; upstream Family DNS provider blocks still apply.</sys:String>
+
+  <!-- Fluent 2 UI Subtitles & Sections -->
+  <sys:String x:Key="HomePageSubtitle">Real-time protection overview, DNS telemetry, and shield health.</sys:String>
+  <sys:String x:Key="BlockRateLabel">Block Rate</sys:String>
+  <sys:String x:Key="ActiveShieldsMetricLabel">Active Shields</sys:String>
+  <sys:String x:Key="SelfControlSubtitle">Configure DNS filtering, kernel network locks, browser restrictions, and custom domain lists.</sys:String>
+  <sys:String x:Key="DnsProviderSectionDesc">Choose the upstream family-safe DNS resolver enforced across your system.</sys:String>
+  <sys:String x:Key="LocalDnsToggleDesc">Runs an encrypted local DNS proxy on 127.0.0.1 to enforce custom blocklists and SafeSearch.</sys:String>
+  <sys:String x:Key="BlockPort53Desc">Prevents apps from bypassing Hisn by blocking direct outbound UDP/TCP port 53 traffic.</sys:String>
+  <sys:String x:Key="BlockDot853Desc">Blocks encrypted DNS-over-TLS traffic on port 853 to prevent filter bypass.</sys:String>
+  <sys:String x:Key="BlockPublicDohDesc">Blocks connections to known unfiltered DNS-over-HTTPS endpoints.</sys:String>
+  <sys:String x:Key="BlockVpnPortsDesc">Blocks standard WireGuard, OpenVPN, and L2TP/IPSec ports (may affect work VPNs).</sys:String>
+  <sys:String x:Key="BlockIncognitoDesc">Enforces browser policies to disable private and guest browsing modes.</sys:String>
+  <sys:String x:Key="EnforceSafeSearchDesc">Forces SafeSearch across Google, Bing, and DuckDuckGo via DNS and browser policies.</sys:String>
+  <sys:String x:Key="YouTubeRestrictedDesc">Applies YouTube Restricted Mode filtering level across supported browsers.</sys:String>
+  <sys:String x:Key="BlockVpnExtensionsDesc">Blocks installation of known free VPN and proxy browser extensions.</sys:String>
+  <sys:String x:Key="BlockBraveTorDesc">Disables the built-in Tor private window feature inside Brave Browser.</sys:String>
+  <sys:String x:Key="ProcessGuardDesc">Monitors and terminates known Tor browsers and filter-bypass utilities.</sys:String>
+  <sys:String x:Key="CustomListsSectionTitle">Custom Domain Rules</sys:String>
+  <sys:String x:Key="CustomBlocklistDesc">Domains listed here are always blocked locally by Hisn.</sys:String>
+  <sys:String x:Key="UnsavedChangesBanner">You have unsaved policy changes. Click Save Changes to apply them.</sys:String>
+  <sys:String x:Key="AppsPageSubtitle">Control per-application internet access using Windows Filtering Platform (WFP).</sys:String>
+  <sys:String x:Key="AppsFirewallPolicyTitle">Firewall Default &amp; Lock Policy</sys:String>
+  <sys:String x:Key="AppsFirewallPolicyDesc">Configure default behavior for newly discovered apps and Guardian Lock requirements.</sys:String>
+  <sys:String x:Key="SettingsSubtitle">Manage appearance, tamper resistance, diagnostics, and software updates.</sys:String>
+  <sys:String x:Key="SettingsSectionAppearance">Appearance &amp; Language</sys:String>
+  <sys:String x:Key="SettingsSectionProtection">Protection &amp; Tamper Resistance</sys:String>
+  <sys:String x:Key="SettingsSectionMaintenance">Maintenance &amp; Updates</sys:String>
+  <sys:String x:Key="LanguageDesc">Choose the display language and layout direction for Hisn.</sys:String>
+  <sys:String x:Key="ThemeDesc">Choose whether Hisn follows Windows theme or stays in dark or light mode.</sys:String>
+  <sys:String x:Key="ThemeSystem">Use system setting</sys:String>
+  <sys:String x:Key="ThemeDark">Dark</sys:String>
+  <sys:String x:Key="ThemeLight">Light</sys:String>
+  <sys:String x:Key="AboutHisnTitle">About Hisn</sys:String>
+  <sys:String x:Key="PinPlaceholder">Enter PIN...</sys:String>
 </ResourceDictionary>

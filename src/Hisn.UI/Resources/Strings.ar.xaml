@@ -171,4 +171,39 @@
   <sys:String x:Key="AppsRequireGuardianTitle">تطلب قفل الوصي لإلغاء حظر التطبيقات</sys:String>
   <sys:String x:Key="AppsRequireGuardianSubtitle">عند التفعيل، يتطلب السماح لتطبيق محظور أو تخفيف قيود الجدار الناري إدخال رمز PIN للوصي أو إتمام المهلة.</sys:String>
   <sys:String x:Key="CustomAllowlistHint">تتجاوز القائمة المسموحة الحظر المحلي وإعادة توجيه البحث الآمن فقط؛ تظل قيود مزود DNS العائلي سارية على النطاقات المحجوبة لديه.</sys:String>
+
+  <!-- Fluent 2 UI Subtitles & Sections -->
+  <sys:String x:Key="HomePageSubtitle">نظرة عامة فورية على حالة الحماية، إحصائيات DNS، وصحة الدروع.</sys:String>
+  <sys:String x:Key="BlockRateLabel">نسبة الحجب</sys:String>
+  <sys:String x:Key="ActiveShieldsMetricLabel">الدروع النشطة</sys:String>
+  <sys:String x:Key="SelfControlSubtitle">تحكم في فلترة DNS، قيود الشبكة والنواة، سياسات المتصفحات، وقوائم النطاقات المخصصة.</sys:String>
+  <sys:String x:Key="DnsProviderSectionDesc">اختر مزود DNS العائلي المعتمد للفلترة على مستوى النظام بالكامل.</sys:String>
+  <sys:String x:Key="LocalDnsToggleDesc">يشغّل محلل DNS محلي على 127.0.0.1 لتطبيق قوائم الحجب المخصصة والبحث الآمن.</sys:String>
+  <sys:String x:Key="BlockPort53Desc">يمنع التطبيقات من تجاوز الحصن عبر حجب اتصالات المنفذ 53 المباشرة.</sys:String>
+  <sys:String x:Key="BlockDot853Desc">يحجب حركة DNS المشفّرة عبر المنفذ 853 لمنع الالتفاف على الفلترة.</sys:String>
+  <sys:String x:Key="BlockPublicDohDesc">يحجب الاتصال بخوادم DoH العمومية غير المفلترة.</sys:String>
+  <sys:String x:Key="BlockVpnPortsDesc">يحجب منافذ VPN الشائعة مثل WireGuard وOpenVPN (قد يؤثر على شبكات VPN للعمل).</sys:String>
+  <sys:String x:Key="BlockIncognitoDesc">يفرض سياسات المتصفحات لتعطيل نوافذ التصفح الخفي ووضع الضيف.</sys:String>
+  <sys:String x:Key="EnforceSafeSearchDesc">يفرض البحث الآمن في Google وBing وDuckDuckGo عبر DNS وسياسات المتصفح.</sys:String>
+  <sys:String x:Key="YouTubeRestrictedDesc">يحدد مستوى تقييد المحتوى في يوتيوب عبر المتصفحات المدعومة.</sys:String>
+  <sys:String x:Key="BlockVpnExtensionsDesc">يمنع تثبيت إضافات VPN والبروكسي المجانية داخل المتصفحات.</sys:String>
+  <sys:String x:Key="BlockBraveTorDesc">يعطّل نافذة Tor المدمجة داخل متصفح Brave.</sys:String>
+  <sys:String x:Key="ProcessGuardDesc">يراقب ويغلق متصفحات Tor وأدوات كسر الحجب المعروفة تلقائياً.</sys:String>
+  <sys:String x:Key="CustomListsSectionTitle">قواعد النطاقات المخصصة</sys:String>
+  <sys:String x:Key="CustomBlocklistDesc">النطاقات المضافة هنا تُحجب محلياً بشكل دائم بواسطة الحصن.</sys:String>
+  <sys:String x:Key="UnsavedChangesBanner">لديك تعديلات غير محفوظة في السياسة. اضغط «حفظ التغييرات» لتطبيقها.</sys:String>
+  <sys:String x:Key="AppsPageSubtitle">تحكم في وصول كل تطبيق للإنترنت على مستوى جدار الحماية (WFP).</sys:String>
+  <sys:String x:Key="AppsFirewallPolicyTitle">سياسة الجدار الناري وقفل الوصي</sys:String>
+  <sys:String x:Key="AppsFirewallPolicyDesc">اضبط السلوك الافتراضي للتطبيقات الجديدة ومتطلبات قفل الوصي.</sys:String>
+  <sys:String x:Key="SettingsSubtitle">إدارة المظهر واللغة، مقاومة التلاعب، تقارير الأعطال، وتحديثات النظام.</sys:String>
+  <sys:String x:Key="SettingsSectionAppearance">المظهر واللغة</sys:String>
+  <sys:String x:Key="SettingsSectionProtection">الحماية ومقاومة التلاعب</sys:String>
+  <sys:String x:Key="SettingsSectionMaintenance">الصيانة والتحديثات</sys:String>
+  <sys:String x:Key="LanguageDesc">اختر لغة عرض الواجهة واتجاه النصوص في تطبيق حِصْن.</sys:String>
+  <sys:String x:Key="ThemeDesc">اختر ما إذا كان حِصْن يتبع مظهر ويندوز أو يلتزم بالوضع الداكن أو الفاتح.</sys:String>
+  <sys:String x:Key="ThemeSystem">اتّباع إعدادات النظام</sys:String>
+  <sys:String x:Key="ThemeDark">داكن</sys:String>
+  <sys:String x:Key="ThemeLight">فاتح</sys:String>
+  <sys:String x:Key="AboutHisnTitle">حول حِصْن</sys:String>
+  <sys:String x:Key="PinPlaceholder">أدخل الرمز السري...</sys:String>
 </ResourceDictionary>

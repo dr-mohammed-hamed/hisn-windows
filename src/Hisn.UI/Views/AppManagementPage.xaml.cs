@@ -19,17 +19,16 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
         _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
 
         DataContext = _viewModel;
-        _viewModel.ConfirmWarningAsync = ShowWarningDialogAsync;
 
         Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
     }
 
-    private void OnPinCleared(object? sender, EventArgs e) => GuardianPinBox.Clear();
+    private void OnPinCleared(object? sender, EventArgs e) => GuardianPinBox.Password = string.Empty;
 
     private void OnGuardianPinChanged(object sender, RoutedEventArgs e)
     {
-        if (sender is PasswordBox box)
+        if (sender is Wpf.Ui.Controls.PasswordBox box)
         {
             _viewModel.GuardianPinInput = box.Password;
         }
@@ -39,6 +38,7 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
     {
         try
         {
+            _viewModel.ConfirmWarningAsync = ShowWarningDialogAsync;
             _viewModel.PinInputCleared -= OnPinCleared;
             _viewModel.PinInputCleared += OnPinCleared;
             _lifetimeCts?.Cancel();
@@ -58,6 +58,11 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
+        if (ReferenceEquals(_viewModel.ConfirmWarningAsync?.Target, this))
+        {
+            _viewModel.ConfirmWarningAsync = null;
+        }
+
         _viewModel.PinInputCleared -= OnPinCleared;
         _lifetimeCts?.Cancel();
         _lifetimeCts?.Dispose();
@@ -131,6 +136,12 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
 
     public void Dispose()
     {
+        if (ReferenceEquals(_viewModel.ConfirmWarningAsync?.Target, this))
+        {
+            _viewModel.ConfirmWarningAsync = null;
+        }
+
+        _viewModel.PinInputCleared -= OnPinCleared;
         _lifetimeCts?.Cancel();
         _lifetimeCts?.Dispose();
         _lifetimeCts = null;

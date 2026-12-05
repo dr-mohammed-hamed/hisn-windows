@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using Hisn.UI.Converters;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Markup;
 using Xunit;
@@ -76,9 +77,17 @@ public sealed class WpfStaTestFixture : IDisposable
                 app.Resources.MergedDictionaries.Add(new ControlsDictionary());
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary
                 {
+                    Source = new Uri("pack://application:,,,/Hisn.UI;component/Resources/Styles.xaml", UriKind.Absolute)
+                });
+                app.Resources.MergedDictionaries.Add(new ResourceDictionary
+                {
                     Source = new Uri("pack://application:,,,/Hisn.UI;component/Resources/Strings.ar.xaml", UriKind.Absolute)
                 });
                 app.Resources["BoolToVisibility"] = new BooleanToVisibilityConverter();
+                app.Resources["StringNotEmptyToVisibility"] = new StringNotEmptyToVisibilityConverter();
+                app.Resources["InverseBoolToVisibility"] = new InverseBoolToVisibilityConverter();
+                app.Resources["ToneToInfoBarSeverity"] = new ToneToInfoBarSeverityConverter();
+                app.Resources["BoolToAppearance"] = new BoolToAppearanceConverter();
             }
 
             _dispatcher = Dispatcher.CurrentDispatcher;

@@ -2,9 +2,10 @@
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      xmlns:controls="clr-namespace:Hisn.UI.Controls"
       Title="AppManagementPage">
 
-  <Grid Margin="32,24,32,24" MaxWidth="920" HorizontalAlignment="Stretch">
+  <Grid Margin="32,20,32,24" MaxWidth="1040" HorizontalAlignment="Stretch">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
@@ -13,74 +14,89 @@
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <ui:TextBlock Grid.Row="0" Text="{DynamicResource AppsPageTitle}" FontTypography="Title" />
+    <controls:PageHeaderControl Grid.Row="0"
+                                Title="{DynamicResource AppsPageTitle}"
+                                Subtitle="{DynamicResource AppsPageSubtitle}">
+      <controls:PageHeaderControl.ActionContent>
+        <StackPanel Orientation="Horizontal">
+          <ui:Button Content="{DynamicResource AppsBtnAddExe}"
+                     Icon="{ui:SymbolIcon Add24}"
+                     Appearance="Primary"
+                     Click="OnAddExeClick" />
+          <ui:Button Content="{DynamicResource AppsBtnRefresh}"
+                     Icon="{ui:SymbolIcon ArrowClockwise24}"
+                     Command="{Binding RefreshAppsCommand}"
+                     Appearance="Secondary"
+                     Margin="8,0,0,0" />
+        </StackPanel>
+      </controls:PageHeaderControl.ActionContent>
+    </controls:PageHeaderControl>
 
-    <!-- Card 1: Master Default-Block & Guardian Lock Toggles -->
-    <ui:Card Grid.Row="1" Margin="0,12,0,0">
+    <!-- Collapsible Firewall Default & Lock Policy -->
+    <ui:CardExpander Grid.Row="1"
+                     Style="{StaticResource HisnCardExpanderStyle}"
+                     IsExpanded="False">
+      <ui:CardExpander.Header>
+        <controls:SettingRowHeaderControl Icon="Shield24"
+                                          Title="{DynamicResource AppsFirewallPolicyTitle}"
+                                          Description="{DynamicResource AppsFirewallPolicyDesc}" />
+      </ui:CardExpander.Header>
       <StackPanel>
-        <ui:CardControl>
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
           <ui:CardControl.Header>
-            <StackPanel>
-              <ui:TextBlock Text="{DynamicResource AppsMasterBlockToggleTitle}" FontTypography="BodyStrong" />
-              <ui:TextBlock Text="{DynamicResource AppsMasterBlockToggleSubtitle}"
-                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                            TextWrapping="Wrap"
-                            Margin="0,4,0,0" />
-            </StackPanel>
+            <controls:SettingRowHeaderControl Icon="ShieldProhibited24"
+                                              Title="{DynamicResource AppsMasterBlockToggleTitle}"
+                                              Description="{DynamicResource AppsMasterBlockToggleSubtitle}" />
           </ui:CardControl.Header>
           <ui:ToggleSwitch IsChecked="{Binding BlockNewAppsByDefault, Mode=TwoWay}"
                            Command="{Binding SaveBlockNewAppsCommand}" />
         </ui:CardControl>
 
-        <ui:CardControl Margin="0,12,0,0">
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}"
+                        Margin="0">
           <ui:CardControl.Header>
-            <StackPanel>
-              <ui:TextBlock Text="{DynamicResource AppsRequireGuardianTitle}" FontTypography="BodyStrong" />
-              <ui:TextBlock Text="{DynamicResource AppsRequireGuardianSubtitle}"
-                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                            TextWrapping="Wrap"
-                            Margin="0,4,0,0" />
-            </StackPanel>
+            <controls:SettingRowHeaderControl Icon="LockClosed24"
+                                              Title="{DynamicResource AppsRequireGuardianTitle}"
+                                              Description="{DynamicResource AppsRequireGuardianSubtitle}" />
           </ui:CardControl.Header>
           <ui:ToggleSwitch IsChecked="{Binding RequireGuardianForWeakening, Mode=TwoWay}"
                            Command="{Binding SaveRequireGuardianCommand}" />
         </ui:CardControl>
       </StackPanel>
-    </ui:Card>
+    </ui:CardExpander>
 
-    <!-- Guardian Authorization Prompt (shown when unblocking apps with Guardian lock enabled) -->
+    <!-- Guardian Authorization Prompt -->
     <ui:Card Grid.Row="2"
-             Margin="0,12,0,0"
+             Margin="0,0,0,8"
              Visibility="{Binding IsGuardianPromptVisible, Converter={StaticResource BoolToVisibility}}">
       <StackPanel>
-        <ui:TextBlock Text="{DynamicResource GuardianAuthHeader}" FontTypography="BodyStrong" />
-        <ui:TextBlock Text="{Binding GuardianPromptMessage}"
-                      TextWrapping="Wrap"
-                      Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                      Margin="0,4,0,8" />
+        <controls:SettingRowHeaderControl Icon="LockClosed24"
+                                          Title="{DynamicResource GuardianAuthHeader}"
+                                          Description="{Binding GuardianPromptMessage}" />
 
         <StackPanel Orientation="Horizontal"
                     Visibility="{Binding GuardianHasPin, Converter={StaticResource BoolToVisibility}}"
-                    Margin="0,0,0,8">
-          <PasswordBox x:Name="GuardianPinBox"
-                       Width="220"
-                       FlowDirection="LeftToRight"
-                       PasswordChanged="OnGuardianPinChanged" />
+                    Margin="0,10,0,10">
+          <ui:PasswordBox x:Name="GuardianPinBox"
+                          PlaceholderText="{DynamicResource PinPlaceholder}"
+                          Width="240"
+                          FlowDirection="LeftToRight"
+                          PasswordChanged="OnGuardianPinChanged" />
         </StackPanel>
 
         <ui:Button Command="{Binding AuthorizeAndSaveCommand}"
                    Content="{DynamicResource BtnAuthorizeAndSave}"
-                   Appearance="Primary" />
+                   Appearance="Primary"
+                   Margin="0,8,0,0" />
       </StackPanel>
     </ui:Card>
 
-    <!-- Card 2: Search, Filters & Actions Toolbar -->
-    <ui:Card Grid.Row="3" Margin="0,12,0,0">
+    <!-- Compact Search & Filter Toolbar -->
+    <ui:Card Grid.Row="3" Margin="0,0,0,8">
       <StackPanel>
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
 
@@ -90,88 +106,39 @@
                       Icon="{ui:SymbolIcon Search24}"
                       MinWidth="240" />
 
-          <ui:Button Grid.Column="1"
-                     Content="{DynamicResource AppsBtnAddExe}"
-                     Icon="{ui:SymbolIcon Add24}"
-                     Appearance="Primary"
-                     Margin="8,0,0,0"
-                     Click="OnAddExeClick" />
-
-          <ui:Button Grid.Column="2"
-                     Content="{DynamicResource AppsBtnRefresh}"
-                     Icon="{ui:SymbolIcon ArrowClockwise24}"
-                     Command="{Binding RefreshAppsCommand}"
-                     Margin="8,0,0,0" />
+          <StackPanel Grid.Column="1"
+                      Orientation="Horizontal"
+                      Margin="12,0,0,0"
+                      VerticalAlignment="Center">
+            <ui:Button Content="{DynamicResource AppsFilterAll}"
+                       Command="{Binding SetFilterCommand}"
+                       CommandParameter="All"
+                       Appearance="{Binding IsFilterAll, Converter={StaticResource BoolToAppearance}}"
+                       Margin="0,0,6,0" />
+            <ui:Button Content="{DynamicResource AppsFilterAllowed}"
+                       Command="{Binding SetFilterCommand}"
+                       CommandParameter="Allowed"
+                       Appearance="{Binding IsFilterAllowed, Converter={StaticResource BoolToAppearance}}"
+                       Margin="0,0,6,0" />
+            <ui:Button Content="{DynamicResource AppsFilterBlocked}"
+                       Command="{Binding SetFilterCommand}"
+                       CommandParameter="Blocked"
+                       Appearance="{Binding IsFilterBlocked, Converter={StaticResource BoolToAppearance}}"
+                       Margin="0,0,6,0" />
+            <ui:Button Content="{DynamicResource AppsFilterSystem}"
+                       Command="{Binding SetFilterCommand}"
+                       CommandParameter="System"
+                       Appearance="{Binding IsFilterSystem, Converter={StaticResource BoolToAppearance}}" />
+          </StackPanel>
         </Grid>
 
-        <!-- Filter Buttons -->
-        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-          <ui:Button Content="{DynamicResource AppsFilterAll}"
-                     Command="{Binding SetFilterCommand}"
-                     CommandParameter="All"
-                     Margin="0,0,6,0">
-            <ui:Button.Style>
-              <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsFilterAll}" Value="True">
-                    <Setter Property="Appearance" Value="Primary" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </ui:Button.Style>
-          </ui:Button>
-
-          <ui:Button Content="{DynamicResource AppsFilterAllowed}"
-                     Command="{Binding SetFilterCommand}"
-                     CommandParameter="Allowed"
-                     Margin="0,0,6,0">
-            <ui:Button.Style>
-              <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsFilterAllowed}" Value="True">
-                    <Setter Property="Appearance" Value="Primary" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </ui:Button.Style>
-          </ui:Button>
-
-          <ui:Button Content="{DynamicResource AppsFilterBlocked}"
-                     Command="{Binding SetFilterCommand}"
-                     CommandParameter="Blocked"
-                     Margin="0,0,6,0">
-            <ui:Button.Style>
-              <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsFilterBlocked}" Value="True">
-                    <Setter Property="Appearance" Value="Primary" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </ui:Button.Style>
-          </ui:Button>
-
-          <ui:Button Content="{DynamicResource AppsFilterSystem}"
-                     Command="{Binding SetFilterCommand}"
-                     CommandParameter="System">
-            <ui:Button.Style>
-              <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsFilterSystem}" Value="True">
-                    <Setter Property="Appearance" Value="Primary" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </ui:Button.Style>
-          </ui:Button>
-        </StackPanel>
-
-        <ui:TextBlock Text="{Binding StatusMessage}"
-                      Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                      TextWrapping="Wrap"
-                      Margin="0,8,0,0">
-          <ui:TextBlock.Style>
-            <Style TargetType="ui:TextBlock">
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Informational"
+                    Message="{Binding StatusMessage}"
+                    Margin="0,10,0,0">
+          <ui:InfoBar.Style>
+            <Style TargetType="ui:InfoBar">
               <Setter Property="Visibility" Value="Visible" />
               <Style.Triggers>
                 <DataTrigger Binding="{Binding StatusMessage}" Value="">
@@ -182,14 +149,13 @@
                 </DataTrigger>
               </Style.Triggers>
             </Style>
-          </ui:TextBlock.Style>
-        </ui:TextBlock>
+          </ui:InfoBar.Style>
+        </ui:InfoBar>
       </StackPanel>
     </ui:Card>
 
-    <!-- Card 3: Applications List (Virtualized Viewport) -->
+    <!-- Applications List (Virtualized Viewport) -->
     <ui:Card Grid.Row="4"
-             Margin="0,12,0,0"
              VerticalAlignment="Stretch"
              VerticalContentAlignment="Stretch">
       <Grid>
@@ -199,7 +165,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-          <!-- Inline Refreshing Bar (keeps existing list visible underneath) -->
+          <!-- Inline Refreshing Bar -->
           <StackPanel Orientation="Horizontal"
                       Margin="0,0,0,10"
                       Visibility="{Binding IsRefreshing, Converter={StaticResource BoolToVisibility}}">
@@ -265,6 +231,7 @@
                  Background="Transparent"
                  BorderThickness="0"
                  Padding="0"
+                 ItemContainerStyle="{StaticResource HisnVirtualizedListBoxItemStyle}"
                  VirtualizingPanel.IsVirtualizing="True"
                  VirtualizingPanel.VirtualizationMode="Recycling"
                  VirtualizingPanel.ScrollUnit="Pixel"
@@ -276,62 +243,43 @@
               <VirtualizingStackPanel />
             </ItemsPanelTemplate>
           </ListBox.ItemsPanel>
-          <ListBox.ItemContainerStyle>
-            <Style TargetType="ListBoxItem">
-              <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-              <Setter Property="Padding" Value="0" />
-              <Setter Property="Margin" Value="0" />
-              <Setter Property="Background" Value="Transparent" />
-              <Setter Property="BorderThickness" Value="0" />
-              <Setter Property="Focusable" Value="False" />
-              <Setter Property="Template">
-                <Setter.Value>
-                  <ControlTemplate TargetType="ListBoxItem">
-                    <ContentPresenter />
-                  </ControlTemplate>
-                </Setter.Value>
-              </Setter>
-            </Style>
-          </ListBox.ItemContainerStyle>
           <ListBox.ItemTemplate>
             <DataTemplate>
-              <Border Padding="12,10"
-                      Margin="0,0,0,8"
-                      CornerRadius="6"
-                      Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
+              <Border Style="{StaticResource HisnRowSurfaceBorderStyle}"
+                      Margin="0,0,0,8">
                 <Grid>
                   <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                   </Grid.ColumnDefinitions>
 
-                  <StackPanel Grid.Column="0">
+                  <!-- App Icon Avatar -->
+                  <Border Grid.Column="0"
+                          Width="36"
+                          Height="36"
+                          CornerRadius="8"
+                          Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                          Margin="0,0,12,0"
+                          VerticalAlignment="Center">
+                    <ui:SymbolIcon Symbol="{Binding RowIcon}"
+                                   FontSize="18"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                  </Border>
+
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <!-- Title + Trust Tier Badge -->
                     <StackPanel Orientation="Horizontal">
                       <ui:TextBlock Text="{Binding DisplayName}"
                                     FontTypography="BodyStrong"
                                     VerticalAlignment="Center" />
 
-                      <Border CornerRadius="4"
-                              Padding="6,2"
-                              Margin="8,0,0,0"
-                              VerticalAlignment="Center">
-                        <Border.Style>
-                          <Style TargetType="Border">
-                            <Setter Property="Visibility" Value="Visible" />
-                            <Setter Property="Background" Value="#26D83B01" />
-                            <Style.Triggers>
-                              <DataTrigger Binding="{Binding HasTrustBadge}" Value="False">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                              </DataTrigger>
-                              <DataTrigger Binding="{Binding IsImmutable}" Value="True">
-                                <Setter Property="Background" Value="#220078D4" />
-                              </DataTrigger>
-                            </Style.Triggers>
-                          </Style>
-                        </Border.Style>
-                        <ui:TextBlock Text="{Binding TrustBadgeText}" FontTypography="Caption" />
-                      </Border>
+                      <controls:StatusBadgeControl Text="{Binding TrustBadgeText}"
+                                                   Tone="{Binding TrustTone}"
+                                                   Visibility="{Binding HasTrustBadge, Converter={StaticResource BoolToVisibility}}"
+                                                   Margin="8,0,0,0"
+                                                   VerticalAlignment="Center" />
                     </StackPanel>
 
                     <!-- Normalized .exe Path (strictly LeftToRight) -->
@@ -345,24 +293,14 @@
 
                     <!-- Signature & Status Badges -->
                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                      <Border CornerRadius="4"
-                              Padding="6,2"
-                              Margin="0,0,6,0">
-                        <Border.Style>
-                          <Style TargetType="Border">
-                            <Setter Property="Background" Value="#26107C10" />
-                            <Style.Triggers>
-                              <DataTrigger Binding="{Binding IsAllowed}" Value="False">
-                                <Setter Property="Background" Value="#26C50F1F" />
-                              </DataTrigger>
-                            </Style.Triggers>
-                          </Style>
-                        </Border.Style>
-                        <ui:TextBlock Text="{Binding StatusBadgeText}" FontTypography="Caption" />
-                      </Border>
+                      <controls:StatusBadgeControl Text="{Binding StatusBadgeText}"
+                                                   Tone="{Binding StatusTone}"
+                                                   Margin="0,0,6,0" />
 
-                      <Border CornerRadius="4"
-                              Padding="6,2"
+                      <Border CornerRadius="12"
+                              Padding="10,4"
+                              BorderThickness="1"
+                              BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                               Background="{DynamicResource SubtleFillColorSecondaryBrush}">
                         <ui:TextBlock Text="{Binding SignatureBadgeText}"
                                       FontTypography="Caption"
@@ -371,9 +309,10 @@
                     </StackPanel>
                   </StackPanel>
 
-                  <ui:ToggleSwitch Grid.Column="1"
+                  <ui:ToggleSwitch Grid.Column="2"
                                    VerticalAlignment="Center"
                                    Margin="12,0,0,0"
+                                   AutomationProperties.Name="{Binding DisplayName}"
                                    IsChecked="{Binding IsAllowed, Mode=TwoWay}"
                                    IsEnabled="{Binding IsToggleEnabled}"
                                    Click="OnAppToggleClick"

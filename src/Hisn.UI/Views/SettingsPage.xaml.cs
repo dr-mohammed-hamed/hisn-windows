@@ -12,14 +12,15 @@ public partial class SettingsPage : Page
         DataContext = viewModel;
         void OnPinsCleared(object? _, EventArgs __)
         {
-            CurrentPinBox.Clear();
-            NewPinBox.Clear();
-            PausePinBox.Clear();
-            UninstallPinBox.Clear();
+            CurrentPinBox.Password = string.Empty;
+            NewPinBox.Password = string.Empty;
+            PausePinBox.Password = string.Empty;
+            UninstallPinBox.Password = string.Empty;
         }
 
         Loaded += (_, _) =>
         {
+            viewModel.PinInputsCleared -= OnPinsCleared;
             viewModel.PinInputsCleared += OnPinsCleared;
             if (viewModel.LoadGuardianStatusCommand.CanExecute(null))
             {
@@ -35,7 +36,7 @@ public partial class SettingsPage : Page
 
     private void OnCurrentPinChanged(object sender, RoutedEventArgs e)
     {
-        if (DataContext is SettingsViewModel vm && sender is PasswordBox box)
+        if (DataContext is SettingsViewModel vm && sender is Wpf.Ui.Controls.PasswordBox box)
         {
             vm.CurrentPinInput = box.Password;
         }
@@ -43,7 +44,7 @@ public partial class SettingsPage : Page
 
     private void OnNewPinChanged(object sender, RoutedEventArgs e)
     {
-        if (DataContext is SettingsViewModel vm && sender is PasswordBox box)
+        if (DataContext is SettingsViewModel vm && sender is Wpf.Ui.Controls.PasswordBox box)
         {
             vm.NewPinInput = box.Password;
         }
@@ -51,7 +52,7 @@ public partial class SettingsPage : Page
 
     private void OnPausePinChanged(object sender, RoutedEventArgs e)
     {
-        if (DataContext is SettingsViewModel vm && sender is PasswordBox box)
+        if (DataContext is SettingsViewModel vm && sender is Wpf.Ui.Controls.PasswordBox box)
         {
             vm.PausePinInput = box.Password;
         }
@@ -59,7 +60,7 @@ public partial class SettingsPage : Page
 
     private void OnUninstallPinChanged(object sender, RoutedEventArgs e)
     {
-        if (DataContext is SettingsViewModel vm && sender is PasswordBox box)
+        if (DataContext is SettingsViewModel vm && sender is Wpf.Ui.Controls.PasswordBox box)
         {
             vm.UninstallPinInput = box.Password;
         }

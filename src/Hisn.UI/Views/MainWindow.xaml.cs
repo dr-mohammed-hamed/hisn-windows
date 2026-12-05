@@ -15,24 +15,36 @@ namespace Hisn.UI.Views;
 public partial class MainWindow : FluentWindow
 {
     private readonly LocalizationService _localizationService;
+    private readonly Hisn.UI.Services.ThemeService? _themeService;
     private bool _isExplicitExit;
     private bool _hasInitialNavigated;
+    private bool _isThemeWatcherActive;
 
     public MainWindow(
         MainViewModel viewModel,
         LocalizationService localizationService,
         INavigationService navigationService,
-        INavigationViewPageProvider pageProvider)
+        INavigationViewPageProvider pageProvider,
+        ISnackbarService? snackbarService = null,
+        IContentDialogService? contentDialogService = null,
+        Hisn.UI.Services.ThemeService? themeService = null)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
         ArgumentNullException.ThrowIfNull(navigationService);
         ArgumentNullException.ThrowIfNull(pageProvider);
         _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+        _themeService = themeService;
 
         InitializeComponent();
         DataContext = viewModel;
+        snackbarService?.SetSnackbarPresenter(SnackbarPresenter);
+        contentDialogService?.SetDialogHost(RootContentDialog);
 
-        SystemThemeWatcher.Watch(this);
+        SyncSystemThemeWatcher();
+        if (_themeService is not null)
+        {
+            _themeService.ThemeChanged += OnThemeChanged;
+        }
 
         if (Application.Current is not null)
         {
@@ -156,6 +168,11 @@ public partial class MainWindow : FluentWindow
     protected override void OnClosed(EventArgs e)
     {
         _localizationService.LanguageChanged -= OnLanguageChanged;
+        if (_themeService is not null)
+        {
+            _themeService.ThemeChanged -= OnThemeChanged;
+        }
+
         RootNavigation.Navigated -= OnRootNavigationNavigated;
 
         if (Application.Current is not null)
@@ -163,9 +180,34 @@ public partial class MainWindow : FluentWindow
             Application.Current.SessionEnding -= OnSessionEnding;
         }
 
-        SystemThemeWatcher.UnWatch(this);
+        if (_isThemeWatcherActive)
+        {
+            SystemThemeWatcher.UnWatch(this);
+            _isThemeWatcherActive = false;
+        }
+
         TrayIcon.Dispose();
         base.OnClosed(e);
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        SyncSystemThemeWatcher();
+    }
+
+    private void SyncSystemThemeWatcher()
+    {
+        var shouldWatch = (_themeService?.CurrentTheme ?? AppThemePreference.System) == AppThemePreference.System;
+        if (shouldWatch && !_isThemeWatcherActive)
+        {
+            SystemThemeWatcher.Watch(this);
+            _isThemeWatcherActive = true;
+        }
+        else if (!shouldWatch && _isThemeWatcherActive)
+        {
+            SystemThemeWatcher.UnWatch(this);
+            _isThemeWatcherActive = false;
+        }
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
@@ -234,6 +276,16 @@ public partial class MainWindow : FluentWindow
         if (TrayIcon.Menu is { } trayMenu && trayMenu.FlowDirection != direction)
         {
             trayMenu.FlowDirection = direction;
+        }
+
+        if (SnackbarPresenter.FlowDirection != direction)
+        {
+            SnackbarPresenter.FlowDirection = direction;
+        }
+
+        if (RootContentDialog.FlowDirection != direction)
+        {
+            RootContentDialog.FlowDirection = direction;
         }
     }
 

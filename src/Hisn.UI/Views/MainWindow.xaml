@@ -32,6 +32,8 @@
     <ui:NavigationView x:Name="RootNavigation"
                        Grid.Row="1"
                        PaneDisplayMode="Left"
+                       OpenPaneLength="240"
+                       Transition="FadeInWithSlide"
                        IsBackButtonVisible="Collapsed">
       <ui:NavigationView.MenuItems>
         <ui:NavigationViewItem Content="{DynamicResource NavHome}"
@@ -55,6 +57,13 @@
                                TargetPageType="{x:Type views:SettingsPage}" />
       </ui:NavigationView.FooterMenuItems>
     </ui:NavigationView>
+
+    <ui:SnackbarPresenter x:Name="SnackbarPresenter"
+                          Grid.Row="1"
+                          Margin="24,0,24,24" />
+
+    <ui:ContentDialogHost x:Name="RootContentDialog"
+                          Grid.Row="1" />
 
     <tray:NotifyIcon x:Name="TrayIcon"
                      Icon="pack://application:,,,/Hisn.UI;component/Assets/hisn.ico"

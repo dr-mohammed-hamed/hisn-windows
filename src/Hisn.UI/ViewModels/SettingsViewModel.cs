@@ -9,15 +9,20 @@ using Hisn.Ipc.Contracts;
 using Hisn.Ipc.Dtos;
 using Hisn.UI.Services;
 using Microsoft.Win32;
+using Wpf.Ui;
+using Wpf.Ui.Controls;
 
 namespace Hisn.UI.ViewModels;
 
 public sealed record CooldownOption(int Minutes, string Label);
 
-public sealed partial class SettingsViewModel : ObservableObject
+public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 {
     private readonly IIpcClient _ipcClient;
     private readonly LocalizationService _localizationService;
+    private readonly Hisn.UI.Services.ThemeService? _themeService;
+    private readonly ISnackbarService? _snackbarService;
+    private readonly SemaphoreSlim _operationLock = new(1, 1);
     private GuardianStatusDto? _lastGuardianStatus;
     private UninstallStatusDto? _lastUninstallStatus;
     private UpdateStatusDto? _lastUpdateStatus;
@@ -28,6 +33,13 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private string _currentLanguageName = "العربية (Arabic)";
+
+    [ObservableProperty]
+    private AppThemePreference _selectedTheme = AppThemePreference.System;
+
+    public bool IsArabicSelected => _localizationService.CurrentLanguage == SupportedLanguage.Arabic;
+
+    public bool IsEnglishSelected => _localizationService.CurrentLanguage == SupportedLanguage.English;
 
     [ObservableProperty]
     private string _version = ResolveUiVersion();
@@ -117,10 +129,21 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public ObservableCollection<CooldownOption> CooldownOptions { get; } = [];
 
-    public SettingsViewModel(IIpcClient ipcClient, LocalizationService localizationService)
+    public SettingsViewModel(
+        IIpcClient ipcClient,
+        LocalizationService localizationService,
+        Hisn.UI.Services.ThemeService? themeService = null,
+        ISnackbarService? snackbarService = null)
     {
         _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
         _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+        _themeService = themeService;
+        _snackbarService = snackbarService;
+        if (_themeService is not null)
+        {
+            _selectedTheme = _themeService.CurrentTheme;
+        }
+
         RebuildCooldownOptions();
         _localizationService.LanguageChanged += (_, _) =>
         {
@@ -128,7 +151,14 @@ public sealed partial class SettingsViewModel : ObservableObject
             RenderGuardianStatusSummary();
             RenderUninstallStatus();
             RenderUpdateStatus();
+            OnPropertyChanged(nameof(IsArabicSelected));
+            OnPropertyChanged(nameof(IsEnglishSelected));
         };
+    }
+
+    partial void OnSelectedThemeChanged(AppThemePreference value)
+    {
+        _themeService?.ApplyTheme(value);
     }
 
     private void RebuildCooldownOptions()
@@ -145,37 +175,47 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadGuardianStatusAsync(CancellationToken cancellationToken)
     {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         try
         {
-            var statusTask = _ipcClient.GetGuardianStatusAsync(cancellationToken);
-            var snapshotTask = _ipcClient.GetProtectionSnapshotAsync(cancellationToken);
-            var uninstallTask = _ipcClient.GetUninstallStatusAsync(cancellationToken);
-            var updateTask = _ipcClient.GetUpdateStatusAsync(cancellationToken);
-            await Task.WhenAll(statusTask, snapshotTask, uninstallTask, updateTask).ConfigureAwait(true);
-
-            _lastGuardianStatus = await statusTask.ConfigureAwait(true);
-            _lastUninstallStatus = await uninstallTask.ConfigureAwait(true);
-            _lastUpdateStatus = await updateTask.ConfigureAwait(true);
-            if (await snapshotTask.ConfigureAwait(true) is { ServiceVersion: { Length: > 0 } svcVersion })
-            {
-                Version = svcVersion;
-                CurrentAppVersion = svcVersion;
-            }
-
-            if (_lastGuardianStatus is { } status)
-            {
-                HasPin = status.HasPin;
-                SelectedCooldownMinutes = status.CooldownMinutes;
-            }
-
-            RenderGuardianStatusSummary();
-            RenderUninstallStatus();
-            RenderUpdateStatus();
+            await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Cancelled
         }
+        finally
+        {
+            _operationLock.Release();
+        }
+    }
+
+    private async Task LoadGuardianStatusCoreAsync(CancellationToken cancellationToken)
+    {
+        var statusTask = _ipcClient.GetGuardianStatusAsync(cancellationToken);
+        var snapshotTask = _ipcClient.GetProtectionSnapshotAsync(cancellationToken);
+        var uninstallTask = _ipcClient.GetUninstallStatusAsync(cancellationToken);
+        var updateTask = _ipcClient.GetUpdateStatusAsync(cancellationToken);
+        await Task.WhenAll(statusTask, snapshotTask, uninstallTask, updateTask).ConfigureAwait(true);
+
+        _lastGuardianStatus = await statusTask.ConfigureAwait(true);
+        _lastUninstallStatus = await uninstallTask.ConfigureAwait(true);
+        _lastUpdateStatus = await updateTask.ConfigureAwait(true);
+        if (await snapshotTask.ConfigureAwait(true) is { ServiceVersion: { Length: > 0 } svcVersion })
+        {
+            Version = svcVersion;
+            CurrentAppVersion = svcVersion;
+        }
+
+        if (_lastGuardianStatus is { } status)
+        {
+            HasPin = status.HasPin;
+            SelectedCooldownMinutes = status.CooldownMinutes;
+        }
+
+        RenderGuardianStatusSummary();
+        RenderUninstallStatus();
+        RenderUpdateStatus();
     }
 
     private void RenderGuardianStatusSummary()
@@ -210,6 +250,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task SaveGuardianLockAsync(CancellationToken cancellationToken)
     {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsBusy = true;
         GuardianActionMessage = string.Empty;
         try
@@ -246,7 +287,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                         CultureInfo.CurrentCulture,
                         _localizationService.GetString("CooldownRemainingFormat"),
                         unlock.RemainingSeconds);
-                    await LoadGuardianStatusAsync(cancellationToken).ConfigureAwait(true);
+                    await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
                     return;
                 }
             }
@@ -257,7 +298,13 @@ public sealed partial class SettingsViewModel : ObservableObject
                 NewPinInput = string.Empty;
                 CurrentPinInput = string.Empty;
                 PinInputsCleared?.Invoke(this, EventArgs.Empty);
-                await LoadGuardianStatusAsync(cancellationToken).ConfigureAwait(true);
+                await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
+                _snackbarService?.Show(
+                    _localizationService.GetString("GuardianLockTitle"),
+                    GuardianActionMessage,
+                    ControlAppearance.Success,
+                    new SymbolIcon(SymbolRegular.CheckmarkCircle24),
+                    TimeSpan.FromSeconds(3));
             }
             else if (string.Equals(result.Status, "ServiceOffline", StringComparison.Ordinal))
             {
@@ -283,6 +330,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+            _operationLock.Release();
         }
     }
 
@@ -299,10 +347,24 @@ public sealed partial class SettingsViewModel : ObservableObject
             DiagnosticsExportStatus = result.Success && !string.IsNullOrWhiteSpace(result.ZipFilePath)
                 ? string.Format(CultureInfo.CurrentCulture, _localizationService.GetString("DiagnosticsExportedFormat"), Path.GetFullPath(result.ZipFilePath))
                 : result.ErrorMessage ?? _localizationService.GetString("DiagnosticsExportFailed");
+
+            if (result.Success)
+            {
+                _snackbarService?.Show(
+                    _localizationService.GetString("DiagnosticsExportTitle"),
+                    DiagnosticsExportStatus,
+                    ControlAppearance.Success,
+                    new SymbolIcon(SymbolRegular.CheckmarkCircle24),
+                    TimeSpan.FromSeconds(4));
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Cancelled
+        }
+        catch (Exception ex)
+        {
+            DiagnosticsExportStatus = ex.Message;
         }
         finally
         {
@@ -313,6 +375,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private async Task SafePauseProtectionAsync(CancellationToken cancellationToken)
     {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsBusy = true;
         PauseStatusMessage = string.Empty;
         try
@@ -329,6 +392,15 @@ public sealed partial class SettingsViewModel : ObservableObject
                 PauseStatusMessage = failed is null
                     ? _localizationService.GetString("SafePauseSucceeded")
                     : failed.ErrorMessage ?? _localizationService.GetString("SafePauseFailed");
+                if (failed is null)
+                {
+                    _snackbarService?.Show(
+                        _localizationService.GetString("SafePauseTitle"),
+                        PauseStatusMessage,
+                        ControlAppearance.Success,
+                        new SymbolIcon(SymbolRegular.CheckmarkCircle24),
+                        TimeSpan.FromSeconds(3));
+                }
             }
             else if (unlock.Status is "CooldownStarted" or "CooldownPending")
             {
@@ -336,7 +408,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                     CultureInfo.CurrentCulture,
                     _localizationService.GetString("CooldownRemainingFormat"),
                     unlock.RemainingSeconds);
-                await LoadGuardianStatusAsync(cancellationToken).ConfigureAwait(true);
+                await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
             }
             else
             {
@@ -350,12 +422,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+            _operationLock.Release();
         }
     }
 
     [RelayCommand]
     private async Task RequestUninstallAsync(CancellationToken cancellationToken)
     {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsBusy = true;
         UninstallActionError = string.Empty;
         try
@@ -383,12 +457,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+            _operationLock.Release();
         }
     }
 
     [RelayCommand]
     private async Task CancelUninstallAsync(CancellationToken cancellationToken)
     {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsBusy = true;
         try
         {
@@ -404,7 +480,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+            _operationLock.Release();
         }
+    }
+
+    public void Dispose()
+    {
+        StopUpdateProgressTimer();
+        _operationLock.Dispose();
     }
 
     private void RenderUninstallStatus()
@@ -729,6 +812,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _localizationService.ApplyLanguage(SupportedLanguage.Arabic);
         CurrentLanguageName = "العربية (Arabic)";
+        OnPropertyChanged(nameof(IsArabicSelected));
+        OnPropertyChanged(nameof(IsEnglishSelected));
     }
 
     [RelayCommand]
@@ -736,6 +821,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _localizationService.ApplyLanguage(SupportedLanguage.English);
         CurrentLanguageName = "English";
+        OnPropertyChanged(nameof(IsArabicSelected));
+        OnPropertyChanged(nameof(IsEnglishSelected));
     }
 
     private static string ResolveUiVersion()

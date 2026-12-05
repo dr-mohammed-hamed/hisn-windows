@@ -6,6 +6,7 @@ using Hisn.Ipc.Contracts;
 using Hisn.Ipc.Dtos;
 using Hisn.UI.Collections;
 using Hisn.UI.Services;
+using Wpf.Ui.Controls;
 
 namespace Hisn.UI.ViewModels;
 
@@ -15,6 +16,7 @@ public sealed partial class AppRowViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusBadgeText))]
+    [NotifyPropertyChangedFor(nameof(StatusTone))]
     private bool _isAllowed;
 
     public string NormalizedPath { get; }
@@ -36,6 +38,17 @@ public sealed partial class AppRowViewModel : ObservableObject
     public string StatusBadgeText => IsAllowed
         ? _localizationService.GetString("AppsStatusAllowed")
         : _localizationService.GetString("AppsStatusBlocked");
+
+    public SymbolRegular RowIcon => TrustTier switch
+    {
+        AppTrustTier.ImmutableLifeline => SymbolRegular.ShieldLock24,
+        AppTrustTier.DefaultAllowedWithWarning => SymbolRegular.Warning24,
+        _ => SymbolRegular.Apps24
+    };
+
+    public string StatusTone => IsAllowed ? "Success" : "Error";
+
+    public string TrustTone => IsImmutable ? "Info" : "Warning";
 
     public string TrustBadgeText => TrustTier switch
     {
@@ -144,6 +157,15 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
 
     [ObservableProperty]
     private bool _hasNoFilteredApps;
+
+    [ObservableProperty]
+    private int _totalAppsCount;
+
+    [ObservableProperty]
+    private int _allowedAppsCount;
+
+    [ObservableProperty]
+    private int _blockedAppsCount;
 
     public RangeObservableCollection<AppRowViewModel> FilteredApps { get; } = [];
 
@@ -279,6 +301,11 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         {
             // View navigated away or cancelled
         }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
+            HasLoadError = _allApps.Count == 0;
+        }
         finally
         {
             IsLoading = false;
@@ -344,12 +371,12 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             return;
         }
 
+        var targetAllowed = desiredAllowed ?? !app.IsAllowed;
+        var revertAllowed = !targetAllowed;
+
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         try
         {
-            var targetAllowed = desiredAllowed ?? !app.IsAllowed;
-            var revertAllowed = !targetAllowed;
-
             if (app.TrustTier == AppTrustTier.DefaultAllowedWithWarning && !targetAllowed)
             {
                 var confirmed = true;
@@ -388,10 +415,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             {
                 ApplyFilter();
             }
+            else
+            {
+                UpdateSummaryCounts();
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Cancelled
+            app.IsAllowed = revertAllowed;
         }
         finally
         {
@@ -478,13 +509,10 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
 
     private async Task<bool> PersistPolicyAsync(CancellationToken cancellationToken)
     {
-        if (_loadedPolicy is null)
+        var snapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
+        if (snapshot?.ActivePolicy is { } activePolicy)
         {
-            var snapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
-            if (snapshot?.ActivePolicy is { } activePolicy)
-            {
-                _loadedPolicy = activePolicy;
-            }
+            _loadedPolicy = activePolicy;
         }
 
         if (_loadedPolicy is null)
@@ -730,7 +758,15 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
 
         FilteredApps.ReplaceAll(items.ToList());
 
+        UpdateSummaryCounts();
         HasNoFilteredApps = !IsInitialLoading && !HasLoadError && FilteredApps.Count == 0;
+    }
+
+    private void UpdateSummaryCounts()
+    {
+        TotalAppsCount = _allApps.Count;
+        AllowedAppsCount = _allApps.Count(static a => a.IsAllowed);
+        BlockedAppsCount = _allApps.Count(static a => !a.IsAllowed);
     }
 
     public void Dispose() => _operationLock.Dispose();
