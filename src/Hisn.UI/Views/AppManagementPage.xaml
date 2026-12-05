@@ -5,9 +5,8 @@
       xmlns:controls="clr-namespace:Hisn.UI.Controls"
       Title="AppManagementPage">
 
-  <Grid Margin="32,20,32,24" MaxWidth="1040" HorizontalAlignment="Stretch">
+  <Grid Margin="24,14,24,16" HorizontalAlignment="Stretch">
     <Grid.RowDefinitions>
-      <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
@@ -15,14 +14,20 @@
     </Grid.RowDefinitions>
 
     <controls:PageHeaderControl Grid.Row="0"
+                                Margin="0,0,0,-4"
                                 Title="{DynamicResource AppsPageTitle}"
                                 Subtitle="{DynamicResource AppsPageSubtitle}">
       <controls:PageHeaderControl.ActionContent>
         <StackPanel Orientation="Horizontal">
+          <ui:Button Content="{DynamicResource AppsBtnPolicy}"
+                     Icon="{ui:SymbolIcon Shield24}"
+                     Appearance="Secondary"
+                     Click="OnPolicyMenuClick" />
           <ui:Button Content="{DynamicResource AppsBtnAddExe}"
                      Icon="{ui:SymbolIcon Add24}"
                      Appearance="Primary"
-                     Click="OnAddExeClick" />
+                     Click="OnAddExeClick"
+                     Margin="8,0,0,0" />
           <ui:Button Content="{DynamicResource AppsBtnRefresh}"
                      Icon="{ui:SymbolIcon ArrowClockwise24}"
                      Command="{Binding RefreshAppsCommand}"
@@ -32,41 +37,56 @@
       </controls:PageHeaderControl.ActionContent>
     </controls:PageHeaderControl>
 
-    <!-- Collapsible Firewall Default & Lock Policy -->
-    <ui:CardExpander Grid.Row="1"
-                     Style="{StaticResource HisnCardExpanderStyle}"
-                     IsExpanded="False">
-      <ui:CardExpander.Header>
-        <controls:SettingRowHeaderControl Icon="Shield24"
-                                          Title="{DynamicResource AppsFirewallPolicyTitle}"
-                                          Description="{DynamicResource AppsFirewallPolicyDesc}" />
-      </ui:CardExpander.Header>
-      <StackPanel>
-        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
-          <ui:CardControl.Header>
-            <controls:SettingRowHeaderControl Icon="ShieldProhibited24"
-                                              Title="{DynamicResource AppsMasterBlockToggleTitle}"
-                                              Description="{DynamicResource AppsMasterBlockToggleSubtitle}" />
-          </ui:CardControl.Header>
-          <ui:ToggleSwitch IsChecked="{Binding BlockNewAppsByDefault, Mode=TwoWay}"
-                           Command="{Binding SaveBlockNewAppsCommand}" />
-        </ui:CardControl>
+    <Popup x:Name="PolicyPopup"
+           Placement="Bottom"
+           VerticalOffset="6"
+           StaysOpen="False"
+           AllowsTransparency="True"
+           PopupAnimation="Fade">
+      <Border Width="480"
+              Margin="8"
+              Padding="14"
+              CornerRadius="10"
+              BorderThickness="1"
+              BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+              Background="{DynamicResource ApplicationBackgroundBrush}">
+        <Border.Effect>
+          <DropShadowEffect BlurRadius="18"
+                            ShadowDepth="4"
+                            Opacity="0.24" />
+        </Border.Effect>
+        <StackPanel>
+          <controls:SettingRowHeaderControl Icon="Shield24"
+                                            Title="{DynamicResource AppsFirewallPolicyTitle}"
+                                            Description="{DynamicResource AppsFirewallPolicyDesc}"
+                                            Margin="0,0,0,10" />
 
-        <ui:CardControl Style="{StaticResource HisnCardRowStyle}"
-                        Margin="0">
-          <ui:CardControl.Header>
-            <controls:SettingRowHeaderControl Icon="LockClosed24"
-                                              Title="{DynamicResource AppsRequireGuardianTitle}"
-                                              Description="{DynamicResource AppsRequireGuardianSubtitle}" />
-          </ui:CardControl.Header>
-          <ui:ToggleSwitch IsChecked="{Binding RequireGuardianForWeakening, Mode=TwoWay}"
-                           Command="{Binding SaveRequireGuardianCommand}" />
-        </ui:CardControl>
-      </StackPanel>
-    </ui:CardExpander>
+          <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+            <ui:CardControl.Header>
+              <controls:SettingRowHeaderControl Icon="ShieldProhibited24"
+                                                Title="{DynamicResource AppsMasterBlockToggleTitle}"
+                                                Description="{DynamicResource AppsMasterBlockToggleSubtitle}" />
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding BlockNewAppsByDefault, Mode=TwoWay}"
+                             Command="{Binding SaveBlockNewAppsCommand}" />
+          </ui:CardControl>
+
+          <ui:CardControl Style="{StaticResource HisnCardRowStyle}"
+                          Margin="0">
+            <ui:CardControl.Header>
+              <controls:SettingRowHeaderControl Icon="LockClosed24"
+                                                Title="{DynamicResource AppsRequireGuardianTitle}"
+                                                Description="{DynamicResource AppsRequireGuardianSubtitle}" />
+            </ui:CardControl.Header>
+            <ui:ToggleSwitch IsChecked="{Binding RequireGuardianForWeakening, Mode=TwoWay}"
+                             Command="{Binding SaveRequireGuardianCommand}" />
+          </ui:CardControl>
+        </StackPanel>
+      </Border>
+    </Popup>
 
     <!-- Guardian Authorization Prompt -->
-    <ui:Card Grid.Row="2"
+    <ui:Card Grid.Row="1"
              Margin="0,0,0,8"
              Visibility="{Binding IsGuardianPromptVisible, Converter={StaticResource BoolToVisibility}}">
       <StackPanel>
@@ -92,101 +112,100 @@
     </ui:Card>
 
     <!-- Compact Search & Filter Toolbar -->
-    <ui:Card Grid.Row="3" Margin="0,0,0,8">
-      <StackPanel>
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
+    <StackPanel Grid.Row="2" Margin="0,0,0,10">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
 
-          <ui:TextBox Grid.Column="0"
-                      PlaceholderText="{DynamicResource AppsSearchPlaceholder}"
-                      Text="{Binding SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=200}"
-                      Icon="{ui:SymbolIcon Search24}"
-                      MinWidth="240" />
+        <ui:TextBox Grid.Column="0"
+                    PlaceholderText="{DynamicResource AppsSearchPlaceholder}"
+                    Text="{Binding SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=200}"
+                    Icon="{ui:SymbolIcon Search24}"
+                    MinWidth="220" />
 
-          <WrapPanel Grid.Column="1"
-                     Orientation="Horizontal"
-                     Margin="12,0,0,0"
-                     VerticalAlignment="Center">
-            <ui:Button Command="{Binding SetFilterCommand}"
-                       CommandParameter="Apps"
-                       Appearance="{Binding IsFilterApps, Converter={StaticResource BoolToAppearance}}"
-                       Margin="0,0,6,0">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource AppsFilterApps}" />
-                <TextBlock Text="{Binding DesktopAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
-              </StackPanel>
-            </ui:Button>
-            <ui:Button Command="{Binding SetFilterCommand}"
-                       CommandParameter="Blocked"
-                       Appearance="{Binding IsFilterBlocked, Converter={StaticResource BoolToAppearance}}"
-                       Margin="0,0,6,0">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource AppsFilterBlocked}" />
-                <TextBlock Text="{Binding BlockedAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
-              </StackPanel>
-            </ui:Button>
-            <ui:Button Command="{Binding SetFilterCommand}"
-                       CommandParameter="Background"
-                       Appearance="{Binding IsFilterBackground, Converter={StaticResource BoolToAppearance}}"
-                       Margin="0,0,6,0">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource AppsFilterBackground}" />
-                <TextBlock Text="{Binding BackgroundAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
-              </StackPanel>
-            </ui:Button>
-            <ui:Button Command="{Binding SetFilterCommand}"
-                       CommandParameter="System"
-                       Appearance="{Binding IsFilterSystem, Converter={StaticResource BoolToAppearance}}"
-                       Margin="0,0,6,0">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource AppsFilterSystem}" />
-                <TextBlock Text="{Binding SystemAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
-              </StackPanel>
-            </ui:Button>
-            <ui:Button Command="{Binding SetFilterCommand}"
-                       CommandParameter="All"
-                       Appearance="{Binding IsFilterAll, Converter={StaticResource BoolToAppearance}}">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource AppsFilterAll}" />
-                <TextBlock Text="{Binding TotalAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
-              </StackPanel>
-            </ui:Button>
-          </WrapPanel>
-        </Grid>
+        <WrapPanel Grid.Column="1"
+                   Orientation="Horizontal"
+                   Margin="12,0,0,0"
+                   VerticalAlignment="Center">
+          <ui:Button Command="{Binding SetFilterCommand}"
+                     CommandParameter="Apps"
+                     Appearance="{Binding IsFilterApps, Converter={StaticResource BoolToAppearance}}"
+                     Margin="0,0,6,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="{DynamicResource AppsFilterApps}" />
+              <TextBlock Text="{Binding DesktopAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button Command="{Binding SetFilterCommand}"
+                     CommandParameter="Blocked"
+                     Appearance="{Binding IsFilterBlocked, Converter={StaticResource BoolToAppearance}}"
+                     Margin="0,0,6,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="{DynamicResource AppsFilterBlocked}" />
+              <TextBlock Text="{Binding BlockedAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button Command="{Binding SetFilterCommand}"
+                     CommandParameter="Background"
+                     Appearance="{Binding IsFilterBackground, Converter={StaticResource BoolToAppearance}}"
+                     Margin="0,0,6,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="{DynamicResource AppsFilterBackground}" />
+              <TextBlock Text="{Binding BackgroundAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button Command="{Binding SetFilterCommand}"
+                     CommandParameter="System"
+                     Appearance="{Binding IsFilterSystem, Converter={StaticResource BoolToAppearance}}"
+                     Margin="0,0,6,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="{DynamicResource AppsFilterSystem}" />
+              <TextBlock Text="{Binding SystemAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button Command="{Binding SetFilterCommand}"
+                     CommandParameter="All"
+                     Appearance="{Binding IsFilterAll, Converter={StaticResource BoolToAppearance}}">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="{DynamicResource AppsFilterAll}" />
+              <TextBlock Text="{Binding TotalAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
+            </StackPanel>
+          </ui:Button>
+        </WrapPanel>
+      </Grid>
 
-        <TextBlock Text="{DynamicResource AppsSearchAcrossAllHint}"
-                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                   FontSize="12"
-                   Visibility="{Binding IsCrossCategorySearchActive, Converter={StaticResource BoolToVisibility}}"
-                   Margin="0,6,0,0" />
+      <TextBlock Text="{DynamicResource AppsSearchAcrossAllHint}"
+                 Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                 FontSize="12"
+                 Visibility="{Binding IsCrossCategorySearchActive, Converter={StaticResource BoolToVisibility}}"
+                 Margin="0,6,0,0" />
 
-        <ui:InfoBar IsOpen="True"
-                    IsClosable="False"
-                    Severity="Informational"
-                    Message="{Binding StatusMessage}"
-                    Margin="0,10,0,0">
-          <ui:InfoBar.Style>
-            <Style TargetType="ui:InfoBar">
-              <Setter Property="Visibility" Value="Visible" />
-              <Style.Triggers>
-                <DataTrigger Binding="{Binding StatusMessage}" Value="">
-                  <Setter Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding HasLoadError}" Value="True">
-                  <Setter Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-              </Style.Triggers>
-            </Style>
-          </ui:InfoBar.Style>
-        </ui:InfoBar>
-      </StackPanel>
-    </ui:Card>
+      <ui:InfoBar IsOpen="True"
+                  IsClosable="False"
+                  Severity="Informational"
+                  Message="{Binding StatusMessage}"
+                  Margin="0,8,0,0">
+        <ui:InfoBar.Style>
+          <Style TargetType="ui:InfoBar">
+            <Setter Property="Visibility" Value="Visible" />
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                <Setter Property="Visibility" Value="Collapsed" />
+              </DataTrigger>
+              <DataTrigger Binding="{Binding HasLoadError}" Value="True">
+                <Setter Property="Visibility" Value="Collapsed" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </ui:InfoBar.Style>
+      </ui:InfoBar>
+    </StackPanel>
 
     <!-- Applications List (Virtualized Viewport) -->
-    <ui:Card Grid.Row="4"
+    <ui:Card Grid.Row="3"
+             Padding="12,10"
              VerticalAlignment="Stretch"
              VerticalContentAlignment="Stretch">
       <Grid>

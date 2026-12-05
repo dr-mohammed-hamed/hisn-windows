@@ -82,6 +82,7 @@
   <sys:String x:Key="AppsBadgeCategoryBackground">خلفية / CLI</sys:String>
   <sys:String x:Key="AppsBadgeCategorySystem">نظام</sys:String>
   <sys:String x:Key="AppsSearchAcrossAllHint">جاري البحث في جميع الفئات (بما في ذلك عمليات الخلفية والنظام).</sys:String>
+  <sys:String x:Key="AppsBtnPolicy">سياسات الجدار</sys:String>
   <sys:String x:Key="AppsBtnAddExe">إضافة تطبيق (.exe)</sys:String>
   <sys:String x:Key="AppsBtnRefresh">تحديث</sys:String>
   <sys:String x:Key="AppsStatusAllowed">النت مفتوح</sys:String>

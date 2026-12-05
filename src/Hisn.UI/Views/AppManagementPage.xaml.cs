@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using Hisn.UI.Services;
@@ -25,6 +26,26 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
     }
 
     private void OnPinCleared(object? sender, EventArgs e) => GuardianPinBox.Password = string.Empty;
+
+    private void OnPolicyMenuClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is UIElement anchor)
+        {
+            PolicyPopup.PlacementTarget = anchor;
+        }
+
+        PolicyPopup.IsOpen = !PolicyPopup.IsOpen;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppManagementViewModel.IsGuardianPromptVisible) &&
+            _viewModel.IsGuardianPromptVisible &&
+            PolicyPopup.IsOpen)
+        {
+            PolicyPopup.IsOpen = false;
+        }
+    }
 
     private async void OnAppRowLoaded(object sender, RoutedEventArgs e)
     {
@@ -73,6 +94,8 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
             _viewModel.ConfirmWarningAsync = ShowWarningDialogAsync;
             _viewModel.PinInputCleared -= OnPinCleared;
             _viewModel.PinInputCleared += OnPinCleared;
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             _lifetimeCts?.Cancel();
             _lifetimeCts?.Dispose();
             _lifetimeCts = new CancellationTokenSource();
@@ -96,6 +119,8 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
         }
 
         _viewModel.PinInputCleared -= OnPinCleared;
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        PolicyPopup.IsOpen = false;
         _lifetimeCts?.Cancel();
         _lifetimeCts?.Dispose();
         _lifetimeCts = null;
@@ -174,6 +199,7 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
         }
 
         _viewModel.PinInputCleared -= OnPinCleared;
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _lifetimeCts?.Cancel();
         _lifetimeCts?.Dispose();
         _lifetimeCts = null;

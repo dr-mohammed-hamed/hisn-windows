@@ -4,6 +4,7 @@ using Hisn.Core.Models;
 using Hisn.Platform.Windows.Gateways;
 using Microsoft.Win32.SafeHandles;
 using Windows.Win32;
+using Windows.Win32.Foundation;
 using Windows.Win32.Security;
 using Windows.Win32.System.Services;
 using Windows.Win32.System.Threading;
@@ -154,8 +155,9 @@ public sealed class WindowsUpdateApplierGateway : ISafeUpdateApplierGateway
         }
 
         using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        waitCts.CancelAfter(TimeSpan.FromSeconds(5));
+        waitCts.CancelAfter(TimeSpan.FromSeconds(10));
 
+        var currentProcessId = Environment.ProcessId;
         Process[] processes = Process.GetProcessesByName(processName);
         try
         {
@@ -163,6 +165,11 @@ public sealed class WindowsUpdateApplierGateway : ISafeUpdateApplierGateway
             {
                 try
                 {
+                    if (proc.Id == currentProcessId)
+                    {
+                        continue;
+                    }
+
                     if (!proc.HasExited)
                     {
                         await proc.WaitForExitAsync(waitCts.Token).ConfigureAwait(false);
@@ -207,7 +214,7 @@ public sealed class WindowsUpdateApplierGateway : ISafeUpdateApplierGateway
         return serviceName;
     }
 
-    private static unsafe void TrySetServiceStartType(string serviceName, SERVICE_START_TYPE startType)
+    private static unsafe bool TrySetServiceStartType(string serviceName, SERVICE_START_TYPE startType)
     {
         const uint ScManagerConnect = 0x0001;
         const uint ServiceChangeConfig = 0x0002;
@@ -215,27 +222,42 @@ public sealed class WindowsUpdateApplierGateway : ISafeUpdateApplierGateway
         using var scm = PInvoke.OpenSCManager((string?)null, (string?)null, ScManagerConnect);
         if (scm.IsInvalid)
         {
-            return;
+            return false;
         }
 
         using var service = PInvoke.OpenService(scm, serviceName, ServiceChangeConfig);
         if (service.IsInvalid)
         {
-            return;
+            return false;
         }
 
-        _ = PInvoke.ChangeServiceConfig(
-            service,
-            (ENUM_SERVICE_TYPE)0xFFFFFFFF,
-            startType,
-            (SERVICE_ERROR)0xFFFFFFFF,
-            null,
-            null,
-            out _,
-            null,
-            null,
-            null,
-            null);
+        var addRef = false;
+        try
+        {
+            service.DangerousAddRef(ref addRef);
+            var handle = new SC_HANDLE(service.DangerousGetHandle());
+            // Win32 ChangeServiceConfigW requires lpdwTagId == NULL when lpLoadOrderGroup == NULL;
+            // passing a non-null pointer (as CsWin32's `out uint` overload does) fails with ERROR_INVALID_PARAMETER (87).
+            return PInvoke.ChangeServiceConfig(
+                handle,
+                (ENUM_SERVICE_TYPE)0xFFFFFFFF,
+                startType,
+                (SERVICE_ERROR)0xFFFFFFFF,
+                default,
+                default,
+                null,
+                default,
+                default,
+                default,
+                default);
+        }
+        finally
+        {
+            if (addRef)
+            {
+                service.DangerousRelease();
+            }
+        }
     }
 
     public async Task<ShieldResult> StartServiceWithWaitAsync(

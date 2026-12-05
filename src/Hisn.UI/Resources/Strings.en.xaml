@@ -82,6 +82,7 @@
   <sys:String x:Key="AppsBadgeCategoryBackground">Background / CLI</sys:String>
   <sys:String x:Key="AppsBadgeCategorySystem">System</sys:String>
   <sys:String x:Key="AppsSearchAcrossAllHint">Searching across all categories (including background and system processes).</sys:String>
+  <sys:String x:Key="AppsBtnPolicy">Firewall Policy</sys:String>
   <sys:String x:Key="AppsBtnAddExe">Add App (.exe)</sys:String>
   <sys:String x:Key="AppsBtnRefresh">Refresh</sys:String>
   <sys:String x:Key="AppsStatusAllowed">Internet Allowed</sys:String>
