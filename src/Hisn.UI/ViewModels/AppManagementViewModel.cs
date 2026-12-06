@@ -86,6 +86,8 @@ public sealed partial class AppRowViewModel : ObservableObject
             PublisherName)
         : _localizationService.GetString("AppsBadgeUnsigned");
 
+    public string RowTechnicalToolTip => $"{NormalizedPath}\n{SignatureBadgeText}";
+
     public AppRowViewModel(
         ManagedAppItemDto dto,
         LocalizationService localizationService,
@@ -121,6 +123,7 @@ public sealed partial class AppRowViewModel : ObservableObject
         OnPropertyChanged(nameof(TrustBadgeText));
         OnPropertyChanged(nameof(CategoryBadgeText));
         OnPropertyChanged(nameof(SignatureBadgeText));
+        OnPropertyChanged(nameof(RowTechnicalToolTip));
     }
 }
 
@@ -213,6 +216,12 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     [ObservableProperty]
     private int _blockedAppsCount;
 
+    [ObservableProperty]
+    private bool _showAdvancedCategories;
+
+    [ObservableProperty]
+    private bool _showTechnicalRowDetails;
+
     public RangeObservableCollection<AppRowViewModel> FilteredApps { get; } = [];
 
     public bool IsCrossCategorySearchActive => !string.IsNullOrWhiteSpace(SearchQuery);
@@ -289,6 +298,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     partial void OnSearchQueryChanged(string value) => ApplyFilter();
 
     partial void OnSelectedFilterChanged(string value) => ApplyFilter();
+
+    partial void OnShowAdvancedCategoriesChanged(bool value)
+    {
+        if (!value && (IsFilterBackground || IsFilterSystem || IsFilterAll))
+        {
+            SelectedFilter = FilterApps;
+        }
+    }
 
     [RelayCommand]
     private void SetFilter(string? filter)
@@ -463,13 +480,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             return;
         }
 
-        var targetAllowed = desiredAllowed ?? !app.IsAllowed;
-        var revertAllowed = !targetAllowed;
-
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        var currentRow = _allApps.FirstOrDefault(a =>
+            string.Equals(a.NormalizedPath, app.NormalizedPath, StringComparison.OrdinalIgnoreCase)) ?? app;
+        var targetAllowed = desiredAllowed ?? !currentRow.IsAllowed;
+        var revertAllowed = !targetAllowed;
         try
         {
-            if (app.TrustTier == AppTrustTier.DefaultAllowedWithWarning && !targetAllowed)
+            if (currentRow.TrustTier == AppTrustTier.DefaultAllowedWithWarning && !targetAllowed)
             {
                 var confirmed = true;
                 if (ConfirmWarningAsync is not null)
@@ -478,30 +496,30 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
                     var body = string.Format(
                         CultureInfo.CurrentCulture,
                         _localizationService.GetString("AppsWarnDialogBodyFormat"),
-                        app.DisplayName);
+                        currentRow.DisplayName);
                     confirmed = await ConfirmWarningAsync(title, body).ConfigureAwait(true);
                 }
 
                 if (!confirmed)
                 {
-                    app.IsAllowed = true;
+                    currentRow.IsAllowed = true;
                     return;
                 }
             }
 
-            app.IsAllowed = targetAllowed;
+            currentRow.IsAllowed = targetAllowed;
 
             if (targetAllowed &&
-                app.SignatureStatus == AppSignatureStatus.ValidSigned &&
-                !string.IsNullOrWhiteSpace(app.PublisherName))
+                currentRow.SignatureStatus == AppSignatureStatus.ValidSigned &&
+                !string.IsNullOrWhiteSpace(currentRow.PublisherName))
             {
-                app.PinnedPublisher = app.PublisherName;
+                currentRow.PinnedPublisher = currentRow.PublisherName;
             }
 
             var saved = await PersistPolicyAsync(cancellationToken).ConfigureAwait(true);
             if (!saved)
             {
-                app.IsAllowed = revertAllowed;
+                currentRow.IsAllowed = revertAllowed;
             }
             else if (SelectedFilter is FilterAllowed or FilterBlocked)
             {
@@ -514,7 +532,7 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            app.IsAllowed = revertAllowed;
+            currentRow.IsAllowed = revertAllowed;
         }
         finally
         {
@@ -592,6 +610,11 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         {
             return false;
         }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
+            return false;
+        }
         finally
         {
             IsLoading = false;
@@ -601,10 +624,23 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
 
     private async Task<bool> PersistPolicyAsync(CancellationToken cancellationToken)
     {
-        var snapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
-        if (snapshot?.ActivePolicy is { } activePolicy)
+        ProtectionSnapshotDto? snapshot;
+        try
         {
-            _loadedPolicy = activePolicy;
+            snapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
+            if (snapshot?.ActivePolicy is { } activePolicy)
+            {
+                _loadedPolicy = activePolicy;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
+            return false;
         }
 
         if (_loadedPolicy is null)
@@ -734,6 +770,11 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         {
             return false;
         }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
+            return false;
+        }
         finally
         {
             IsLoading = false;
@@ -782,6 +823,10 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         {
             // Cancelled
         }
+        catch (Exception ex)
+        {
+            GuardianPromptMessage = ex.Message;
+        }
         finally
         {
             IsLoading = false;
@@ -814,6 +859,20 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
                 {
                     app.IsAllowed = rule.IsAllowed;
                     app.PinnedPublisher = rule.PinnedPublisher;
+                }
+            }
+
+            if (_allApps.Count > 0)
+            {
+                // Ensure any newly authorized manual rules trigger a fresh load on next check
+                var existingPaths = _allApps
+                    .Select(static a => a.NormalizedPath)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (policy.EffectiveAppFirewall.Rules.Any(r =>
+                        !string.IsNullOrWhiteSpace(r.NormalizedPath) &&
+                        !existingPaths.Contains(r.NormalizedPath)))
+                {
+                    _lastLoadedTimestampMs = -1;
                 }
             }
 

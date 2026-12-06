@@ -31,7 +31,32 @@
                 Visibility="{Binding StatusMessage, Converter={StaticResource StringNotEmptyToVisibility}}"
                 Margin="0,0,0,12" />
 
-    <!-- 1. DNS Provider Selector -->
+    <!-- Guardian Authorization Prompt (Top-Positioned) -->
+    <ui:Card Margin="0,0,0,12"
+             Visibility="{Binding IsGuardianPromptVisible, Converter={StaticResource BoolToVisibility}}">
+      <StackPanel>
+        <controls:SettingRowHeaderControl Icon="LockClosed24"
+                                          Title="{DynamicResource GuardianAuthHeader}"
+                                          Description="{Binding GuardianPromptMessage}" />
+
+        <StackPanel Orientation="Horizontal"
+                    Visibility="{Binding GuardianHasPin, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,10,0,10">
+          <ui:PasswordBox x:Name="GuardianPinBox"
+                          PlaceholderText="{DynamicResource PinPlaceholder}"
+                          Width="240"
+                          FlowDirection="LeftToRight"
+                          PasswordChanged="OnGuardianPinChanged" />
+        </StackPanel>
+
+        <ui:Button Command="{Binding AuthorizeAndSaveCommand}"
+                   Content="{DynamicResource BtnAuthorizeAndSave}"
+                   Appearance="Primary"
+                   Margin="0,8,0,0" />
+      </StackPanel>
+    </ui:Card>
+
+    <!-- 1. Essential Protection (Always Visible) -->
     <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
       <ui:CardControl.Header>
         <controls:SettingRowHeaderControl Icon="Globe24"
@@ -45,67 +70,8 @@
                 MinWidth="260" />
     </ui:CardControl>
 
-    <!-- 2. Network & Kernel Shields -->
-    <ui:TextBlock Text="{DynamicResource NetworkShieldsTitle}"
+    <ui:TextBlock Text="{DynamicResource SelfControlEssentialSectionTitle}"
                   Style="{StaticResource HisnSectionLabelStyle}" />
-
-    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
-      <ui:CardControl.Header>
-        <controls:SettingRowHeaderControl Icon="Server24"
-                                          Title="{DynamicResource LocalDnsToggleLabel}"
-                                          Description="{DynamicResource LocalDnsToggleDesc}" />
-      </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsLocalDnsEnabled, Mode=TwoWay}" />
-    </ui:CardControl>
-
-    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
-      <ui:CardControl.Header>
-        <controls:SettingRowHeaderControl Icon="PlugDisconnected24"
-                                          Title="{DynamicResource BlockPort53Label}"
-                                          Description="{DynamicResource BlockPort53Desc}" />
-      </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsBlockDirectDnsPort53, Mode=TwoWay}" />
-    </ui:CardControl>
-
-    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
-      <ui:CardControl.Header>
-        <controls:SettingRowHeaderControl Icon="LockShield24"
-                                          Title="{DynamicResource BlockDot853Label}"
-                                          Description="{DynamicResource BlockDot853Desc}" />
-      </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsBlockDotPort853, Mode=TwoWay}" />
-    </ui:CardControl>
-
-    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
-      <ui:CardControl.Header>
-        <controls:SettingRowHeaderControl Icon="ShieldProhibited24"
-                                          Title="{DynamicResource BlockPublicDohLabel}"
-                                          Description="{DynamicResource BlockPublicDohDesc}" />
-      </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsBlockPublicDoh, Mode=TwoWay}" />
-    </ui:CardControl>
-
-    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
-      <ui:CardControl.Header>
-        <controls:SettingRowHeaderControl Icon="Router24"
-                                          Title="{DynamicResource BlockVpnPortsLabel}"
-                                          Description="{DynamicResource BlockVpnPortsDesc}" />
-      </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsBlockCommonVpnPorts, Mode=TwoWay}" />
-    </ui:CardControl>
-
-    <!-- 3. Browser & Bypass Shields -->
-    <ui:TextBlock Text="{DynamicResource BrowserShieldsTitle}"
-                  Style="{StaticResource HisnSectionLabelStyle}" />
-
-    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
-      <ui:CardControl.Header>
-        <controls:SettingRowHeaderControl Icon="EyeOff24"
-                                          Title="{DynamicResource BlockIncognitoLabel}"
-                                          Description="{DynamicResource BlockIncognitoDesc}" />
-      </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsIncognitoBlocked, Mode=TwoWay}" />
-    </ui:CardControl>
 
     <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
       <ui:CardControl.Header>
@@ -131,32 +97,14 @@
 
     <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
       <ui:CardControl.Header>
-        <controls:SettingRowHeaderControl Icon="PuzzlePiece24"
-                                          Title="{DynamicResource BlockVpnExtensionsLabel}"
-                                          Description="{DynamicResource BlockVpnExtensionsDesc}" />
+        <controls:SettingRowHeaderControl Icon="EyeOff24"
+                                          Title="{DynamicResource BlockIncognitoLabel}"
+                                          Description="{DynamicResource BlockIncognitoDesc}" />
       </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsBlockVpnExtensions, Mode=TwoWay}" />
+      <ui:ToggleSwitch IsChecked="{Binding IsIncognitoBlocked, Mode=TwoWay}" />
     </ui:CardControl>
 
-    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
-      <ui:CardControl.Header>
-        <controls:SettingRowHeaderControl Icon="ShieldLock24"
-                                          Title="{DynamicResource BlockBraveTorLabel}"
-                                          Description="{DynamicResource BlockBraveTorDesc}" />
-      </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsBlockBraveTor, Mode=TwoWay}" />
-    </ui:CardControl>
-
-    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
-      <ui:CardControl.Header>
-        <controls:SettingRowHeaderControl Icon="Desktop24"
-                                          Title="{DynamicResource ProcessGuardLabel}"
-                                          Description="{DynamicResource ProcessGuardDesc}" />
-      </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsProcessGuardEnabled, Mode=TwoWay}" />
-    </ui:CardControl>
-
-    <!-- 4. Custom Domain Rules -->
+    <!-- 2. Custom Website Lists -->
     <ui:TextBlock Text="{DynamicResource CustomListsSectionTitle}"
                   Style="{StaticResource HisnSectionLabelStyle}" />
 
@@ -228,7 +176,7 @@
     </ui:CardExpander>
 
     <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
-                     IsExpanded="True">
+                     IsExpanded="False">
       <ui:CardExpander.Header>
         <controls:SettingRowHeaderControl Icon="CheckmarkCircle24"
                                           Title="{DynamicResource CustomAllowlistTitle}"
@@ -291,29 +239,88 @@
       </StackPanel>
     </ui:CardExpander>
 
-    <!-- 5. Guardian Authorization Prompt -->
-    <ui:Card Margin="0,12,0,0"
-             Visibility="{Binding IsGuardianPromptVisible, Converter={StaticResource BoolToVisibility}}">
+    <!-- 3. Advanced Protection Settings (Collapsed by Default) -->
+    <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
+                     IsExpanded="False"
+                     Margin="0,12,0,0">
+      <ui:CardExpander.Header>
+        <controls:SettingRowHeaderControl Icon="ShieldKeyhole24"
+                                          Title="{DynamicResource SelfControlAdvancedTitle}"
+                                          Description="{DynamicResource SelfControlAdvancedDesc}" />
+      </ui:CardExpander.Header>
       <StackPanel>
-        <controls:SettingRowHeaderControl Icon="LockClosed24"
-                                          Title="{DynamicResource GuardianAuthHeader}"
-                                          Description="{Binding GuardianPromptMessage}" />
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="Server24"
+                                              Title="{DynamicResource LocalDnsToggleLabel}"
+                                              Description="{DynamicResource LocalDnsToggleDesc}" />
+          </ui:CardControl.Header>
+          <ui:ToggleSwitch IsChecked="{Binding IsLocalDnsEnabled, Mode=TwoWay}" />
+        </ui:CardControl>
 
-        <StackPanel Orientation="Horizontal"
-                    Visibility="{Binding GuardianHasPin, Converter={StaticResource BoolToVisibility}}"
-                    Margin="0,10,0,10">
-          <ui:PasswordBox x:Name="GuardianPinBox"
-                          PlaceholderText="{DynamicResource PinPlaceholder}"
-                          Width="240"
-                          FlowDirection="LeftToRight"
-                          PasswordChanged="OnGuardianPinChanged" />
-        </StackPanel>
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="PlugDisconnected24"
+                                              Title="{DynamicResource BlockPort53Label}"
+                                              Description="{DynamicResource BlockPort53Desc}" />
+          </ui:CardControl.Header>
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockDirectDnsPort53, Mode=TwoWay}" />
+        </ui:CardControl>
 
-        <ui:Button Command="{Binding AuthorizeAndSaveCommand}"
-                   Content="{DynamicResource BtnAuthorizeAndSave}"
-                   Appearance="Primary"
-                   Margin="0,8,0,0" />
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="LockShield24"
+                                              Title="{DynamicResource BlockDot853Label}"
+                                              Description="{DynamicResource BlockDot853Desc}" />
+          </ui:CardControl.Header>
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockDotPort853, Mode=TwoWay}" />
+        </ui:CardControl>
+
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="ShieldProhibited24"
+                                              Title="{DynamicResource BlockPublicDohLabel}"
+                                              Description="{DynamicResource BlockPublicDohDesc}" />
+          </ui:CardControl.Header>
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockPublicDoh, Mode=TwoWay}" />
+        </ui:CardControl>
+
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="Router24"
+                                              Title="{DynamicResource BlockVpnPortsLabel}"
+                                              Description="{DynamicResource BlockVpnPortsDesc}" />
+          </ui:CardControl.Header>
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockCommonVpnPorts, Mode=TwoWay}" />
+        </ui:CardControl>
+
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="PuzzlePiece24"
+                                              Title="{DynamicResource BlockVpnExtensionsLabel}"
+                                              Description="{DynamicResource BlockVpnExtensionsDesc}" />
+          </ui:CardControl.Header>
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockVpnExtensions, Mode=TwoWay}" />
+        </ui:CardControl>
+
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="ShieldLock24"
+                                              Title="{DynamicResource BlockBraveTorLabel}"
+                                              Description="{DynamicResource BlockBraveTorDesc}" />
+          </ui:CardControl.Header>
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockBraveTor, Mode=TwoWay}" />
+        </ui:CardControl>
+
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}" Margin="0">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="Desktop24"
+                                              Title="{DynamicResource ProcessGuardLabel}"
+                                              Description="{DynamicResource ProcessGuardDesc}" />
+          </ui:CardControl.Header>
+          <ui:ToggleSwitch IsChecked="{Binding IsProcessGuardEnabled, Mode=TwoWay}" />
+        </ui:CardControl>
       </StackPanel>
-    </ui:Card>
+    </ui:CardExpander>
   </StackPanel>
 </Page>

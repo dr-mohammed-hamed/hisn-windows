@@ -108,6 +108,13 @@
       </StackPanel>
     </ui:CardExpander>
 
+    <ui:InfoBar IsOpen="True"
+                IsClosable="False"
+                Severity="Warning"
+                Message="{DynamicResource SettingsGuardianUnlockedHint}"
+                Visibility="{Binding IsGuardianLockUnprotected, Converter={StaticResource BoolToVisibility}}"
+                Margin="0,0,0,8" />
+
     <!-- Safe Pause -->
     <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
                      IsExpanded="False">
@@ -234,35 +241,52 @@
           <ui:Button Command="{Binding CheckForUpdatesCommand}"
                      Content="{DynamicResource BtnCheckForUpdates}"
                      Icon="{ui:SymbolIcon ArrowSync24}"
-                     Appearance="Primary"
-                     Margin="0,0,8,0" />
-          <ui:Button Command="{Binding InstallLocalUpdatePackageCommand}"
-                     Content="{DynamicResource BtnInstallLocalUpdate}"
-                     Icon="{ui:SymbolIcon Open24}"
-                     Appearance="Secondary" />
+                     Appearance="Primary" />
         </StackPanel>
       </StackPanel>
     </ui:CardExpander>
 
-    <!-- Diagnostics Export -->
-    <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
-      <ui:CardControl.Header>
-        <controls:SettingRowHeaderControl Icon="FolderZip24"
-                                          Title="{DynamicResource DiagnosticsExportTitle}"
-                                          Description="{DynamicResource DiagnosticsExportDesc}" />
-      </ui:CardControl.Header>
-      <ui:Button Command="{Binding ExportDiagnosticsCommand}"
-                 Content="{DynamicResource BtnExportDiagnostics}"
-                 Icon="{ui:SymbolIcon FolderZip24}"
-                 Appearance="Secondary" />
-    </ui:CardControl>
+    <!-- Support & Manual Update Tools -->
+    <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
+                     IsExpanded="False">
+      <ui:CardExpander.Header>
+        <controls:SettingRowHeaderControl Icon="Wrench24"
+                                          Title="{DynamicResource SettingsSupportToolsTitle}"
+                                          Description="{DynamicResource SettingsSupportToolsDesc}" />
+      </ui:CardExpander.Header>
+      <StackPanel>
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="FolderZip24"
+                                              Title="{DynamicResource DiagnosticsExportTitle}"
+                                              Description="{DynamicResource DiagnosticsExportDesc}" />
+          </ui:CardControl.Header>
+          <ui:Button Command="{Binding ExportDiagnosticsCommand}"
+                     Content="{DynamicResource BtnExportDiagnostics}"
+                     Icon="{ui:SymbolIcon FolderZip24}"
+                     Appearance="Secondary" />
+        </ui:CardControl>
 
-    <ui:InfoBar IsOpen="True"
-                IsClosable="False"
-                Severity="Informational"
-                Message="{Binding DiagnosticsExportStatus}"
-                Visibility="{Binding DiagnosticsExportStatus, Converter={StaticResource StringNotEmptyToVisibility}}"
-                Margin="0,0,0,8" />
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Informational"
+                    Message="{Binding DiagnosticsExportStatus}"
+                    Visibility="{Binding DiagnosticsExportStatus, Converter={StaticResource StringNotEmptyToVisibility}}"
+                    Margin="0,0,0,8" />
+
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}" Margin="0">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="Open24"
+                                              Title="{DynamicResource BtnInstallLocalUpdate}"
+                                              Description="{DynamicResource UpdateCloudNotConfigured}" />
+          </ui:CardControl.Header>
+          <ui:Button Command="{Binding InstallLocalUpdatePackageCommand}"
+                     Content="{DynamicResource BtnInstallLocalUpdate}"
+                     Icon="{ui:SymbolIcon Open24}"
+                     Appearance="Secondary" />
+        </ui:CardControl>
+      </StackPanel>
+    </ui:CardExpander>
 
     <!-- About Hisn -->
     <ui:CardControl Style="{StaticResource HisnCardRowStyle}">

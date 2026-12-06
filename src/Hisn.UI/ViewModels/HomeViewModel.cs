@@ -1,15 +1,21 @@
-using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Hisn.Core.Models;
 using Hisn.Ipc.Contracts;
 using Hisn.Ipc.Dtos;
+using Hisn.UI.Collections;
 using Hisn.UI.Services;
 using Wpf.Ui.Controls;
 
 namespace Hisn.UI.ViewModels;
 
-public sealed record ShieldStatusItem(string ShieldName, string StateText, string Details, string StateTone);
+public sealed record ShieldStatusItem(
+    string ShieldName,
+    string StateText,
+    string Details,
+    string StateTone,
+    string FriendlyName,
+    string FriendlyDetails);
 
 public sealed partial class HomeViewModel : ObservableObject
 {
@@ -60,7 +66,7 @@ public sealed partial class HomeViewModel : ObservableObject
     [ObservableProperty]
     private SymbolRegular _statusHeroIcon = SymbolRegular.Shield24;
 
-    public ObservableCollection<ShieldStatusItem> ShieldStatuses { get; } = [];
+    public RangeObservableCollection<ShieldStatusItem> ShieldStatuses { get; } = [];
 
     public HomeViewModel(IIpcClient ipcClient, LocalizationService localizationService)
     {
@@ -84,6 +90,12 @@ public sealed partial class HomeViewModel : ObservableObject
         {
             // View navigated away or cancelled
         }
+        catch (Exception)
+        {
+            _lastSnapshot = null;
+            _hasAttemptedLoad = true;
+            ApplySnapshotToUi();
+        }
         finally
         {
             IsBusy = false;
@@ -98,10 +110,9 @@ public sealed partial class HomeViewModel : ObservableObject
             return;
         }
 
-        ShieldStatuses.Clear();
-
         if (_lastSnapshot is null)
         {
+            ShieldStatuses.ReplaceAll([]);
             IsServiceOnline = false;
             IsProtected = false;
             StatusBannerTone = "Error";
@@ -135,23 +146,64 @@ public sealed partial class HomeViewModel : ObservableObject
         BlockedRatePercent = rate;
         BlockedRateText = $"{rate:0.#}%";
         var activeCount = snapshot.ShieldStatuses.Count(s => s.State == ShieldState.Active);
+        var hasAnyProtection = activeCount > 0 || snapshot.ShieldStatuses.Any(s => s.State == ShieldState.Degraded);
         ActiveShieldCountText = $"{activeCount} / {snapshot.ShieldStatuses.Count}";
         ProtectionStatusText = snapshot.IsOverallProtected
             ? _localizationService.GetString("StatusProtected")
-            : _localizationService.GetString("StatusUnprotected");
+            : hasAnyProtection
+                ? _localizationService.GetString("StatusPartiallyProtected")
+                : _localizationService.GetString("StatusUnprotected");
 
-        var summaryParts = new List<string>(snapshot.ShieldStatuses.Count);
+        var mappedShields = new List<ShieldStatusItem>(snapshot.ShieldStatuses.Count);
         foreach (var s in snapshot.ShieldStatuses)
         {
             var (stateText, tone) = LocalizeShieldState(s.State);
-            ShieldStatuses.Add(new ShieldStatusItem(s.ShieldName, stateText, s.Details, tone));
-            summaryParts.Add($"{s.ShieldName}: {stateText}");
+            var friendlyName = LocalizeShieldName(s.ShieldName);
+            var friendlyDetails = LocalizeShieldDetails(s.ShieldName, s.State);
+            mappedShields.Add(new ShieldStatusItem(s.ShieldName, stateText, s.Details, tone, friendlyName, friendlyDetails));
         }
 
-        ActiveShieldsSummary = summaryParts.Count > 0
-            ? string.Join(" | ", summaryParts)
-            : "—";
+        ShieldStatuses.ReplaceAll(mappedShields);
+
+        ActiveShieldsSummary = snapshot.IsOverallProtected
+            ? _localizationService.GetString("HomeHeroProtectedSummary")
+            : _localizationService.GetString("HomeHeroUnprotectedSummary");
     }
+
+    private string LocalizeShieldName(string rawName)
+    {
+        if (rawName.Contains("Dns", StringComparison.OrdinalIgnoreCase))
+        {
+            return _localizationService.GetString("ShieldNameDns");
+        }
+
+        if (rawName.Contains("AppFirewall", StringComparison.OrdinalIgnoreCase))
+        {
+            return _localizationService.GetString("ShieldNameAppFirewall");
+        }
+
+        if (rawName.Contains("ProcessGuard", StringComparison.OrdinalIgnoreCase))
+        {
+            return _localizationService.GetString("ShieldNameProcessGuard");
+        }
+
+        return rawName;
+    }
+
+    private string LocalizeShieldDetails(string rawName, ShieldState state) => state switch
+    {
+        ShieldState.Active when rawName.Contains("Dns", StringComparison.OrdinalIgnoreCase) =>
+            _localizationService.GetString("ShieldDescDnsActive"),
+        ShieldState.Active when rawName.Contains("AppFirewall", StringComparison.OrdinalIgnoreCase) =>
+            _localizationService.GetString("ShieldDescAppFirewallActive"),
+        ShieldState.Active when rawName.Contains("ProcessGuard", StringComparison.OrdinalIgnoreCase) =>
+            _localizationService.GetString("ShieldDescProcessGuardActive"),
+        ShieldState.Active => _localizationService.GetString("ShieldDescGenericActive"),
+        ShieldState.Degraded => _localizationService.GetString("ShieldDescGenericDegraded"),
+        ShieldState.Error => _localizationService.GetString("ShieldDescGenericError"),
+        ShieldState.Disabled => _localizationService.GetString("ShieldDescGenericDisabled"),
+        _ => _localizationService.GetString("ShieldDescGenericInactive")
+    };
 
     private (string Text, string Tone) LocalizeShieldState(ShieldState state) => state switch
     {

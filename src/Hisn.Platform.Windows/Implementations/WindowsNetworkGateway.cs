@@ -28,7 +28,11 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
         "Bluetooth",
         "NPF",
         "WinPcap",
-        "Npcap"
+        "Npcap",
+        "LightWeight Filter",
+        "QoS Packet Scheduler",
+        "Filter Driver",
+        "WAN Miniport"
     ];
 
     private readonly SemaphoreSlim _networkLock = new(1, 1);
@@ -83,8 +87,9 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var ipProps = nic.GetIPProperties();
-                var ipv4Ok = ipv4ServerList is null;
-                if (ipv4ServerList is not null)
+                var supportsIpv4 = nic.Supports(NetworkInterfaceComponent.IPv4);
+                var ipv4Ok = ipv4ServerList is null || !supportsIpv4;
+                if (!ipv4Ok && ipv4ServerList is not null)
                 {
                     if (HasExactStaticDnsMatch(interfaceGuid, expectedV4, isIpv6: false, ipProps, AddressFamily.InterNetwork))
                     {
@@ -156,7 +161,8 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
                     }
                 }
 
-                if ((ipv4ServerList is not null && ipv4Ok) || (ipv4ServerList is null && ipv6Ok))
+                if ((ipv4ServerList is not null && supportsIpv4 && ipv4Ok) ||
+                    ((ipv4ServerList is null || !supportsIpv4) && ipv6Ok))
                 {
                     successCount++;
                 }
@@ -197,7 +203,7 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (HasStaticDnsConfigured(interfaceGuid, isIpv6: false))
+                if (nic.Supports(NetworkInterfaceComponent.IPv4) && HasStaticDnsConfigured(interfaceGuid, isIpv6: false))
                 {
                     var err4 = ApplyInterfaceDns(interfaceGuid, DnsSettingNameserver, null);
                     if (err4 == WIN32_ERROR.ERROR_ACCESS_DENIED)
@@ -314,7 +320,7 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             var dnsAddresses = nic.GetIPProperties().DnsAddresses;
 
-            if (expectedV4Set.Count > 0)
+            if (expectedV4Set.Count > 0 && nic.Supports(NetworkInterfaceComponent.IPv4))
             {
                 var ipv4Dns = dnsAddresses
                     .Where(a => a.AddressFamily == AddressFamily.InterNetwork)
@@ -356,7 +362,7 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
         foreach (var (nic, interfaceGuid) in GetTargetAdapters(includeDownOrNoGateway: true))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (HasStaticDnsConfigured(interfaceGuid, isIpv6: false))
+            if (nic.Supports(NetworkInterfaceComponent.IPv4) && HasStaticDnsConfigured(interfaceGuid, isIpv6: false))
             {
                 return Task.FromResult(false);
             }
@@ -490,36 +496,68 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
         return true;
     }
 
+    internal static bool ShouldTargetAdapter(
+        OperationalStatus operationalStatus,
+        NetworkInterfaceType interfaceType,
+        string? description,
+        bool supportsIpv4,
+        bool supportsIpv6,
+        bool hasGateway,
+        bool includeDownOrNoGateway)
+    {
+        if (!includeDownOrNoGateway && operationalStatus != OperationalStatus.Up)
+        {
+            return false;
+        }
+
+        if (interfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+        {
+            return false;
+        }
+
+        // Exclude NDIS LightWeight Filters, QoS Packet Schedulers, and other non-IP pseudo-adapters
+        // that .NET 10 enumerates with OperationalStatus.Up and Ethernet/Wireless80211 types.
+        if (!supportsIpv4 && !supportsIpv6)
+        {
+            return false;
+        }
+
+        if (IsExcludedDescription(description ?? string.Empty))
+        {
+            return false;
+        }
+
+        return includeDownOrNoGateway ||
+               IsEthernetOrWireless(interfaceType) ||
+               hasGateway;
+    }
+
     private static List<(NetworkInterface Adapter, Guid InterfaceGuid)> GetTargetAdapters(bool includeDownOrNoGateway)
     {
         var candidates = new List<(NetworkInterface Adapter, Guid InterfaceGuid)>();
 
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
         {
-            if (!includeDownOrNoGateway && nic.OperationalStatus != OperationalStatus.Up)
-            {
-                continue;
-            }
-
-            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
-            {
-                continue;
-            }
-
-            var description = nic.Description ?? string.Empty;
-            if (IsExcludedDescription(description))
-            {
-                continue;
-            }
-
             if (!Guid.TryParse(nic.Id, out var interfaceGuid))
             {
                 continue;
             }
 
-            if (includeDownOrNoGateway ||
-                IsEthernetOrWireless(nic.NetworkInterfaceType) ||
-                nic.GetIPProperties().GatewayAddresses.Count > 0)
+            var supportsIpv4 = nic.Supports(NetworkInterfaceComponent.IPv4);
+            var supportsIpv6 = nic.Supports(NetworkInterfaceComponent.IPv6);
+            var hasGateway = !includeDownOrNoGateway &&
+                             !IsEthernetOrWireless(nic.NetworkInterfaceType) &&
+                             (supportsIpv4 || supportsIpv6) &&
+                             HasGatewayAddress(nic);
+
+            if (ShouldTargetAdapter(
+                nic.OperationalStatus,
+                nic.NetworkInterfaceType,
+                nic.Description,
+                supportsIpv4,
+                supportsIpv6,
+                hasGateway,
+                includeDownOrNoGateway))
             {
                 candidates.Add((nic, interfaceGuid));
             }
@@ -552,6 +590,18 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
         {
             _ = nic.GetIPProperties().GetIPv6Properties();
             return true;
+        }
+        catch (NetworkInformationException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasGatewayAddress(NetworkInterface nic)
+    {
+        try
+        {
+            return nic.GetIPProperties().GatewayAddresses.Count > 0;
         }
         catch (NetworkInformationException)
         {

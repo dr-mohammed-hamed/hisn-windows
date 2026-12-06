@@ -28,6 +28,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private UpdateStatusDto? _lastUpdateStatus;
     private DispatcherTimer? _updateProgressTimer;
     private bool _isRefreshingUpdateStatus;
+    private bool _isDisposed;
 
     public event EventHandler? PinInputsCleared;
 
@@ -62,6 +63,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string _guardianActionMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _isGuardianLockUnprotected;
 
     // Diagnostics Export
     [ObservableProperty]
@@ -184,6 +188,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             // Cancelled
         }
+        catch (Exception)
+        {
+            _lastGuardianStatus = null;
+            RenderGuardianStatusSummary();
+            RenderUninstallStatus();
+            RenderUpdateStatus();
+        }
         finally
         {
             _operationLock.Release();
@@ -222,9 +233,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         if (_lastGuardianStatus is not { } status)
         {
+            IsGuardianLockUnprotected = false;
             GuardianStatusSummary = _localizationService.GetString("StatusServiceOffline");
             return;
         }
+
+        IsGuardianLockUnprotected = !status.HasPin && status.CooldownMinutes == 0;
 
         var parts = new List<string>
         {
@@ -327,6 +341,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             // Cancelled
         }
+        catch (Exception ex)
+        {
+            GuardianActionMessage = ex.Message;
+        }
         finally
         {
             IsBusy = false;
@@ -419,6 +437,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             // Cancelled
         }
+        catch (Exception ex)
+        {
+            PauseStatusMessage = ex.Message;
+        }
         finally
         {
             IsBusy = false;
@@ -454,6 +476,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             // Cancelled
         }
+        catch (Exception ex)
+        {
+            UninstallActionError = ex.Message;
+        }
         finally
         {
             IsBusy = false;
@@ -477,6 +503,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             // Cancelled
         }
+        catch (Exception ex)
+        {
+            UninstallActionError = ex.Message;
+        }
         finally
         {
             IsBusy = false;
@@ -486,6 +516,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _isDisposed = true;
         StopUpdateProgressTimer();
         _operationLock.Dispose();
     }
@@ -687,6 +718,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     private void StartUpdateProgressTimer()
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         if (_updateProgressTimer is not null)
         {
             if (!_updateProgressTimer.IsEnabled)
@@ -706,7 +742,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     private async void OnUpdateProgressTimerTick(object? sender, EventArgs e)
     {
-        if (_isRefreshingUpdateStatus)
+        if (_isDisposed || _isRefreshingUpdateStatus)
         {
             return;
         }
@@ -715,6 +751,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         try
         {
             _lastUpdateStatus = await _ipcClient.GetUpdateStatusAsync(CancellationToken.None).ConfigureAwait(true);
+            if (_isDisposed)
+            {
+                return;
+            }
+
             RenderUpdateStatus();
         }
         catch

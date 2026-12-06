@@ -97,10 +97,7 @@
                         Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
                         FontTypography="Subtitle"
                         TextWrapping="Wrap"
-                        Margin="0,8,0,8" />
-          <controls:StatusBadgeControl Text="{Binding LocalDnsBadgeText}"
-                                       Tone="Info"
-                                       HorizontalAlignment="Left" />
+                        Margin="0,8,0,0" />
         </StackPanel>
       </ui:Card>
 
@@ -176,9 +173,9 @@
                 <ColumnDefinition Width="Auto" />
               </Grid.ColumnDefinitions>
               <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                <ui:TextBlock Text="{Binding ShieldName}"
+                <ui:TextBlock Text="{Binding FriendlyName}"
                               FontTypography="BodyStrong" />
-                <ui:TextBlock Text="{Binding Details}"
+                <ui:TextBlock Text="{Binding FriendlyDetails}"
                               FontTypography="Caption"
                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                               TextWrapping="Wrap"
@@ -194,5 +191,43 @@
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>
+
+    <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
+                     IsExpanded="False"
+                     Margin="0,12,0,0">
+      <ui:CardExpander.Header>
+        <controls:SettingRowHeaderControl Icon="Wrench24"
+                                          Title="{DynamicResource HomeTechnicalDetailsTitle}"
+                                          Description="{DynamicResource HomeTechnicalDetailsDesc}" />
+      </ui:CardExpander.Header>
+      <StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+          <ui:TextBlock Text="{DynamicResource ActiveDnsProviderLabel}"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        VerticalAlignment="Center"
+                        Margin="0,0,8,0" />
+          <controls:StatusBadgeControl Text="{Binding LocalDnsBadgeText}"
+                                       Tone="Info" />
+        </StackPanel>
+        <ItemsControl ItemsSource="{Binding ShieldStatuses}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border Style="{StaticResource HisnRowSurfaceBorderStyle}"
+                      Margin="0,0,0,6">
+                <StackPanel FlowDirection="LeftToRight">
+                  <ui:TextBlock Text="{Binding ShieldName}"
+                                FontTypography="BodyStrong" />
+                  <ui:TextBlock Text="{Binding Details}"
+                                FontTypography="Caption"
+                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap"
+                                Margin="0,2,0,0" />
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ui:CardExpander>
   </StackPanel>
 </Page>

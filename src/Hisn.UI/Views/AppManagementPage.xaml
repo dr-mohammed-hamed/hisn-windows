@@ -150,6 +150,7 @@
           <ui:Button Command="{Binding SetFilterCommand}"
                      CommandParameter="Background"
                      Appearance="{Binding IsFilterBackground, Converter={StaticResource BoolToAppearance}}"
+                     Visibility="{Binding ShowAdvancedCategories, Converter={StaticResource BoolToVisibility}}"
                      Margin="0,0,6,0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <TextBlock Text="{DynamicResource AppsFilterBackground}" />
@@ -159,6 +160,7 @@
           <ui:Button Command="{Binding SetFilterCommand}"
                      CommandParameter="System"
                      Appearance="{Binding IsFilterSystem, Converter={StaticResource BoolToAppearance}}"
+                     Visibility="{Binding ShowAdvancedCategories, Converter={StaticResource BoolToVisibility}}"
                      Margin="0,0,6,0">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <TextBlock Text="{DynamicResource AppsFilterSystem}" />
@@ -167,7 +169,8 @@
           </ui:Button>
           <ui:Button Command="{Binding SetFilterCommand}"
                      CommandParameter="All"
-                     Appearance="{Binding IsFilterAll, Converter={StaticResource BoolToAppearance}}">
+                     Appearance="{Binding IsFilterAll, Converter={StaticResource BoolToAppearance}}"
+                     Visibility="{Binding ShowAdvancedCategories, Converter={StaticResource BoolToVisibility}}">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <TextBlock Text="{DynamicResource AppsFilterAll}" />
               <TextBlock Text="{Binding TotalAppsCount, StringFormat=' ({0})'}" Opacity="0.85" />
@@ -175,6 +178,14 @@
           </ui:Button>
         </WrapPanel>
       </Grid>
+
+      <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+        <CheckBox Content="{DynamicResource AppsShowAdvancedToggle}"
+                  IsChecked="{Binding ShowAdvancedCategories, Mode=TwoWay}"
+                  Margin="0,0,16,0" />
+        <CheckBox Content="{DynamicResource AppsShowTechnicalDetailsToggle}"
+                  IsChecked="{Binding ShowTechnicalRowDetails, Mode=TwoWay}" />
+      </WrapPanel>
 
       <TextBlock Text="{DynamicResource AppsSearchAcrossAllHint}"
                  Foreground="{DynamicResource TextFillColorSecondaryBrush}"
@@ -296,6 +307,7 @@
           <ListBox.ItemTemplate>
             <DataTemplate>
               <Border Style="{StaticResource HisnRowSurfaceBorderStyle}"
+                      ToolTip="{Binding RowTechnicalToolTip}"
                       Loaded="OnAppRowLoaded"
                       DataContextChanged="OnAppRowDataContextChanged"
                       Margin="0,0,0,8">
@@ -365,6 +377,7 @@
                                FontSize="12"
                                TextTrimming="CharacterEllipsis"
                                HorizontalAlignment="Left"
+                               Visibility="{Binding DataContext.ShowTechnicalRowDetails, RelativeSource={RelativeSource AncestorType=Page}, Converter={StaticResource BoolToVisibility}}"
                                Margin="0,4,0,0" />
 
                     <!-- Signature & Status Badges -->
@@ -377,7 +390,8 @@
                               Padding="10,4"
                               BorderThickness="1"
                               BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                              Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                              Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                              Visibility="{Binding DataContext.ShowTechnicalRowDetails, RelativeSource={RelativeSource AncestorType=Page}, Converter={StaticResource BoolToVisibility}}">
                         <ui:TextBlock Text="{Binding SignatureBadgeText}"
                                       FontTypography="Caption"
                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
