@@ -376,6 +376,25 @@ public sealed class WindowsNetworkGateway : ISafeNetworkGateway, IDisposable
         return Task.FromResult(true);
     }
 
+    public Task FlushDnsCacheAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        try
+        {
+            if (!DnsApiNative.DnsFlushResolverCache())
+            {
+                _logger.LogDebug("DnsFlushResolverCache returned false.");
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed to flush Windows DNS resolver cache.");
+        }
+
+        return Task.CompletedTask;
+    }
+
     public void Dispose()
     {
         _networkLock.Dispose();

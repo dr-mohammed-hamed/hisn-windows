@@ -178,6 +178,34 @@ public sealed class TransitionGuardAndEngineTests
         Assert.Single(recorder.TamperEvents);
     }
 
+    [Fact]
+    public void IsWeakeningTransition_BlockedServiceIds_RemovalIsWeakening_AdditionIsNot()
+    {
+        var basePolicy = DevicePolicyBundle.Default with
+        {
+            BlockedServiceIds = ["tiktok", "instagram"]
+        };
+
+        var addedService = basePolicy with
+        {
+            BlockedServiceIds = ["tiktok", "instagram", "youtube"]
+        };
+
+        var removedService = basePolicy with
+        {
+            BlockedServiceIds = ["tiktok"]
+        };
+
+        var caseDifferentSameServices = basePolicy with
+        {
+            BlockedServiceIds = ["TIKTOK", "INSTAGRAM"]
+        };
+
+        Assert.False(ProtectionEngine.IsWeakeningTransition(basePolicy, addedService));
+        Assert.False(ProtectionEngine.IsWeakeningTransition(basePolicy, caseDifferentSameServices));
+        Assert.True(ProtectionEngine.IsWeakeningTransition(basePolicy, removedService));
+    }
+
     private sealed class SpyBlackBoxRecorder : IBlackBoxRecorder
     {
         public List<DiagnosticEvent> TamperEvents { get; } = [];

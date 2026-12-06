@@ -97,4 +97,42 @@ public class DevicePolicyBundleTests
         Assert.Equal(["good.com"], updated.CustomAllowlist);
         Assert.Equal(["tor"], updated.EffectiveProcessGuard.CustomBlockedProcessNames);
     }
+
+    [Fact]
+    public void BlockedServiceIds_SerializationRoundtrip_AndImmutability_WorkAsExpected()
+    {
+        var mutableServices = new List<string> { "tiktok", "youtube" };
+        var original = DevicePolicyBundle.Default with
+        {
+            BlockedServiceIds = mutableServices
+        };
+
+        mutableServices.Add("reddit");
+
+        Assert.Equal(["tiktok", "youtube"], original.BlockedServiceIds);
+
+        var json = JsonSerializer.Serialize(original);
+        var deserialized = JsonSerializer.Deserialize<DevicePolicyBundle>(json);
+
+        Assert.NotNull(deserialized);
+        Assert.Equal(["tiktok", "youtube"], deserialized.BlockedServiceIds);
+        Assert.Equal(original, deserialized);
+    }
+
+    [Fact]
+    public void LegacyJsonWithoutBlockedServiceIds_DeserializesToEmptyBlockedServiceIds()
+    {
+        var fullJson = JsonSerializer.Serialize(DevicePolicyBundle.Default);
+        using var doc = JsonDocument.Parse(fullJson);
+        var entries = doc.RootElement.EnumerateObject()
+            .Where(static p => !string.Equals(p.Name, nameof(DevicePolicyBundle.BlockedServiceIds), StringComparison.Ordinal))
+            .ToDictionary(static p => p.Name, static p => p.Value);
+        var legacyJson = JsonSerializer.Serialize(entries);
+
+        var deserialized = JsonSerializer.Deserialize<DevicePolicyBundle>(legacyJson);
+
+        Assert.NotNull(deserialized);
+        Assert.NotNull(deserialized.BlockedServiceIds);
+        Assert.Empty(deserialized.BlockedServiceIds);
+    }
 }

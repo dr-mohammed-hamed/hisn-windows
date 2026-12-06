@@ -89,6 +89,7 @@ public sealed class ProtectionEngine : IDisposable
             || nextProc.AllowlistedProcessNames.Except(currentProc.AllowlistedProcessNames, StringComparer.OrdinalIgnoreCase).Any()
             || currentBrowser.CustomBlockedExtensionIds.Except(nextBrowser.CustomBlockedExtensionIds, StringComparer.OrdinalIgnoreCase).Any()
             || current.CustomBlocklist.Except(next.CustomBlocklist, StringComparer.OrdinalIgnoreCase).Any()
+            || current.BlockedServiceIds.Except(next.BlockedServiceIds, StringComparer.OrdinalIgnoreCase).Any()
             || next.CustomAllowlist.Except(current.CustomAllowlist, StringComparer.OrdinalIgnoreCase).Any()
             || IsAppFirewallWeakening(currentAppFw, nextAppFw);
     }

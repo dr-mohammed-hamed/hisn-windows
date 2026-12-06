@@ -113,6 +113,12 @@ public sealed class StubNetworkGateway : ISafeNetworkGateway
         }
     }
 
+    public Task FlushDnsCacheAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.CompletedTask;
+    }
+
     private static bool TryValidateAddresses(
         IReadOnlyList<string> addresses,
         AddressFamily expectedFamily,

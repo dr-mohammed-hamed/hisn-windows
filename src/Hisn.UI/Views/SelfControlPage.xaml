@@ -9,21 +9,22 @@
     <controls:PageHeaderControl Title="{DynamicResource SelfControlTitle}"
                                 Subtitle="{DynamicResource SelfControlSubtitle}">
       <controls:PageHeaderControl.ActionContent>
-        <ui:Button Command="{Binding SavePolicyCommand}"
-                   Content="{DynamicResource BtnSaveChanges}"
-                   Icon="{ui:SymbolIcon Save24}"
-                   Appearance="Primary" />
+        <StackPanel Orientation="Horizontal"
+                    VerticalAlignment="Center"
+                    Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}">
+          <ui:ProgressRing IsIndeterminate="True"
+                           Width="18"
+                           Height="18"
+                           Margin="0,0,8,0" />
+          <ui:TextBlock Text="{DynamicResource SavingChangesLabel}"
+                        FontTypography="Caption"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        VerticalAlignment="Center" />
+        </StackPanel>
       </controls:PageHeaderControl.ActionContent>
     </controls:PageHeaderControl>
 
-    <!-- Dirty-state & Status InfoBars -->
-    <ui:InfoBar IsOpen="True"
-                IsClosable="False"
-                Severity="Informational"
-                Message="{DynamicResource UnsavedChangesBanner}"
-                Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVisibility}}"
-                Margin="0,0,0,8" />
-
+    <!-- Status Feedback InfoBar -->
     <ui:InfoBar IsOpen="True"
                 IsClosable="False"
                 Severity="Informational"
@@ -31,7 +32,7 @@
                 Visibility="{Binding StatusMessage, Converter={StaticResource StringNotEmptyToVisibility}}"
                 Margin="0,0,0,12" />
 
-    <!-- Guardian Authorization Prompt (Top-Positioned) -->
+    <!-- Guardian Authorization Fallback Prompt (used if modal host is unavailable) -->
     <ui:Card Margin="0,0,0,12"
              Visibility="{Binding IsGuardianPromptVisible, Converter={StaticResource BoolToVisibility}}">
       <StackPanel>
@@ -46,13 +47,21 @@
                           PlaceholderText="{DynamicResource PinPlaceholder}"
                           Width="240"
                           FlowDirection="LeftToRight"
-                          PasswordChanged="OnGuardianPinChanged" />
+                          IsEnabled="{Binding IsNotBusy}"
+                          PasswordChanged="OnGuardianPinChanged"
+                          KeyDown="OnGuardianPinKeyDown" />
         </StackPanel>
 
-        <ui:Button Command="{Binding AuthorizeAndSaveCommand}"
-                   Content="{DynamicResource BtnAuthorizeAndSave}"
-                   Appearance="Primary"
-                   Margin="0,8,0,0" />
+        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+          <ui:Button Command="{Binding AuthorizeAndSaveCommand}"
+                     IsEnabled="{Binding IsNotBusy}"
+                     Content="{DynamicResource BtnAuthorizeAndSave}"
+                     Appearance="Primary" />
+          <ui:Button Command="{Binding CancelGuardianPromptCommand}"
+                     Content="{DynamicResource BtnCancelAction}"
+                     Appearance="Secondary"
+                     Margin="8,0,0,0" />
+        </StackPanel>
       </StackPanel>
     </ui:Card>
 
@@ -67,7 +76,8 @@
                 SelectedValue="{Binding SelectedDnsProvider, Mode=TwoWay}"
                 SelectedValuePath="Value"
                 DisplayMemberPath="Label"
-                MinWidth="260" />
+                IsEnabled="{Binding IsNotBusy}"
+                MinWidth="280" />
     </ui:CardControl>
 
     <ui:TextBlock Text="{DynamicResource SelfControlEssentialSectionTitle}"
@@ -79,7 +89,8 @@
                                           Title="{DynamicResource EnforceSafeSearchLabel}"
                                           Description="{DynamicResource EnforceSafeSearchDesc}" />
       </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsSafeSearchEnforced, Mode=TwoWay}" />
+      <ui:ToggleSwitch IsChecked="{Binding IsSafeSearchEnforced, Mode=TwoWay}"
+                       IsEnabled="{Binding IsNotBusy}" />
     </ui:CardControl>
 
     <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
@@ -92,7 +103,8 @@
                 SelectedValue="{Binding SelectedYouTubeLevel, Mode=TwoWay}"
                 SelectedValuePath="Value"
                 DisplayMemberPath="Label"
-                MinWidth="200" />
+                IsEnabled="{Binding IsNotBusy}"
+                MinWidth="220" />
     </ui:CardControl>
 
     <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
@@ -101,41 +113,244 @@
                                           Title="{DynamicResource BlockIncognitoLabel}"
                                           Description="{DynamicResource BlockIncognitoDesc}" />
       </ui:CardControl.Header>
-      <ui:ToggleSwitch IsChecked="{Binding IsIncognitoBlocked, Mode=TwoWay}" />
+      <ui:ToggleSwitch IsChecked="{Binding IsIncognitoBlocked, Mode=TwoWay}"
+                       IsEnabled="{Binding IsNotBusy}" />
     </ui:CardControl>
 
-    <!-- 2. Custom Website Lists -->
+    <!-- 2. Websites & Platforms Blocklist (Hero Card) -->
     <ui:TextBlock Text="{DynamicResource CustomListsSectionTitle}"
                   Style="{StaticResource HisnSectionLabelStyle}" />
 
-    <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
-                     IsExpanded="True">
-      <ui:CardExpander.Header>
-        <controls:SettingRowHeaderControl Icon="Prohibited24"
-                                          Title="{DynamicResource CustomBlocklistTitle}"
-                                          Description="{DynamicResource CustomBlocklistDesc}" />
-      </ui:CardExpander.Header>
+    <ui:Card Padding="16" Margin="0,0,0,10">
       <StackPanel>
-        <StackPanel Orientation="Horizontal">
-          <ui:TextBox Text="{Binding NewBlockedDomain, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                      PlaceholderText="reddit.com"
-                      FlowDirection="LeftToRight"
-                      Width="260" />
-          <ui:Button Command="{Binding AddBlockedDomainCommand}"
-                     Content="{DynamicResource BtnAddDomain}"
-                     Appearance="Primary"
-                     Margin="8,0,0,0" />
-          <ui:Button Command="{Binding AddCommonTriggersPresetCommand}"
-                     Content="{DynamicResource BtnAddCommonTriggers}"
-                     Margin="8,0,0,0" />
-        </StackPanel>
+        <!-- Actionable Warning when Local DNS / Custom Blocking is disabled -->
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Warning"
+                    Title="{DynamicResource LocalDnsDisabledWarningTitle}"
+                    Message="{DynamicResource LocalDnsDisabledWarningDesc}"
+                    Visibility="{Binding IsLocalDnsDisabledWarningVisible, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,0,0,12">
+          <ui:Button Command="{Binding EnableLocalDnsNowCommand}"
+                     IsEnabled="{Binding IsNotBusy}"
+                     Content="{DynamicResource BtnEnableNow}"
+                     Appearance="Primary" />
+        </ui:InfoBar>
 
-        <ListBox ItemsSource="{Binding BlockedDomains}"
-                 Margin="0,10,0,0"
-                 MaxHeight="240"
+        <!-- Quick-Block Popular Platforms -->
+        <controls:SettingRowHeaderControl Icon="Flash24"
+                                          Title="{DynamicResource QuickBlockSectionTitle}"
+                                          Description="{DynamicResource QuickBlockSectionDesc}" />
+
+        <ListBox ItemsSource="{Binding FeaturedServices}"
+                 Margin="0,10,0,16"
                  Background="Transparent"
                  BorderThickness="0"
                  Padding="0"
+                 ItemContainerStyle="{StaticResource HisnVirtualizedListBoxItemStyle}"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.VirtualizationMode="Recycling"
+                 VirtualizingPanel.ScrollUnit="Pixel"
+                 ScrollViewer.CanContentScroll="True"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <UniformGrid Columns="4" />
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <ui:Button Margin="4"
+                         Padding="12,10"
+                         HorizontalAlignment="Stretch"
+                         HorizontalContentAlignment="Stretch"
+                         Appearance="{Binding IsBlocked, Converter={StaticResource BoolToAppearance}}"
+                         IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=Page}}"
+                         Command="{Binding DataContext.ToggleQuickServiceCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                         CommandParameter="{Binding}">
+                <Grid>
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                  </Grid.RowDefinitions>
+
+                  <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:SymbolIcon Symbol="{Binding SymbolIcon}"
+                                   FontSize="16"
+                                   Margin="0,0,8,0"
+                                   VerticalAlignment="Center" />
+                    <ui:TextBlock Text="{Binding DisplayName}"
+                                  FontTypography="BodyStrong"
+                                  TextTrimming="CharacterEllipsis"
+                                  VerticalAlignment="Center" />
+                  </StackPanel>
+
+                  <Grid Grid.Row="1" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <ui:TextBlock Grid.Column="0"
+                                  Text="{Binding DomainCountText}"
+                                  FontTypography="Caption"
+                                  Opacity="0.85"
+                                  VerticalAlignment="Center" />
+
+                    <controls:StatusBadgeControl Grid.Column="1"
+                                                 Text="{Binding StatusText}"
+                                                 Tone="{Binding StatusTone}"
+                                                 VerticalAlignment="Center" />
+                  </Grid>
+                </Grid>
+              </ui:Button>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <!-- Smart Input Bar -->
+        <controls:SettingRowHeaderControl Icon="Prohibited24"
+                                          Title="{DynamicResource CustomBlocklistTitle}"
+                                          Description="{DynamicResource CustomBlocklistDesc}" />
+
+        <Grid Margin="0,10,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <ui:AutoSuggestBox x:Name="SmartBlockInputBox"
+                             Grid.Column="0"
+                             ItemsSource="{Binding Suggestions}"
+                             Text="{Binding NewBlockedDomain, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="{DynamicResource SmartInputPlaceholder}"
+                             UpdateTextOnSelect="False"
+                             ClearButtonEnabled="True"
+                             MaxSuggestionListHeight="240"
+                             Icon="{ui:SymbolIcon Search24}"
+                             TextChanged="OnSmartInputTextChanged"
+                             SuggestionChosen="OnSmartInputSuggestionChosen"
+                             QuerySubmitted="OnSmartInputQuerySubmitted">
+            <ui:AutoSuggestBox.ItemTemplate>
+              <DataTemplate>
+                <Grid Margin="4,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <ui:SymbolIcon Grid.Column="0"
+                                 Symbol="{Binding Icon}"
+                                 FontSize="18"
+                                 Margin="0,0,10,0"
+                                 VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <ui:TextBlock Text="{Binding Title}"
+                                  FontTypography="BodyStrong" />
+                    <ui:TextBlock Text="{Binding Subtitle}"
+                                  FontTypography="Caption"
+                                  Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ui:AutoSuggestBox.ItemTemplate>
+          </ui:AutoSuggestBox>
+
+          <ui:Button Grid.Column="1"
+                     Command="{Binding SubmitBlockedInputCommand}"
+                     IsEnabled="{Binding IsNotBusy}"
+                     Content="{DynamicResource BtnBlockSite}"
+                     Icon="{ui:SymbolIcon Prohibited24}"
+                     Appearance="Primary"
+                     Margin="8,0,0,0"
+                     Padding="16,8" />
+        </Grid>
+
+        <!-- Live Preview Caption -->
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Informational"
+                    Message="{Binding LiveInputPreviewMessage}"
+                    Visibility="{Binding LiveInputPreviewMessage, Converter={StaticResource StringNotEmptyToVisibility}}"
+                    Margin="0,8,0,0" />
+
+        <!-- Friendly Correction / Validation InfoBar -->
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Warning"
+                    Message="{Binding InlineValidationMessage}"
+                    Visibility="{Binding InlineValidationMessage, Converter={StaticResource StringNotEmptyToVisibility}}"
+                    Margin="0,8,0,0">
+          <ui:Button Command="{Binding AcceptSuggestedDomainFixCommand}"
+                     IsEnabled="{Binding IsNotBusy}"
+                     Content="{DynamicResource BtnYesBlockIt}"
+                     Appearance="Primary"
+                     Visibility="{Binding HasSuggestedDomainFix, Converter={StaticResource BoolToVisibility}}" />
+        </ui:InfoBar>
+
+        <!-- Browser Reload Hint -->
+        <ui:InfoBar IsOpen="{Binding ShowBrowserReloadHint, Mode=TwoWay}"
+                    IsClosable="True"
+                    Severity="Success"
+                    Message="{DynamicResource BrowserReloadHintMessage}"
+                    Visibility="{Binding ShowBrowserReloadHint, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,8,0,0" />
+
+        <!-- Blocked Sites Header + Conditional Search -->
+        <Grid Margin="0,16,0,8">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+            <ui:TextBlock Text="{DynamicResource BlockedSitesListTitle}"
+                          FontTypography="BodyStrong"
+                          VerticalAlignment="Center" />
+            <controls:StatusBadgeControl Text="{Binding BlockedItemsCountText}"
+                                         Tone="Neutral"
+                                         Margin="8,0,0,0"
+                                         VerticalAlignment="Center" />
+          </StackPanel>
+
+          <ui:TextBox Grid.Column="1"
+                      Text="{Binding BlockedListSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150}"
+                      PlaceholderText="{DynamicResource BlockedListSearchPlaceholder}"
+                      Icon="{ui:SymbolIcon Search24}"
+                      ClearButtonEnabled="True"
+                      Width="240"
+                      Visibility="{Binding ShowBlockedListSearch, Converter={StaticResource BoolToVisibility}}" />
+        </Grid>
+
+        <!-- Reassuring Empty State -->
+        <Border Style="{StaticResource HisnRowSurfaceBorderStyle}"
+                Padding="16"
+                Visibility="{Binding IsBlockedListEmpty, Converter={StaticResource BoolToVisibility}}">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <ui:SymbolIcon Symbol="ShieldCheckmark24"
+                           FontSize="24"
+                           Margin="0,0,12,0"
+                           Foreground="{DynamicResource SystemFillColorSuccessBrush}"
+                           VerticalAlignment="Center" />
+            <StackPanel VerticalAlignment="Center">
+              <ui:TextBlock Text="{DynamicResource BlockedListEmptyTitle}"
+                            FontTypography="BodyStrong" />
+              <ui:TextBlock Text="{DynamicResource BlockedListEmptyDesc}"
+                            FontTypography="Caption"
+                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap"
+                            Margin="0,2,0,0" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- Virtualized Blocked Sites List -->
+        <ListBox ItemsSource="{Binding FilteredBlockedDomains}"
+                 MaxHeight="280"
+                 Background="Transparent"
+                 BorderThickness="0"
+                 Padding="0"
+                 Visibility="{Binding IsBlockedListEmpty, Converter={StaticResource InverseBoolToVisibility}}"
                  ItemContainerStyle="{StaticResource HisnVirtualizedListBoxItemStyle}"
                  VirtualizingPanel.IsVirtualizing="True"
                  VirtualizingPanel.VirtualizationMode="Recycling"
@@ -151,30 +366,57 @@
           <ListBox.ItemTemplate>
             <DataTemplate>
               <Border Style="{StaticResource HisnRowSurfaceBorderStyle}"
-                      Padding="10,6"
+                      Padding="12,8"
                       Margin="0,0,0,4">
                 <Grid>
                   <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                   </Grid.ColumnDefinitions>
-                  <ui:TextBlock Text="{Binding}"
-                                FlowDirection="LeftToRight"
-                                VerticalAlignment="Center" />
-                  <ui:Button Grid.Column="1"
+
+                  <Border Grid.Column="0"
+                          Width="32"
+                          Height="32"
+                          CornerRadius="16"
+                          Margin="0,0,12,0"
+                          Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                          BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                          BorderThickness="1"
+                          VerticalAlignment="Center">
+                    <ui:TextBlock Text="{Binding BadgeGlyph}"
+                                  FontTypography="BodyStrong"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" />
+                  </Border>
+
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <ui:TextBlock Text="{Binding DisplayTitle}"
+                                  FontTypography="BodyStrong"
+                                  TextTrimming="CharacterEllipsis" />
+                    <ui:TextBlock Text="{Binding SecondaryLabel}"
+                                  FontTypography="Caption"
+                                  Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                  Visibility="{Binding HasSecondaryLabel, Converter={StaticResource BoolToVisibility}}" />
+                  </StackPanel>
+
+                  <ui:Button Grid.Column="2"
                              Content="{DynamicResource BtnRemoveDomain}"
-                             AutomationProperties.Name="{Binding}"
-                             Command="{Binding DataContext.RemoveBlockedDomainCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                             AutomationProperties.Name="{Binding DisplayTitle}"
+                             IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=Page}}"
+                             Command="{Binding DataContext.RemoveBlockedItemCommand, RelativeSource={RelativeSource AncestorType=Page}}"
                              CommandParameter="{Binding}"
-                             Appearance="Secondary" />
+                             Appearance="Secondary"
+                             VerticalAlignment="Center" />
                 </Grid>
               </Border>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
       </StackPanel>
-    </ui:CardExpander>
+    </ui:Card>
 
+    <!-- 3. Allowlist (Collapsed by Default) -->
     <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
                      IsExpanded="False">
       <ui:CardExpander.Header>
@@ -183,18 +425,34 @@
                                           Description="{DynamicResource CustomAllowlistHint}" />
       </ui:CardExpander.Header>
       <StackPanel>
-        <StackPanel Orientation="Horizontal">
-          <ui:TextBox Text="{Binding NewAllowedDomain, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                      PlaceholderText="example.com"
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <ui:TextBox Grid.Column="0"
+                      Text="{Binding NewAllowedDomain, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                      PlaceholderText="{DynamicResource AllowlistInputPlaceholder}"
                       FlowDirection="LeftToRight"
-                      Width="260" />
-          <ui:Button Command="{Binding AddAllowedDomainCommand}"
-                     Content="{DynamicResource BtnAddDomain}"
+                      IsEnabled="{Binding IsNotBusy}"
+                      KeyDown="OnAllowedInputKeyDown" />
+          <ui:Button Grid.Column="1"
+                     Command="{Binding SubmitAllowedInputCommand}"
+                     IsEnabled="{Binding IsNotBusy}"
+                     Content="{DynamicResource BtnAllowSite}"
                      Appearance="Secondary"
                      Margin="8,0,0,0" />
-        </StackPanel>
+        </Grid>
 
-        <ListBox ItemsSource="{Binding AllowedDomains}"
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Warning"
+                    Message="{Binding AllowlistValidationMessage}"
+                    Visibility="{Binding AllowlistValidationMessage, Converter={StaticResource StringNotEmptyToVisibility}}"
+                    Margin="0,8,0,0" />
+
+        <ListBox ItemsSource="{Binding FilteredAllowedDomains}"
                  Margin="0,10,0,0"
                  MaxHeight="240"
                  Background="Transparent"
@@ -215,22 +473,44 @@
           <ListBox.ItemTemplate>
             <DataTemplate>
               <Border Style="{StaticResource HisnRowSurfaceBorderStyle}"
-                      Padding="10,6"
+                      Padding="12,8"
                       Margin="0,0,0,4">
                 <Grid>
                   <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                   </Grid.ColumnDefinitions>
-                  <ui:TextBlock Text="{Binding}"
+
+                  <Border Grid.Column="0"
+                          Width="30"
+                          Height="30"
+                          CornerRadius="15"
+                          Margin="0,0,12,0"
+                          Background="{DynamicResource SystemFillColorSuccessBackgroundBrush}"
+                          BorderBrush="{DynamicResource SystemFillColorSuccessBrush}"
+                          BorderThickness="1"
+                          VerticalAlignment="Center">
+                    <ui:TextBlock Text="{Binding BadgeGlyph}"
+                                  FontTypography="Caption"
+                                  FontWeight="SemiBold"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" />
+                  </Border>
+
+                  <ui:TextBlock Grid.Column="1"
+                                Text="{Binding DisplayTitle}"
                                 FlowDirection="LeftToRight"
                                 VerticalAlignment="Center" />
-                  <ui:Button Grid.Column="1"
+
+                  <ui:Button Grid.Column="2"
                              Content="{DynamicResource BtnRemoveDomain}"
-                             AutomationProperties.Name="{Binding}"
+                             AutomationProperties.Name="{Binding DisplayTitle}"
+                             IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=Page}}"
                              Command="{Binding DataContext.RemoveAllowedDomainCommand, RelativeSource={RelativeSource AncestorType=Page}}"
                              CommandParameter="{Binding}"
-                             Appearance="Secondary" />
+                             Appearance="Secondary"
+                             VerticalAlignment="Center" />
                 </Grid>
               </Border>
             </DataTemplate>
@@ -239,10 +519,10 @@
       </StackPanel>
     </ui:CardExpander>
 
-    <!-- 3. Advanced Protection Settings (Collapsed by Default) -->
+    <!-- 4. Advanced Protection Settings (Collapsed by Default) -->
     <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
                      IsExpanded="False"
-                     Margin="0,12,0,0">
+                     Margin="0,4,0,0">
       <ui:CardExpander.Header>
         <controls:SettingRowHeaderControl Icon="ShieldKeyhole24"
                                           Title="{DynamicResource SelfControlAdvancedTitle}"
@@ -255,7 +535,8 @@
                                               Title="{DynamicResource LocalDnsToggleLabel}"
                                               Description="{DynamicResource LocalDnsToggleDesc}" />
           </ui:CardControl.Header>
-          <ui:ToggleSwitch IsChecked="{Binding IsLocalDnsEnabled, Mode=TwoWay}" />
+          <ui:ToggleSwitch IsChecked="{Binding IsLocalDnsEnabled, Mode=TwoWay}"
+                           IsEnabled="{Binding IsNotBusy}" />
         </ui:CardControl>
 
         <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
@@ -264,7 +545,8 @@
                                               Title="{DynamicResource BlockPort53Label}"
                                               Description="{DynamicResource BlockPort53Desc}" />
           </ui:CardControl.Header>
-          <ui:ToggleSwitch IsChecked="{Binding IsBlockDirectDnsPort53, Mode=TwoWay}" />
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockDirectDnsPort53, Mode=TwoWay}"
+                           IsEnabled="{Binding IsNotBusy}" />
         </ui:CardControl>
 
         <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
@@ -273,7 +555,8 @@
                                               Title="{DynamicResource BlockDot853Label}"
                                               Description="{DynamicResource BlockDot853Desc}" />
           </ui:CardControl.Header>
-          <ui:ToggleSwitch IsChecked="{Binding IsBlockDotPort853, Mode=TwoWay}" />
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockDotPort853, Mode=TwoWay}"
+                           IsEnabled="{Binding IsNotBusy}" />
         </ui:CardControl>
 
         <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
@@ -282,7 +565,8 @@
                                               Title="{DynamicResource BlockPublicDohLabel}"
                                               Description="{DynamicResource BlockPublicDohDesc}" />
           </ui:CardControl.Header>
-          <ui:ToggleSwitch IsChecked="{Binding IsBlockPublicDoh, Mode=TwoWay}" />
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockPublicDoh, Mode=TwoWay}"
+                           IsEnabled="{Binding IsNotBusy}" />
         </ui:CardControl>
 
         <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
@@ -291,7 +575,8 @@
                                               Title="{DynamicResource BlockVpnPortsLabel}"
                                               Description="{DynamicResource BlockVpnPortsDesc}" />
           </ui:CardControl.Header>
-          <ui:ToggleSwitch IsChecked="{Binding IsBlockCommonVpnPorts, Mode=TwoWay}" />
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockCommonVpnPorts, Mode=TwoWay}"
+                           IsEnabled="{Binding IsNotBusy}" />
         </ui:CardControl>
 
         <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
@@ -300,7 +585,8 @@
                                               Title="{DynamicResource BlockVpnExtensionsLabel}"
                                               Description="{DynamicResource BlockVpnExtensionsDesc}" />
           </ui:CardControl.Header>
-          <ui:ToggleSwitch IsChecked="{Binding IsBlockVpnExtensions, Mode=TwoWay}" />
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockVpnExtensions, Mode=TwoWay}"
+                           IsEnabled="{Binding IsNotBusy}" />
         </ui:CardControl>
 
         <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
@@ -309,7 +595,8 @@
                                               Title="{DynamicResource BlockBraveTorLabel}"
                                               Description="{DynamicResource BlockBraveTorDesc}" />
           </ui:CardControl.Header>
-          <ui:ToggleSwitch IsChecked="{Binding IsBlockBraveTor, Mode=TwoWay}" />
+          <ui:ToggleSwitch IsChecked="{Binding IsBlockBraveTor, Mode=TwoWay}"
+                           IsEnabled="{Binding IsNotBusy}" />
         </ui:CardControl>
 
         <ui:CardControl Style="{StaticResource HisnCardRowStyle}" Margin="0">
@@ -318,7 +605,8 @@
                                               Title="{DynamicResource ProcessGuardLabel}"
                                               Description="{DynamicResource ProcessGuardDesc}" />
           </ui:CardControl.Header>
-          <ui:ToggleSwitch IsChecked="{Binding IsProcessGuardEnabled, Mode=TwoWay}" />
+          <ui:ToggleSwitch IsChecked="{Binding IsProcessGuardEnabled, Mode=TwoWay}"
+                           IsEnabled="{Binding IsNotBusy}" />
         </ui:CardControl>
       </StackPanel>
     </ui:CardExpander>

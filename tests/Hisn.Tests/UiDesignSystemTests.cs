@@ -111,7 +111,7 @@ public sealed class UiDesignSystemTests
     }
 
     [Fact]
-    public async Task SelfControlViewModel_TracksUnsavedChanges_AndResetsOnSave()
+    public async Task SelfControlViewModel_InstantSave_PersistsChangesImmediatelyAndMaintainsCleanState()
     {
         var snapshot = new ProtectionSnapshotDto(
             IsOverallProtected: true,
@@ -123,18 +123,18 @@ public sealed class UiDesignSystemTests
             ServiceVersion: "1.0.0");
 
         var ipc = new StubIpcClient(snapshot, []);
-        var vm = new SelfControlViewModel(ipc, new LocalizationService());
-
-        Assert.False(vm.HasUnsavedChanges);
+        using var vm = new SelfControlViewModel(ipc, new LocalizationService());
 
         await vm.LoadPolicyCommand.ExecuteAsync(null);
-        Assert.False(vm.HasUnsavedChanges);
+        var original = vm.IsIncognitoBlocked;
 
-        vm.IsIncognitoBlocked = !vm.IsIncognitoBlocked;
-        Assert.True(vm.HasUnsavedChanges);
+        vm.IsIncognitoBlocked = !original;
+        await vm.WaitForPendingSaveAsync();
 
-        await vm.SavePolicyCommand.ExecuteAsync(null);
-        Assert.False(vm.HasUnsavedChanges);
+        Assert.Equal(1, ipc.PolicyUpdateCalls);
+        Assert.NotNull(ipc.LastUpdatedPolicy);
+        Assert.Equal(!original, ipc.LastUpdatedPolicy!.BrowserIncognitoBlocked);
+        Assert.False(vm.IsBusy);
     }
 
     [Fact]
@@ -280,6 +280,10 @@ public sealed class UiDesignSystemTests
 
         public GuardianStatusDto? GuardianStatus { get; set; }
 
+        public int PolicyUpdateCalls { get; private set; }
+
+        public DevicePolicyBundle? LastUpdatedPolicy { get; private set; }
+
         public Task<bool> PingServiceAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
 
         public Task<ProtectionSnapshotDto?> GetProtectionSnapshotAsync(CancellationToken cancellationToken = default) =>
@@ -288,8 +292,12 @@ public sealed class UiDesignSystemTests
         public Task<IReadOnlyList<ShieldResult>> RequestPolicyUpdateAsync(
             DevicePolicyBundle policy,
             ProtectionTransitionToken? token = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<ShieldResult>>([ShieldResult.Ok("Policy")]);
+            CancellationToken cancellationToken = default)
+        {
+            PolicyUpdateCalls++;
+            LastUpdatedPolicy = policy;
+            return Task.FromResult<IReadOnlyList<ShieldResult>>([ShieldResult.Ok("Policy")]);
+        }
 
         public Task<IReadOnlyList<ShieldResult>> RequestEmergencyRollbackAsync(
             string reason,

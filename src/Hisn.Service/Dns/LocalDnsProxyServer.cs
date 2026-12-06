@@ -1,7 +1,10 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using Hisn.Core.Catalog;
 using Hisn.Core.Models;
+using Hisn.Core.Validation;
 using Microsoft.Extensions.Logging;
 
 namespace Hisn.Service.Dns;
@@ -10,13 +13,21 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
 {
     private const int MaxConcurrentQueries = 128;
 
+    private sealed record RuntimePolicyState(
+        DevicePolicyBundle Policy,
+        IReadOnlySet<string> ExpandedServiceDomains);
+
     private readonly UpstreamDnsForwarder _forwarder;
     private readonly ILogger<LocalDnsProxyServer>? _logger;
     private readonly int _listenPort;
+    private readonly Func<byte[], DnsQuestion, DnsEndpointConfig, bool, CancellationToken, Task<byte[]?>>? _upstreamForwardOverride;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly SemaphoreSlim _queryConcurrencyGate = new(MaxConcurrentQueries, MaxConcurrentQueries);
+    private readonly ConcurrentDictionary<Task, byte> _activeHandlerTasks = new();
 
-    private DevicePolicyBundle _activePolicy = DevicePolicyBundle.Default;
+    private RuntimePolicyState _policyState = new(
+        DevicePolicyBundle.Default,
+        PopularSiteCatalog.ExpandBlockedDomains(DevicePolicyBundle.Default.BlockedServiceIds));
     private UdpClient? _v4Client;
     private UdpClient? _v6Client;
     private TcpListener? _v4TcpListener;
@@ -43,6 +54,16 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
         _listenPort = listenPort;
     }
 
+    internal LocalDnsProxyServer(
+        UpstreamDnsForwarder forwarder,
+        Func<byte[], DnsQuestion, DnsEndpointConfig, bool, CancellationToken, Task<byte[]?>> upstreamForwardOverride,
+        ILogger<LocalDnsProxyServer>? logger = null,
+        int listenPort = 53)
+        : this(forwarder, logger, listenPort)
+    {
+        _upstreamForwardOverride = upstreamForwardOverride ?? throw new ArgumentNullException(nameof(upstreamForwardOverride));
+    }
+
     public bool IsRunning => Volatile.Read(ref _isRunning) == 1;
 
     public bool IsIpv6Bound => Volatile.Read(ref _isIpv6Bound) == 1;
@@ -53,15 +74,20 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
 
     public long BlockedQueriesCount => Interlocked.Read(ref _blockedQueries);
 
-    public void UpdateRuntimePolicy(DevicePolicyBundle policy)
+    public bool UpdateRuntimePolicy(DevicePolicyBundle policy)
     {
         ArgumentNullException.ThrowIfNull(policy);
 
-        var previous = Interlocked.Exchange(ref _activePolicy, policy);
-        if (!Equals(previous, policy))
+        var expandedServiceDomains = PopularSiteCatalog.ExpandBlockedDomains(policy.BlockedServiceIds);
+        var nextState = new RuntimePolicyState(policy, expandedServiceDomains);
+        var previousState = Interlocked.Exchange(ref _policyState, nextState);
+        if (!Equals(previousState.Policy, policy))
         {
             _forwarder.ClearCache();
+            return true;
         }
+
+        return false;
     }
 
     public async Task<bool> TryStartAsync(CancellationToken cancellationToken = default)
@@ -102,29 +128,18 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
                 try
                 {
                     v6Client = new UdpClient(new IPEndPoint(IPAddress.IPv6Loopback, actualPort));
+                    v6TcpListener = new TcpListener(IPAddress.IPv6Loopback, actualPort);
+                    v6TcpListener.Start();
                     Volatile.Write(ref _isIpv6Bound, 1);
                 }
                 catch (SocketException ex)
                 {
+                    v6TcpListener?.Stop();
+                    v6TcpListener = null;
                     v6Client?.Dispose();
                     v6Client = null;
                     Volatile.Write(ref _isIpv6Bound, 0);
                     _logger?.LogDebug(ex, "IPv6 loopback DNS bind on port {Port} skipped; continuing with IPv4 loopback.", actualPort);
-                }
-
-                if (v6Client is not null)
-                {
-                    try
-                    {
-                        v6TcpListener = new TcpListener(IPAddress.IPv6Loopback, actualPort);
-                        v6TcpListener.Start();
-                    }
-                    catch (SocketException ex)
-                    {
-                        v6TcpListener?.Stop();
-                        v6TcpListener = null;
-                        _logger?.LogDebug(ex, "IPv6 loopback TCP DNS bind on port {Port} skipped; continuing with IPv4 TCP.", actualPort);
-                    }
                 }
 
                 _cts = new CancellationTokenSource();
@@ -245,8 +260,35 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
             }
         }
 
+        if (!_activeHandlerTasks.IsEmpty)
+        {
+            try
+            {
+                await Task.WhenAll(_activeHandlerTasks.Keys).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Ignore shutdown exceptions
+            }
+        }
+
         _cts?.Dispose();
         _cts = null;
+    }
+
+    private void TrackHandlerTask(Task handlerTask)
+    {
+        _activeHandlerTasks.TryAdd(handlerTask, 0);
+        _ = handlerTask.ContinueWith(
+            static (completed, state) =>
+            {
+                var map = (ConcurrentDictionary<Task, byte>)state!;
+                map.TryRemove(completed, out _);
+            },
+            _activeHandlerTasks,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private async Task RunReceiveLoopAsync(UdpClient client, CancellationToken cancellationToken)
@@ -257,7 +299,7 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
             {
                 var result = await client.ReceiveAsync(cancellationToken).ConfigureAwait(false);
                 await _queryConcurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-                _ = Task.Run(async () =>
+                var handlerTask = Task.Run(async () =>
                 {
                     try
                     {
@@ -268,6 +310,7 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
                         ReleaseQueryGateSafely();
                     }
                 }, CancellationToken.None);
+                TrackHandlerTask(handlerTask);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -338,7 +381,7 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
                     throw;
                 }
 
-                _ = Task.Run(async () =>
+                var tcpTask = Task.Run(async () =>
                 {
                     try
                     {
@@ -349,6 +392,7 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
                         ReleaseQueryGateSafely();
                     }
                 }, CancellationToken.None);
+                TrackHandlerTask(tcpTask);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -452,56 +496,105 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
         }
 
         Interlocked.Increment(ref _totalQueries);
-        var policy = Volatile.Read(ref _activePolicy);
+        var state = Volatile.Read(ref _policyState);
+        var policy = state.Policy;
+        var expandedServiceDomains = state.ExpandedServiceDomains;
         var endpoint = DnsEndpointConfig.Resolve(policy.FamilyDnsProvider);
 
         byte[]? responseBytes;
 
-        // 1. Allowlist Check FIRST: skips custom blocklist & forwards directly upstream.
-        var isAllowlisted = policy.CustomAllowlist.Any(rule => DnsWireCodec.DomainMatchesRule(question.QName, rule));
-        if (isAllowlisted)
+        // 1. Protected Lifeline Check FIRST: never sinkhole Hisn's exact runtime lifeline endpoints.
+        if (DomainInputAnalyzer.IsProtectedRuntimeLifelineQuery(question.QName))
         {
-            responseBytes = await _forwarder.ForwardAsync(
+            responseBytes = await ForwardUpstreamAsync(
                 packet,
                 question,
                 endpoint,
                 policy.EffectiveLocalDns.UseUpstreamDoh,
                 cancellationToken).ConfigureAwait(false);
         }
+        // 2. Allowlist Check: skips blocklists & SafeSearch and forwards directly upstream (exact rule scope, no apex widening).
+        else if (policy.CustomAllowlist.Any(rule =>
+            DnsWireCodec.DomainMatchesRule(question.QName, rule, stripRuleCommonSubdomains: false)))
+        {
+            responseBytes = await ForwardUpstreamAsync(
+                packet,
+                question,
+                endpoint,
+                policy.EffectiveLocalDns.UseUpstreamDoh,
+                cancellationToken).ConfigureAwait(false);
+        }
+        // 3. Custom Blocklist OR BlockedServiceIds Check
+        else if (policy.CustomBlocklist.Any(rule =>
+                DnsWireCodec.DomainMatchesRule(question.QName, rule, stripRuleCommonSubdomains: true))
+            || IsServiceDomainBlocked(question.QName, expandedServiceDomains))
+        {
+            Interlocked.Increment(ref _blockedQueries);
+            responseBytes = DnsWireCodec.BuildSinkholeResponse(packet, question);
+        }
+        // 4. Universal SafeSearch VIP Check
+        else if (policy.SafeSearchEnforced
+            && policy.EffectiveLocalDns.EnforceUniversalSafeSearchDns
+            && SafeSearchVipCatalog.TryGetVip(question.QName, question.QType, policy.YouTubeRestrictedLevel, out var vip))
+        {
+            responseBytes = DnsWireCodec.BuildStaticIpResponse(packet, question, vip);
+        }
+        // 5. Upstream Forward (DoH -> UDP fallback)
         else
         {
-            // 2. Custom Blocklist Check
-            var isCustomBlocked = policy.CustomBlocklist.Any(rule => DnsWireCodec.DomainMatchesRule(question.QName, rule));
-            if (isCustomBlocked)
+            responseBytes = await ForwardUpstreamAsync(
+                packet,
+                question,
+                endpoint,
+                policy.EffectiveLocalDns.UseUpstreamDoh,
+                cancellationToken).ConfigureAwait(false);
+
+            if (responseBytes is not null && DnsWireCodec.IsSinkholeResponse(responseBytes))
             {
                 Interlocked.Increment(ref _blockedQueries);
-                responseBytes = DnsWireCodec.BuildSinkholeResponse(packet, question);
-            }
-            // 3. Universal SafeSearch VIP Check
-            else if (policy.SafeSearchEnforced
-                && policy.EffectiveLocalDns.EnforceUniversalSafeSearchDns
-                && SafeSearchVipCatalog.TryGetVip(question.QName, question.QType, policy.YouTubeRestrictedLevel, out var vip))
-            {
-                responseBytes = DnsWireCodec.BuildStaticIpResponse(packet, question, vip);
-            }
-            // 4. Upstream Forward (DoH -> UDP fallback)
-            else
-            {
-                responseBytes = await _forwarder.ForwardAsync(
-                    packet,
-                    question,
-                    endpoint,
-                    policy.EffectiveLocalDns.UseUpstreamDoh,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (responseBytes is not null && DnsWireCodec.IsSinkholeResponse(responseBytes))
-                {
-                    Interlocked.Increment(ref _blockedQueries);
-                }
             }
         }
 
         return responseBytes;
+    }
+
+    internal static bool IsServiceDomainBlocked(string qName, IReadOnlySet<string> expandedServiceDomains)
+    {
+        if (expandedServiceDomains.Count == 0 || string.IsNullOrWhiteSpace(qName))
+        {
+            return false;
+        }
+
+        var current = qName.Trim().Trim('.');
+        while (current.Length > 0)
+        {
+            if (expandedServiceDomains.Contains(current))
+            {
+                return true;
+            }
+
+            var dotIndex = current.IndexOf('.');
+            if (dotIndex < 0 || dotIndex == current.Length - 1)
+            {
+                break;
+            }
+
+            current = current[(dotIndex + 1)..];
+        }
+
+        return false;
+    }
+
+    private Task<byte[]?> ForwardUpstreamAsync(
+        byte[] packet,
+        DnsQuestion question,
+        DnsEndpointConfig endpoint,
+        bool useUpstreamDoh,
+        CancellationToken cancellationToken)
+    {
+        return _upstreamForwardOverride is not null
+            ? _upstreamForwardOverride(packet, question, endpoint, useUpstreamDoh, cancellationToken)
+            : _forwarder.ForwardAsync(packet, question, endpoint, useUpstreamDoh, cancellationToken);
     }
 
     private void ReleaseQueryGateSafely()

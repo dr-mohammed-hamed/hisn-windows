@@ -8,7 +8,7 @@
 
   <!-- Navigation -->
   <sys:String x:Key="NavHome">الحصن</sys:String>
-  <sys:String x:Key="NavSelfControl">الفلترة والدروع</sys:String>
+  <sys:String x:Key="NavSelfControl">حماية المواقع والإنترنت</sys:String>
   <sys:String x:Key="NavApps">إدارة التطبيقات</sys:String>
   <sys:String x:Key="NavAccountability">رفيق الدرب</sys:String>
   <sys:String x:Key="NavSettings">الإعدادات</sys:String>
@@ -30,10 +30,10 @@
   <sys:String x:Key="BtnRefreshStatus">تحديث الحالة</sys:String>
 
   <!-- Filtering & Shields (SelfControl) Page -->
-  <sys:String x:Key="SelfControlTitle">الفلترة والدروع</sys:String>
+  <sys:String x:Key="SelfControlTitle">حماية المواقع والإنترنت</sys:String>
   <sys:String x:Key="DnsProviderSectionTitle">فلتر حجب المواقع</sys:String>
   <sys:String x:Key="NetworkShieldsTitle">دروع الشبكة والنواة</sys:String>
-  <sys:String x:Key="LocalDnsToggleLabel">محلل DNS المحلي (127.0.0.1) + الحجب المخصص</sys:String>
+  <sys:String x:Key="LocalDnsToggleLabel">تفعيل الحجب المخصص للمواقع والبحث الآمن</sys:String>
   <sys:String x:Key="BlockPort53Label">قفل منفذ 53 المباشر عبر WFP</sys:String>
   <sys:String x:Key="BlockDot853Label">حجب DNS-over-TLS (منفذ 853)</sys:String>
   <sys:String x:Key="BlockPublicDohLabel">حجب خوادم DoH العمومية غير المفلترة</sys:String>
@@ -45,8 +45,8 @@
   <sys:String x:Key="BlockVpnExtensionsLabel">حجب إضافات VPN المجانية في المتصفحات</sys:String>
   <sys:String x:Key="BlockBraveTorLabel">تعطيل Tor داخل متصفح Brave</sys:String>
   <sys:String x:Key="ProcessGuardLabel">حارس العمليات (إغلاق Tor وبرامج كسر الحجب)</sys:String>
-  <sys:String x:Key="CustomBlocklistTitle">مواقع إضافية تريد حجبها</sys:String>
-  <sys:String x:Key="CustomAllowlistTitle">مواقع مستثناة من الحجب المحلي</sys:String>
+  <sys:String x:Key="CustomBlocklistTitle">المواقع والمنصات المحظورة</sys:String>
+  <sys:String x:Key="CustomAllowlistTitle">مواقع مستثناة من الحجب المحلي (اختياري)</sys:String>
   <sys:String x:Key="BtnAddDomain">إضافة</sys:String>
   <sys:String x:Key="BtnRemoveDomain">حذف</sys:String>
   <sys:String x:Key="BtnAddCommonTriggers">إضافة محفزات شائعة</sys:String>
@@ -177,15 +177,15 @@
   <sys:String x:Key="AppsFileDialogFilter">ملفات تنفيذية (*.exe)|*.exe</sys:String>
   <sys:String x:Key="AppsRequireGuardianTitle">تطلب قفل الوصي لإلغاء حظر التطبيقات</sys:String>
   <sys:String x:Key="AppsRequireGuardianSubtitle">عند التفعيل، يتطلب السماح لتطبيق محظور أو تخفيف قيود الجدار الناري إدخال رمز PIN للوصي أو إتمام المهلة.</sys:String>
-  <sys:String x:Key="CustomAllowlistHint">تتجاوز القائمة المسموحة الحظر المحلي وإعادة توجيه البحث الآمن فقط؛ تظل قيود مزود DNS العائلي سارية على النطاقات المحجوبة لديه.</sys:String>
+  <sys:String x:Key="CustomAllowlistHint">أضف هنا المواقع التي تريد استثناءها من الحظر المحلي فقط؛ تظل حماية الفلتر العائلي سارية على المواقع الإباحية.</sys:String>
 
   <!-- Fluent 2 UI Subtitles & Sections -->
   <sys:String x:Key="HomePageSubtitle">اطمئن على حالة حماية جهازك بلمحة سريعة.</sys:String>
   <sys:String x:Key="BlockRateLabel">نسبة الحجب</sys:String>
   <sys:String x:Key="ActiveShieldsMetricLabel">الدروع النشطة</sys:String>
-  <sys:String x:Key="SelfControlSubtitle">اضبط مستوى الحماية، أمان المتصفح، والمواقع التي تريد حجبها.</sys:String>
+  <sys:String x:Key="SelfControlSubtitle">اختر مستوى الحماية، أمان المتصفح، والمنصات والمواقع التي تريد حجبها.</sys:String>
   <sys:String x:Key="DnsProviderSectionDesc">يمنع المواقع الإباحية والضارة تلقائياً على كامل الجهاز.</sys:String>
-  <sys:String x:Key="LocalDnsToggleDesc">يشغّل محلل DNS محلي على 127.0.0.1 لتطبيق قوائم الحجب المخصصة والبحث الآمن.</sys:String>
+  <sys:String x:Key="LocalDnsToggleDesc">يطبّق قائمة المواقع المحظورة والبحث الآمن على جميع المتصفحات والتطبيقات.</sys:String>
   <sys:String x:Key="BlockPort53Desc">يمنع التطبيقات من تجاوز الحصن عبر حجب اتصالات المنفذ 53 المباشرة.</sys:String>
   <sys:String x:Key="BlockDot853Desc">يحجب حركة DNS المشفّرة عبر المنفذ 853 لمنع الالتفاف على الفلترة.</sys:String>
   <sys:String x:Key="BlockPublicDohDesc">يحجب الاتصال بخوادم DoH العمومية غير المفلترة.</sys:String>
@@ -196,8 +196,8 @@
   <sys:String x:Key="BlockVpnExtensionsDesc">يمنع تثبيت إضافات VPN والبروكسي المجانية داخل المتصفحات.</sys:String>
   <sys:String x:Key="BlockBraveTorDesc">يعطّل نافذة Tor المدمجة داخل متصفح Brave.</sys:String>
   <sys:String x:Key="ProcessGuardDesc">يراقب ويغلق متصفحات Tor وأدوات كسر الحجب المعروفة تلقائياً.</sys:String>
-  <sys:String x:Key="CustomListsSectionTitle">قائمة المواقع المخصصة</sys:String>
-  <sys:String x:Key="CustomBlocklistDesc">النطاقات المضافة هنا تُحجب محلياً بشكل دائم بواسطة الحصن.</sys:String>
+  <sys:String x:Key="CustomListsSectionTitle">حظر المواقع والمنصات</sys:String>
+  <sys:String x:Key="CustomBlocklistDesc">ابحث باسم المنصة أو الصق رابطاً لحجبه فوراً على كامل الجهاز.</sys:String>
   <sys:String x:Key="UnsavedChangesBanner">لديك تعديلات غير محفوظة في السياسة. اضغط «حفظ التغييرات» لتطبيقها.</sys:String>
   <sys:String x:Key="AppsPageSubtitle">اختر البرامج المسموح لها بالاتصال بالإنترنت أو احجبها بضغطة زر.</sys:String>
   <sys:String x:Key="AppsFirewallPolicyTitle">سياسة الجدار الناري وقفل الوصي</sys:String>
@@ -238,4 +238,49 @@
   <sys:String x:Key="SettingsGuardianUnlockedHint">قفل الإعدادات غير مفعّل حالياً. يُنصح بتعيين رمز سري أو مهلة انتظار لمنع تعطيل الحماية في لحظة ضعف.</sys:String>
   <sys:String x:Key="SettingsSupportToolsTitle">أدوات الدعم الفني والتحديث اليدوي</sys:String>
   <sys:String x:Key="SettingsSupportToolsDesc">تصدير تقرير الأعطال للمطورين أو تثبيت حزمة تحديث محلية.</sys:String>
+
+  <!-- SelfControl Instant-Save & Smart Blocklist UX -->
+  <sys:String x:Key="SavingChangesLabel">جاري الحفظ...</sys:String>
+  <sys:String x:Key="DnsProviderCloudflareLabel">حماية Cloudflare العائلية (موصى به)</sys:String>
+  <sys:String x:Key="DnsProviderCleanBrowsingLabel">حماية CleanBrowsing العائلية</sys:String>
+  <sys:String x:Key="DnsProviderControlDLabel">حماية Control D العائلية</sys:String>
+  <sys:String x:Key="DnsProviderAdGuardLabel">حماية AdGuard العائلية</sys:String>
+  <sys:String x:Key="LocalDnsDisabledWarningTitle">الحجب المخصص للمواقع متوقف حالياً</sys:String>
+  <sys:String x:Key="LocalDnsDisabledWarningDesc">قم بتفعيل محرك الحجب المحلي لتطبيق قائمة المواقع المحظورة والمنصات.</sys:String>
+  <sys:String x:Key="BtnEnableNow">تفعيل الآن</sys:String>
+  <sys:String x:Key="QuickBlockSectionTitle">حظر سريع لأشهر المنصات</sys:String>
+  <sys:String x:Key="QuickBlockSectionDesc">اضغط على أي منصة لحظرها بالكامل مع جميع نطاقاتها وروابطها البديلة.</sys:String>
+  <sys:String x:Key="QuickBlockStatusBlocked">محظور ✓</sys:String>
+  <sys:String x:Key="QuickBlockStatusUnblocked">اضغط للحظر</sys:String>
+  <sys:String x:Key="QuickBlockDomainCountFormat">{0} نطاقات</sys:String>
+  <sys:String x:Key="SmartInputPlaceholder">اكتب اسم منصة (مثل تيك توك) أو الصق رابط موقع (مثل reddit.com)...</sys:String>
+  <sys:String x:Key="BtnBlockSite">حجب</sys:String>
+  <sys:String x:Key="BtnAllowSite">استثناء</sys:String>
+  <sys:String x:Key="SuggestionBlockFullPlatform">حظر المنصة بالكامل</sys:String>
+  <sys:String x:Key="SuggestionAlreadyBlocked">محظور بالفعل</sys:String>
+  <sys:String x:Key="LivePreviewFullServiceFormat">سيتم حجب منصة «{0}» بالكامل وجميع روابطها.</sys:String>
+  <sys:String x:Key="LivePreviewFullDomainFormat">سيتم حجب الموقع بالكامل ({0}) وجميع صفحاته.</sys:String>
+  <sys:String x:Key="DomainDidYouMeanFormat">هل تقصد {0}؟</sys:String>
+  <sys:String x:Key="BtnYesBlockIt">نعم، احجبه</sys:String>
+  <sys:String x:Key="DomainProtectedLifelineError">هذا النطاق أساسي لعمل الحماية والإنترنت ولا يمكن حجبه.</sys:String>
+  <sys:String x:Key="DomainInvalidFormatError">اكتب اسم موقع صحيح مثل example.com أو اختر منصة من الاقتراحات.</sys:String>
+  <sys:String x:Key="DomainAlreadyBlockedFormat">«{0}» محظور بالفعل.</sys:String>
+  <sys:String x:Key="ServiceAlreadyBlockedFormat">منصة «{0}» محظورة بالفعل.</sys:String>
+  <sys:String x:Key="DomainBlockedToastFormat">تم حجب {0} بنجاح.</sys:String>
+  <sys:String x:Key="DomainBlockedAllowlistClearedFormat">تم حجب {0} وإزالته من قائمة الاستثناءات.</sys:String>
+  <sys:String x:Key="ServiceBlockedToastFormat">تم حجب منصة «{0}» بالكامل.</sys:String>
+  <sys:String x:Key="ServiceBlockedAllowlistClearedFormat">تم حجب منصة «{0}» وإزالة نطاقاتها من الاستثناءات.</sys:String>
+  <sys:String x:Key="BatchBlockedToastFormat">تم حجب {0} مواقع/منصات بنجاح.</sys:String>
+  <sys:String x:Key="BatchBlockedPartialFormat">تم حجب {0} عناصر، وتجاهل {1} إدخال غير صالح أو مكرر.</sys:String>
+  <sys:String x:Key="BatchNoValidEntriesError">لم يتم العثور على مواقع أو منصات صالحة للحجب.</sys:String>
+  <sys:String x:Key="BrowserReloadHintMessage">لرؤية الحجب فوراً في نوافذ المتصفح المفتوحة، أعد تحميل الصفحة أو افتح تبويباً جديداً.</sys:String>
+  <sys:String x:Key="BlockedSitesListTitle">قائمة المواقع والمنصات المحظورة</sys:String>
+  <sys:String x:Key="BlockedListSearchPlaceholder">ابحث في المواقع المحظورة...</sys:String>
+  <sys:String x:Key="BlockedListEmptyTitle">قائمتك المخصصة فارغة حالياً</sys:String>
+  <sys:String x:Key="BlockedListEmptyDesc">الحماية العائلية التلقائية نشطة دائماً. يمكنك استخدام الحظر السريع أعلاه أو كتابة أي موقع إضافي هنا.</sys:String>
+  <sys:String x:Key="ExtendedServiceLabelFormat">منصة كاملة · {0} نطاقات</sys:String>
+  <sys:String x:Key="AllowlistInputPlaceholder">أدخل اسم الموقع المستثنى (مثل example.com)...</sys:String>
+  <sys:String x:Key="AllowlistAlreadyPresentFormat">«{0}» موجود بالفعل في قائمة الاستثناءات.</sys:String>
+  <sys:String x:Key="AllowlistAddedToastFormat">تم استثناء {0} من الحجب المحلي.</sys:String>
+  <sys:String x:Key="BtnCancelAction">إلغاء</sys:String>
 </ResourceDictionary>

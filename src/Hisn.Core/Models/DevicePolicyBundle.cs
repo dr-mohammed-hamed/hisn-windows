@@ -193,7 +193,8 @@ public sealed record DevicePolicyBundle(
     BrowserShieldConfig? BrowserShield = null,
     LocalDnsConfig? LocalDns = null,
     ProcessGuardConfig? ProcessGuard = null,
-    AppFirewallConfig? AppFirewall = null)
+    AppFirewallConfig? AppFirewall = null,
+    IReadOnlyList<string>? BlockedServiceIds = null)
 {
     private readonly IReadOnlyList<string> _customBlocklist =
         PolicyCollectionHelpers.NormalizeImmutable(CustomBlocklist);
@@ -203,6 +204,9 @@ public sealed record DevicePolicyBundle(
 
     private readonly CurfewConfig _curfewConfig = CurfewConfig ?? CurfewConfig.Default;
     private readonly WaqfaConfig _waqfaConfig = WaqfaConfig ?? WaqfaConfig.Default;
+
+    private readonly IReadOnlyList<string> _blockedServiceIds =
+        PolicyCollectionHelpers.NormalizeImmutable(BlockedServiceIds);
 
     public IReadOnlyList<string> CustomBlocklist
     {
@@ -238,6 +242,12 @@ public sealed record DevicePolicyBundle(
 
     public AppFirewallConfig EffectiveAppFirewall => AppFirewall ?? AppFirewallConfig.Default;
 
+    public IReadOnlyList<string> BlockedServiceIds
+    {
+        get => _blockedServiceIds;
+        init => _blockedServiceIds = PolicyCollectionHelpers.NormalizeImmutable(value);
+    }
+
     public bool Equals(DevicePolicyBundle? other) =>
         other is not null
         && DnsProtectionMode == other.DnsProtectionMode
@@ -257,7 +267,8 @@ public sealed record DevicePolicyBundle(
         && Equals(BrowserShield, other.BrowserShield)
         && Equals(LocalDns, other.LocalDns)
         && Equals(ProcessGuard, other.ProcessGuard)
-        && Equals(AppFirewall, other.AppFirewall);
+        && Equals(AppFirewall, other.AppFirewall)
+        && PolicyCollectionHelpers.SequenceEquals(BlockedServiceIds, other.BlockedServiceIds, StringComparer.OrdinalIgnoreCase);
 
     public override int GetHashCode()
     {
@@ -280,6 +291,7 @@ public sealed record DevicePolicyBundle(
         hash.Add(LocalDns);
         hash.Add(ProcessGuard);
         hash.Add(AppFirewall);
+        PolicyCollectionHelpers.AddSequenceHash(ref hash, BlockedServiceIds, StringComparer.OrdinalIgnoreCase);
         return hash.ToHashCode();
     }
 
@@ -301,7 +313,8 @@ public sealed record DevicePolicyBundle(
         BrowserShield: BrowserShieldConfig.Default,
         LocalDns: LocalDnsConfig.Default,
         ProcessGuard: ProcessGuardConfig.Default,
-        AppFirewall: AppFirewallConfig.Default
+        AppFirewall: AppFirewallConfig.Default,
+        BlockedServiceIds: ImmutableArray<string>.Empty
     );
 }
 

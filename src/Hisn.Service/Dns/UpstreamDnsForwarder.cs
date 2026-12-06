@@ -22,6 +22,7 @@ public sealed class UpstreamDnsForwarder : IDisposable
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly HttpClient _dohHttpClient;
     private readonly ILogger<UpstreamDnsForwarder>? _logger;
+    private long _cacheGeneration;
 
     public UpstreamDnsForwarder(ILogger<UpstreamDnsForwarder>? logger = null)
     {
@@ -42,6 +43,7 @@ public sealed class UpstreamDnsForwarder : IDisposable
 
     public void ClearCache()
     {
+        Interlocked.Increment(ref _cacheGeneration);
         _cache.Clear();
     }
 
@@ -56,6 +58,7 @@ public sealed class UpstreamDnsForwarder : IDisposable
         ArgumentNullException.ThrowIfNull(question);
         ArgumentNullException.ThrowIfNull(endpoint);
 
+        var generation = Volatile.Read(ref _cacheGeneration);
         var cacheKey = $"{question.QName}|{question.QType}|{question.QClass}|{endpoint.Provider}";
         var nowTick64 = Environment.TickCount64;
 
@@ -84,7 +87,7 @@ public sealed class UpstreamDnsForwarder : IDisposable
 
         if (response is { Length: >= 12 })
         {
-            if (IsCacheableResponse(response))
+            if (IsCacheableResponse(response) && Volatile.Read(ref _cacheGeneration) == generation)
             {
                 if (_cache.Count >= MaxCacheEntries)
                 {

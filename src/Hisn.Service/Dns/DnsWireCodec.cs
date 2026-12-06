@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Hisn.Core.Validation;
 
 namespace Hisn.Service.Dns;
 
@@ -117,7 +118,13 @@ public static class DnsWireCodec
 
             for (var i = 0; i < len; i++)
             {
-                var ch = (char)packet[pos + 1 + i];
+                var b = packet[pos + 1 + i];
+                if (b <= 0x20 || b >= 0x7F || b is (byte)'.' or (byte)'/' or (byte)'?' or (byte)'#' or (byte)'@' or (byte)':')
+                {
+                    return false;
+                }
+
+                var ch = (char)b;
                 if (ch is >= 'A' and <= 'Z')
                 {
                     ch = (char)(ch + 32);
@@ -181,10 +188,13 @@ public static class DnsWireCodec
         return BuildNoDataResponse(queryPacket, question);
     }
 
-    public static bool DomainMatchesRule(string domain, string rule)
+    public static bool DomainMatchesRule(
+        string domain,
+        string rule,
+        bool stripRuleCommonSubdomains = true)
     {
-        var normalizedDomain = NormalizeDomainRule(domain);
-        var normalizedRule = NormalizeDomainRule(rule);
+        var normalizedDomain = NormalizeDomainRule(domain, stripCommonSubdomains: false);
+        var normalizedRule = NormalizeDomainRule(rule, stripCommonSubdomains: stripRuleCommonSubdomains);
 
         if (normalizedDomain.Length == 0 || normalizedRule.Length == 0)
         {
@@ -195,47 +205,30 @@ public static class DnsWireCodec
             || normalizedDomain.EndsWith("." + normalizedRule, StringComparison.Ordinal);
     }
 
-    public static string NormalizeDomainRule(string? input)
+    public static string NormalizeDomainRule(string? input, bool stripCommonSubdomains = true)
     {
         if (string.IsNullOrWhiteSpace(input))
         {
             return string.Empty;
         }
 
-        var span = input.AsSpan().Trim();
-        if (span.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            span = span[8..];
-        }
-        else if (span.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-        {
-            span = span[7..];
-        }
-
-        var slashIdx = span.IndexOfAny('/', '?', '#');
-        if (slashIdx >= 0)
-        {
-            span = span[..slashIdx];
-        }
-
-        var colonIdx = span.IndexOf(':');
-        if (colonIdx >= 0)
-        {
-            span = span[..colonIdx];
-        }
-
-        if (span.StartsWith("*.", StringComparison.Ordinal))
-        {
-            span = span[2..];
-        }
-
-        span = span.Trim('.').Trim();
-        return span.Length == 0 ? string.Empty : span.ToString().ToLowerInvariant();
+        var normalized = DomainInputAnalyzer.NormalizeDomain(
+            input,
+            out _,
+            out _,
+            stripCommonSubdomains: stripCommonSubdomains);
+        return normalized.Trim('.').Trim();
     }
 
     public static bool IsSinkholeResponse(ReadOnlySpan<byte> responsePacket)
     {
         if (responsePacket.Length < DnsHeaderLength)
+        {
+            return false;
+        }
+
+        var qdCount = BinaryPrimitives.ReadUInt16BigEndian(responsePacket[4..6]);
+        if (qdCount != 1)
         {
             return false;
         }

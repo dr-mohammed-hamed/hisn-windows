@@ -19,4 +19,6 @@ public interface ISafeNetworkGateway
         CancellationToken cancellationToken = default);
 
     Task<bool> IsCleanStateAsync(CancellationToken cancellationToken = default);
+
+    Task FlushDnsCacheAsync(CancellationToken cancellationToken = default);
 }

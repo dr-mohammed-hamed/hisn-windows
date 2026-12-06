@@ -1,6 +1,8 @@
 using Hisn.Core.Models;
 using Hisn.Platform.Windows.Gateways;
+using Hisn.Service.Dns;
 using Hisn.Service.Strategies;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Hisn.Tests;
@@ -101,12 +103,57 @@ public sealed class SystemAdapterDnsEngineTests
         Assert.Empty(net.CurrentDns);
     }
 
+    [Fact]
+    public async Task ActivateDnsProtectionAsync_FlushesDnsCacheOnlyWhenLocalDnsProxyPolicyChanges()
+    {
+        var net = new SpyNetworkGateway();
+        var wfp = new SpyWfpGateway();
+        var browser = new SpyBrowserPolicyGateway();
+
+        using var forwarder = new UpstreamDnsForwarder(NullLogger<UpstreamDnsForwarder>.Instance);
+        await using var localProxy = new LocalDnsProxyServer(forwarder, NullLogger<LocalDnsProxyServer>.Instance, listenPort: 0);
+
+        var engine = new SystemAdapterDnsEngine(net, wfp, browser, localProxy);
+        var endpoint = DnsEndpointConfig.CloudflareFamily;
+        var initialPolicy = DevicePolicyBundle.Default;
+
+        try
+        {
+            var first = await engine.ActivateDnsProtectionAsync(endpoint, initialPolicy);
+            Assert.True(first.Success);
+            Assert.Equal(1, net.FlushCalls);
+
+            // Re-applying the exact same policy must not trigger redundant DNS cache flushes.
+            var unchanged = await engine.ActivateDnsProtectionAsync(endpoint, initialPolicy);
+            Assert.True(unchanged.Success);
+            Assert.Equal(1, net.FlushCalls);
+
+            // Changing blocked services updates runtime policy and flushes Windows DNS cache.
+            var updatedPolicy = initialPolicy with { BlockedServiceIds = ["tiktok"] };
+            var changed = await engine.ActivateDnsProtectionAsync(endpoint, updatedPolicy);
+            Assert.True(changed.Success);
+            Assert.Equal(2, net.FlushCalls);
+
+            // If a subsequent policy update fails at a gateway layer, LocalDnsProxyServer rolls back to the previous policy.
+            net.FailNextSet = true;
+            var failedPolicy = updatedPolicy with { BlockedServiceIds = ["tiktok", "discord"] };
+            var failedResult = await engine.ActivateDnsProtectionAsync(endpoint, failedPolicy);
+            Assert.False(failedResult.Success);
+            Assert.False(localProxy.UpdateRuntimePolicy(updatedPolicy));
+        }
+        finally
+        {
+            await localProxy.StopAsync();
+        }
+    }
+
     private sealed class SpyNetworkGateway : ISafeNetworkGateway
     {
         public IReadOnlyList<string> LastIpv4 { get; private set; } = [];
         public IReadOnlyList<string> LastIpv6 { get; private set; } = [];
         public string[] CurrentDns { get; set; } = [];
         public bool FailNextSet { get; set; }
+        public int FlushCalls { get; private set; }
 
         public Task<ShieldResult> SetAdapterDnsServersAsync(
             IReadOnlyList<string> primaryIpv4,
@@ -156,6 +203,13 @@ public sealed class SystemAdapterDnsEngineTests
 
         public Task<bool> IsCleanStateAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(CurrentDns.Length == 0);
+
+        public Task FlushDnsCacheAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            FlushCalls++;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class SpyWfpGateway : ISafeWfpGateway
