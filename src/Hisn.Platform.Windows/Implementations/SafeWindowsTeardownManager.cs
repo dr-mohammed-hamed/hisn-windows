@@ -12,6 +12,7 @@ public sealed class SafeWindowsTeardownManager : IWindowsTeardownManager
     private readonly ISafeBrowserPolicyGateway _browserPolicyGateway;
     private readonly ISafeAppFirewallWfpGateway? _appFirewallWfpGateway;
     private readonly ISafeSystemAclGateway? _aclGateway;
+    private readonly ISafeLockStateAnchorGateway? _lockStateAnchorGateway;
     private readonly string? _installDirectory;
     private readonly string? _dataDirectory;
 
@@ -22,7 +23,8 @@ public sealed class SafeWindowsTeardownManager : IWindowsTeardownManager
         ISafeAppFirewallWfpGateway? appFirewallWfpGateway = null,
         ISafeSystemAclGateway? aclGateway = null,
         string? installDirectory = null,
-        string? dataDirectory = null)
+        string? dataDirectory = null,
+        ISafeLockStateAnchorGateway? lockStateAnchorGateway = null)
     {
         _wfpGateway = wfpGateway ?? throw new ArgumentNullException(nameof(wfpGateway));
         _networkGateway = networkGateway ?? throw new ArgumentNullException(nameof(networkGateway));
@@ -31,6 +33,7 @@ public sealed class SafeWindowsTeardownManager : IWindowsTeardownManager
         _aclGateway = aclGateway;
         _installDirectory = installDirectory;
         _dataDirectory = dataDirectory;
+        _lockStateAnchorGateway = lockStateAnchorGateway;
     }
 
     public async Task<IReadOnlyList<ShieldResult>> ExecuteAclTeardownAsync(CancellationToken cancellationToken = default)
@@ -52,6 +55,11 @@ public sealed class SafeWindowsTeardownManager : IWindowsTeardownManager
             {
                 results.Add(await SafeStepAsync("DataDirectoryAcl", () => _aclGateway.RestoreDirectoryPermissionsAsync(_dataDirectory, cancellationToken)).ConfigureAwait(false));
             }
+        }
+
+        if (_lockStateAnchorGateway is not null)
+        {
+            results.Add(await SafeStepAsync("LockStateAnchor", () => _lockStateAnchorGateway.DeleteAnchorForAuthorizedUninstallAsync(cancellationToken)).ConfigureAwait(false));
         }
 
         return results;

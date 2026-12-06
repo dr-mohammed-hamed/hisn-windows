@@ -211,65 +211,56 @@ public sealed class GuardianLockAndMigrationV2Tests : IDisposable
         var recorder = new SpyRecorder();
         var lockService = new GuardianLockService(authRepo, guard, timeProvider, recorder);
 
-        // 1. Set PIN + Cooldown
-        var setOk = await lockService.SetGuardianLockAsync("4829", cooldownMinutes: 15, currentPin: null);
+        // 1. Enable KeyFile Self-Control Lock
+        var (_, validKey) = Hisn.Core.Security.SelfControlKeyFormat.CreateNewKeyFile();
+        var (_, wrongKey) = Hisn.Core.Security.SelfControlKeyFormat.CreateNewKeyFile();
+        var setOk = await lockService.EnableSelfControlLockAsync(SelfControlLockMode.KeyFile, validKey);
         Assert.True(setOk.Success);
 
-        // 1b. Raising cooldown when PIN is set without currentPin is rejected
-        var raiseWithoutPin = await lockService.SetGuardianLockAsync(null, cooldownMinutes: 60, currentPin: null);
-        Assert.False(raiseWithoutPin.Success);
+        // 1b. Disabling without current key is rejected
+        var disableWithoutKey = await lockService.DisableOrRotateSelfControlLockAsync(null, SelfControlLockMode.Off, null);
+        Assert.False(disableWithoutKey.Success);
 
-        // 2. Wrong PIN rejected and logs CriticalTamper
-        var wrongPinResult = await lockService.RequestOrClaimUnlockAsync("0000", "Test wrong PIN");
-        Assert.False(wrongPinResult.Success);
-        Assert.Equal("InvalidPin", wrongPinResult.Status);
-        Assert.Null(wrongPinResult.Token);
+        // 2. Wrong key rejected and logs CriticalTamper
+        var wrongKeyResult = await lockService.RequestOrClaimUnlockAsync(wrongKey, "Test wrong key");
+        Assert.False(wrongKeyResult.Success);
+        Assert.Equal("InvalidKeyFile", wrongKeyResult.Status);
+        Assert.Null(wrongKeyResult.Token);
         Assert.Equal(2, recorder.TamperEvents.Count);
 
-        // 3. Correct PIN issues valid HMAC-signed ProtectionTransitionToken
-        var rightPinResult = await lockService.RequestOrClaimUnlockAsync("4829", "Guardian override");
-        Assert.True(rightPinResult.Success);
-        Assert.NotNull(rightPinResult.Token);
-        Assert.True(guard.ValidateTransitionToken(rightPinResult.Token, DateTimeOffset.UtcNow));
+        // 3. Correct key issues valid HMAC-signed ProtectionTransitionToken
+        var rightKeyResult = await lockService.RequestOrClaimUnlockAsync(validKey, "Self-control override");
+        Assert.True(rightKeyResult.Success);
+        Assert.NotNull(rightKeyResult.Token);
+        Assert.True(guard.ValidateTransitionToken(rightKeyResult.Token, DateTimeOffset.UtcNow));
 
-        // 4. Cooldown mode starts pending request and blocks early claim
-        var cooldownStart = await lockService.RequestOrClaimUnlockAsync(pin: null, "User cooldown request");
-        Assert.False(cooldownStart.Success);
-        Assert.Equal("CooldownStarted", cooldownStart.Status);
-        Assert.True(cooldownStart.RemainingSeconds > 0);
+        // 4. Keyless mode blocks direct unlock and requires 24h emergency reset
+        var switchKeyless = await lockService.DisableOrRotateSelfControlLockAsync(validKey, SelfControlLockMode.KeylessEmergencyOnly, null);
+        Assert.True(switchKeyless.Success);
 
-        var earlyClaim = await lockService.RequestOrClaimUnlockAsync(pin: null, "Early claim attempt");
-        Assert.False(earlyClaim.Success);
-        Assert.Equal("CooldownPending", earlyClaim.Status);
-        Assert.Null(earlyClaim.Token);
+        var keylessUnlock = await lockService.RequestOrClaimUnlockAsync(null, "Keyless bypass attempt");
+        Assert.False(keylessUnlock.Success);
+        Assert.Equal("EmergencyResetRequired", keylessUnlock.Status);
 
-        // 5. Switch to Cooldown-only mode using valid PIN, then verify unauthenticated bypass is blocked
-        var cooldownOnly = await lockService.SetGuardianLockAsync(string.Empty, cooldownMinutes: 15, currentPin: "4829");
-        Assert.True(cooldownOnly.Success);
+        var directDisableKeyless = await lockService.DisableOrRotateSelfControlLockAsync(null, SelfControlLockMode.Off, null);
+        Assert.False(directDisableKeyless.Success);
+        Assert.Equal("EmergencyResetRequired", directDisableKeyless.Status);
 
-        var bypassAttempt = await lockService.SetGuardianLockAsync(null, cooldownMinutes: 0, currentPin: null);
-        Assert.False(bypassAttempt.Success);
-        Assert.Equal("TransitionTokenRequired", bypassAttempt.Status);
-
-        var validBypassWithToken = await lockService.SetGuardianLockAsync(
-            null,
-            cooldownMinutes: 0,
-            currentPin: null,
-            transitionToken: rightPinResult.Token);
-        Assert.True(validBypassWithToken.Success);
-
-        // 6. PIN brute-force lockout after 5 failed attempts
-        var setPinAgain = await lockService.SetGuardianLockAsync("7391", cooldownMinutes: 0, currentPin: null);
-        Assert.True(setPinAgain.Success);
+        // 5. Key brute-force lockout after 5 failed attempts
+        var (_, secondKey) = Hisn.Core.Security.SelfControlKeyFormat.CreateNewKeyFile();
+        var resetRepo = new SqliteGuardianAuthRepository(_connectionFactory);
+        await resetRepo.SaveLockSettingsAsync(new GuardianLockSettings(false, null, null, 0, DateTimeOffset.UtcNow));
+        var setAgain = await lockService.EnableSelfControlLockAsync(SelfControlLockMode.KeyFile, secondKey);
+        Assert.True(setAgain.Success);
         for (var i = 0; i < 5; i++)
         {
-            var bad = await lockService.RequestOrClaimUnlockAsync("9999", "Brute force test");
+            var bad = await lockService.RequestOrClaimUnlockAsync(wrongKey, "Brute force test");
             Assert.False(bad.Success);
         }
 
-        var lockedOut = await lockService.RequestOrClaimUnlockAsync("7391", "Should be locked out");
+        var lockedOut = await lockService.RequestOrClaimUnlockAsync(secondKey, "Should be locked out");
         Assert.False(lockedOut.Success);
-        Assert.Equal("PinLockedOut", lockedOut.Status);
+        Assert.Equal("KeyLockedOut", lockedOut.Status);
     }
 
     [Fact]

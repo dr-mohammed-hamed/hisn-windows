@@ -28,6 +28,34 @@ public interface IIpcClient : IAsyncDisposable
         ProtectionTransitionToken? transitionToken = null,
         CancellationToken cancellationToken = default);
 
+    Task<SetGuardianLockResultDto> EnableSelfControlLockAsync(
+        SelfControlLockMode mode,
+        string? keyFileContent,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SetGuardianLockResultDto(false, "NotImplemented", null));
+
+    Task<SetGuardianLockResultDto> DisableOrRotateSelfControlLockAsync(
+        string? currentKeyFileContent,
+        SelfControlLockMode nextMode,
+        string? nextKeyFileContent,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SetGuardianLockResultDto(false, "NotImplemented", null));
+
+    Task<SetGuardianLockResultDto> RequestEmergencyResetAsync(
+        string reason,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SetGuardianLockResultDto(false, "NotImplemented", null));
+
+    Task<SetGuardianLockResultDto> CancelEmergencyResetAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SetGuardianLockResultDto(false, "NotImplemented", null));
+
+    Task<SetGuardianLockResultDto> CompleteEmergencyResetAsync(
+        SelfControlLockMode nextMode,
+        string? newKeyFileContent,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SetGuardianLockResultDto(false, "NotImplemented", null));
+
     Task<UnlockTokenResultDto> RequestUnlockTokenAsync(
         string? pin,
         string reason,

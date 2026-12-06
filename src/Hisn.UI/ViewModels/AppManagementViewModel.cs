@@ -153,6 +153,8 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
     [ObservableProperty]
     private bool _blockNewAppsByDefault;
 
+    public Func<string, string, CancellationToken, Task<(bool Confirmed, string? KeyFileContent)>>? PromptKeyFileAsync { get; set; }
+
     [ObservableProperty]
     private bool _requireGuardianForWeakening;
 
@@ -458,9 +460,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         {
             BlockNewAppsByDefault = previousValue;
         }
+        catch (Exception ex)
+        {
+            BlockNewAppsByDefault = previousValue;
+            StatusMessage = ex.Message;
+        }
         finally
         {
-            _operationLock.Release();
+            ReleaseOperationLockSafely();
         }
     }
 
@@ -481,9 +488,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         {
             RequireGuardianForWeakening = previousValue;
         }
+        catch (Exception ex)
+        {
+            RequireGuardianForWeakening = previousValue;
+            StatusMessage = ex.Message;
+        }
         finally
         {
-            _operationLock.Release();
+            ReleaseOperationLockSafely();
         }
     }
 
@@ -551,9 +563,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         {
             currentRow.IsAllowed = revertAllowed;
         }
+        catch (Exception ex)
+        {
+            currentRow.IsAllowed = revertAllowed;
+            StatusMessage = ex.Message;
+        }
         finally
         {
-            _operationLock.Release();
+            ReleaseOperationLockSafely();
         }
     }
 
@@ -759,7 +776,7 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
                     return false;
                 }
 
-                if (!guardianStatus.HasPin && guardianStatus.CooldownMinutes == 0)
+                if (guardianStatus.LockMode == SelfControlLockMode.Off)
                 {
                     var unlock = await _ipcClient.RequestUnlockTokenAsync(
                         null,
@@ -771,13 +788,49 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
                     }
                 }
 
-                GuardianHasPin = guardianStatus.HasPin;
-                GuardianPromptMessage = guardianStatus.HasPendingUnlock
-                    ? string.Format(
-                        CultureInfo.CurrentCulture,
-                        _localizationService.GetString("CooldownRemainingFormat"),
-                        guardianStatus.RemainingSeconds)
-                    : _localizationService.GetString("GuardianAuthRequiredPrompt");
+                if (guardianStatus.LockMode == SelfControlLockMode.KeylessEmergencyOnly)
+                {
+                    _pendingWeakeningPolicy = null;
+                    StatusMessage = _localizationService.GetString("KeylessModeWeakeningBlockedMessage");
+                    return false;
+                }
+
+                if (PromptKeyFileAsync is { } promptKeyFileAsync)
+                {
+                    var message = _localizationService.GetString("KeyFileRequiredForChangeMessage");
+                    while (!cancellationToken.IsCancellationRequested)
+                    {
+                        IsLoading = false;
+                        var (confirmed, keyContent) = await promptKeyFileAsync(
+                            "GuardianAuthHeader",
+                            message,
+                            cancellationToken).ConfigureAwait(true);
+                        if (!confirmed || string.IsNullOrWhiteSpace(keyContent))
+                        {
+                            _pendingWeakeningPolicy = null;
+                            return false;
+                        }
+
+                        IsLoading = true;
+
+                        var unlock = await _ipcClient.RequestUnlockTokenAsync(
+                            keyContent,
+                            "Authorized app firewall policy update from UI",
+                            cancellationToken).ConfigureAwait(true);
+
+                        if (unlock.Success && unlock.Token is not null)
+                        {
+                            return await ApplyWithTokenAsync(updatedPolicy, unlock.Token, cancellationToken).ConfigureAwait(true);
+                        }
+
+                        message = unlock.Status == "InvalidKeyFile"
+                            ? _localizationService.GetString("KeyFileInvalidError")
+                            : unlock.ErrorMessage ?? _localizationService.GetString("PolicySaveFailed");
+                    }
+                }
+
+                GuardianHasPin = true;
+                GuardianPromptMessage = _localizationService.GetString("KeyFileRequiredForChangeMessage");
                 IsGuardianPromptVisible = true;
                 return false;
             }
@@ -954,8 +1007,28 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         BlockedAppsCount = _allApps.Count(static a => !a.IsAllowed);
     }
 
+    private bool _isDisposed;
+
+    private void ReleaseOperationLockSafely()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        try
+        {
+            _operationLock.Release();
+        }
+        catch (ObjectDisposedException)
+        {
+            // ViewModel disposed while an async operation was unwinding
+        }
+    }
+
     public void Dispose()
     {
+        _isDisposed = true;
         _localizationService.LanguageChanged -= OnLanguageChanged;
         _operationLock.Dispose();
     }

@@ -15,6 +15,11 @@ public static class IpcConstants
     public const string CommandEmergencyRollback = "EmergencyRollback";
     public const string CommandGetGuardianStatus = "GetGuardianStatus";
     public const string CommandSetGuardianLock = "SetGuardianLock";
+    public const string CommandEnableSelfControlLock = "EnableSelfControlLock";
+    public const string CommandDisableOrRotateSelfControlLock = "DisableOrRotateSelfControlLock";
+    public const string CommandRequestEmergencyReset = "RequestEmergencyReset";
+    public const string CommandCancelEmergencyReset = "CancelEmergencyReset";
+    public const string CommandCompleteEmergencyReset = "CompleteEmergencyReset";
     public const string CommandRequestUnlockToken = "RequestUnlockToken";
     public const string CommandExportDiagnostics = "ExportDiagnostics";
     public const string CommandGetManagedApps = "GetManagedApps";

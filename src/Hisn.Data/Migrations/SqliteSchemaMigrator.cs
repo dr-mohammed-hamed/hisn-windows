@@ -14,7 +14,7 @@ public sealed class SqliteSchemaMigrator : ISchemaMigrator, IDisposable
         _connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
     }
 
-    public int TargetVersion => 5;
+    public int TargetVersion => 6;
 
     public async Task<int> GetCurrentVersionAsync(CancellationToken cancellationToken = default)
     {
@@ -102,6 +102,11 @@ public sealed class SqliteSchemaMigrator : ISchemaMigrator, IDisposable
                         if (currentVersion < 5)
                         {
                             await ApplyMigrationV5Async(connection, transaction, cancellationToken).ConfigureAwait(false);
+                        }
+
+                        if (currentVersion < 6)
+                        {
+                            await ApplyMigrationV6Async(connection, transaction, cancellationToken).ConfigureAwait(false);
                         }
 
                         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -332,6 +337,49 @@ public sealed class SqliteSchemaMigrator : ISchemaMigrator, IDisposable
         {
             command.Transaction = transaction;
             command.CommandText = v5Sql;
+            command.Parameters.AddWithValue("$appliedAt", DateTimeOffset.UtcNow.ToString("O"));
+
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ApplyMigrationV6Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        const string v6Sql = @"
+            ALTER TABLE guardian_auth ADD COLUMN lock_mode INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE guardian_auth ADD COLUMN key_id TEXT;
+            ALTER TABLE guardian_auth ADD COLUMN state_epoch INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE guardian_auth ADD COLUMN hmac_signature_b64 TEXT;
+            ALTER TABLE guardian_auth ADD COLUMN last_trusted_utc_watermark TEXT;
+
+            CREATE TABLE IF NOT EXISTS emergency_reset_requests (
+                id TEXT PRIMARY KEY,
+                requested_at_utc TEXT NOT NULL,
+                unlock_at_utc TEXT NOT NULL,
+                requested_uptime_ms INTEGER NOT NULL,
+                required_wait_ms INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL,
+                requested_with_network_time INTEGER NOT NULL DEFAULT 0,
+                reboot_observed INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_emergency_reset_requests_single_pending
+                ON emergency_reset_requests(status)
+                WHERE status = 'Pending';
+
+            INSERT OR REPLACE INTO schema_migrations (version, applied_at_utc)
+            VALUES (6, $appliedAt);
+        ";
+
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false))
+        {
+            command.Transaction = transaction;
+            command.CommandText = v6Sql;
             command.Parameters.AddWithValue("$appliedAt", DateTimeOffset.UtcNow.ToString("O"));
 
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

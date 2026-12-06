@@ -41,6 +41,8 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
     private const long PolicyCacheValidityMilliseconds = 30_000;
     private DevicePolicyBundle? _loadedPolicy;
     private long _lastPolicyLoadedTimestampMs = -1;
+
+    public void InvalidateCache() => _lastPolicyLoadedTimestampMs = -1;
     private DevicePolicyBundle? _pendingWeakeningPolicy;
     private string? _pendingSuccessToast;
     private bool _suppressAutoSave;
@@ -133,6 +135,15 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isLocalDnsDisabledWarningVisible;
+
+    [ObservableProperty]
+    private bool _isSelfControlLockActive;
+
+    [ObservableProperty]
+    private string _selfControlLockBannerMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasPendingEmergencyReset;
 
     // Guardian Prompt Fallback State (used when PromptGuardianAuthorizationAsync is not attached)
     [ObservableProperty]
@@ -439,6 +450,14 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
                 SuggestedDomainFix = null;
                 ShowBrowserReloadHint = false;
                 IsGuardianPromptVisible = false;
+                IsSelfControlLockActive = snapshot.SelfControlLockMode != SelfControlLockMode.Off;
+                HasPendingEmergencyReset = snapshot.HasPendingEmergencyReset;
+                SelfControlLockBannerMessage = snapshot.SelfControlLockMode switch
+                {
+                    SelfControlLockMode.KeyFile => _localizationService.GetString("SelfControlLockPageBannerKeyFile"),
+                    SelfControlLockMode.KeylessEmergencyOnly => _localizationService.GetString("SelfControlLockPageBannerKeyless"),
+                    _ => string.Empty
+                };
                 ApplyPolicyToView(policy);
                 _lastPolicyLoadedTimestampMs = Environment.TickCount64;
             }
@@ -1234,13 +1253,20 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
                     return false;
                 }
 
-                if (!guardianStatus.HasPin && guardianStatus.CooldownMinutes == 0)
+                if (guardianStatus.LockMode == SelfControlLockMode.Off)
                 {
                     var unlock = await _ipcClient.RequestUnlockTokenAsync(null, "Policy update from UI", cancellationToken).ConfigureAwait(true);
                     if (unlock.Success && unlock.Token is not null)
                     {
                         return await ApplyWithTokenAsync(updatedPolicy, unlock.Token, successToastMessage, cancellationToken).ConfigureAwait(true);
                     }
+                }
+
+                if (guardianStatus.LockMode == SelfControlLockMode.KeylessEmergencyOnly)
+                {
+                    ApplyPolicyToView(_loadedPolicy);
+                    StatusMessage = _localizationService.GetString("KeylessModeWeakeningBlockedMessage");
+                    return false;
                 }
 
                 if (PromptGuardianAuthorizationAsync is { } promptGuardianAsync)
@@ -1264,14 +1290,9 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
                 _pendingWeakeningPolicy = updatedPolicy;
                 _pendingSuccessToast = successToastMessage;
                 ApplyPolicyToView(_loadedPolicy);
-                GuardianHasPin = guardianStatus.HasPin;
-                GuardianHasCooldown = guardianStatus.CooldownMinutes > 0;
-                GuardianPromptMessage = guardianStatus.HasPendingUnlock
-                    ? string.Format(
-                        CultureInfo.CurrentCulture,
-                        _localizationService.GetString("CooldownRemainingFormat"),
-                        guardianStatus.RemainingSeconds)
-                    : _localizationService.GetString("GuardianAuthRequiredPrompt");
+                GuardianHasPin = true;
+                GuardianHasCooldown = false;
+                GuardianPromptMessage = _localizationService.GetString("KeyFileRequiredForChangeMessage");
                 IsGuardianPromptVisible = true;
                 return false;
             }
@@ -1331,23 +1352,16 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
         string? successToastMessage,
         CancellationToken cancellationToken)
     {
-        var hasPendingUnlock = guardianStatus.HasPendingUnlock;
-        var remainingSeconds = guardianStatus.RemainingSeconds;
         var isError = false;
-        var message = hasPendingUnlock
-            ? string.Format(
-                CultureInfo.CurrentCulture,
-                _localizationService.GetString("CooldownRemainingFormat"),
-                remainingSeconds)
-            : _localizationService.GetString("GuardianAuthRequiredPrompt");
+        var message = _localizationService.GetString("KeyFileRequiredForChangeMessage");
 
         while (!cancellationToken.IsCancellationRequested && !_disposed && PromptGuardianAuthorizationAsync is not null)
         {
             var request = new GuardianAuthorizationDialogRequest(
-                HasPin: guardianStatus.HasPin,
-                HasCooldown: guardianStatus.CooldownMinutes > 0,
-                HasPendingUnlock: hasPendingUnlock,
-                RemainingSeconds: remainingSeconds,
+                HasPin: true,
+                HasCooldown: false,
+                HasPendingUnlock: false,
+                RemainingSeconds: 0,
                 Message: message,
                 IsError: isError);
 
@@ -1367,20 +1381,10 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
                 return await ApplyWithTokenAsync(updatedPolicy, unlock.Token, successToastMessage, cancellationToken).ConfigureAwait(true);
             }
 
-            if (unlock.Status is "CooldownStarted" or "CooldownPending")
-            {
-                hasPendingUnlock = true;
-                remainingSeconds = unlock.RemainingSeconds;
-                isError = false;
-                message = string.Format(
-                    CultureInfo.CurrentCulture,
-                    _localizationService.GetString("CooldownRemainingFormat"),
-                    unlock.RemainingSeconds);
-                continue;
-            }
-
             isError = true;
-            message = unlock.ErrorMessage ?? _localizationService.GetString("PolicySaveFailed");
+            message = unlock.Status == "InvalidKeyFile"
+                ? _localizationService.GetString("KeyFileInvalidError")
+                : unlock.ErrorMessage ?? _localizationService.GetString("PolicySaveFailed");
         }
 
         return false;

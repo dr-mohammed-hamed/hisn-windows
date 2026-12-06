@@ -23,11 +23,11 @@ public sealed class AppFirewallPolicyTests
         Assert.True(deserialized.EffectiveAppFirewall.Enabled);
         Assert.False(deserialized.EffectiveAppFirewall.BlockNewAppsByDefault);
         Assert.True(deserialized.EffectiveAppFirewall.EnforceSignaturePinning);
-        Assert.False(deserialized.EffectiveAppFirewall.RequireGuardianForWeakening);
+        Assert.True(deserialized.EffectiveAppFirewall.RequireGuardianForWeakening);
     }
 
     [Fact]
-    public void IsWeakeningTransition_WhenRequireGuardianFalse_AllowsAllAppFirewallChangesWithoutFriction()
+    public void IsWeakeningTransition_EvenWhenRequireGuardianFalse_AlwaysEnforcesWeakening()
     {
         var current = DevicePolicyBundle.Default with
         {
@@ -50,7 +50,7 @@ public sealed class AppFirewallPolicyTests
             }
         };
 
-        Assert.False(ProtectionEngine.IsWeakeningTransition(current, next));
+        Assert.True(ProtectionEngine.IsWeakeningTransition(current, next));
     }
 
     [Fact]

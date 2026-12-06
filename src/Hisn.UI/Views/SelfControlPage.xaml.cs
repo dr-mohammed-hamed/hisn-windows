@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Hisn.UI.Services;
 using Hisn.UI.ViewModels;
+using Microsoft.Win32;
 using Wpf.Ui;
 using Wpf.Ui.Controls;
 
@@ -41,8 +42,6 @@ public partial class SelfControlPage : Page, IDisposable
         _suggestionDebounceTimer.Tick += OnSuggestionDebounceTick;
     }
 
-    private void OnPinCleared(object? sender, EventArgs e) => GuardianPinBox.Password = string.Empty;
-
     private async void OnPageLoaded(object sender, RoutedEventArgs e)
     {
         try
@@ -50,9 +49,6 @@ public partial class SelfControlPage : Page, IDisposable
             _lifetimeCts?.Cancel();
             _lifetimeCts?.Dispose();
             _lifetimeCts = new CancellationTokenSource();
-
-            _viewModel.PinInputCleared -= OnPinCleared;
-            _viewModel.PinInputCleared += OnPinCleared;
 
             if (_contentDialogService is not null &&
                 _contentDialogService.GetDialogHostEx() is not null)
@@ -80,7 +76,6 @@ public partial class SelfControlPage : Page, IDisposable
         }
 
         _suggestionDebounceTimer.Stop();
-        _viewModel.PinInputCleared -= OnPinCleared;
         CancelActiveViewModelCommands();
         _lifetimeCts?.Cancel();
         _lifetimeCts?.Dispose();
@@ -101,33 +96,33 @@ public partial class SelfControlPage : Page, IDisposable
         _viewModel.AuthorizeAndSaveCommand.Cancel();
     }
 
-    private void OnGuardianPinChanged(object sender, RoutedEventArgs e)
-    {
-        if (sender is Wpf.Ui.Controls.PasswordBox box)
-        {
-            _viewModel.GuardianPinInput = box.Password;
-        }
-    }
-
-    private async void OnGuardianPinKeyDown(object sender, KeyEventArgs e)
+    private async void OnChooseFallbackKeyFileClick(object sender, RoutedEventArgs e)
     {
         try
         {
-            if (e.Key == Key.Enter)
+            var picker = new OpenFileDialog
             {
-                e.Handled = true;
-                if (_viewModel.AuthorizeAndSaveCommand.CanExecute(null))
-                {
-                    await _viewModel.AuthorizeAndSaveCommand.ExecuteAsync(null);
-                }
+                Filter = GetLocalizedString("KeyFileDialogFilter"),
+                CheckFileExists = true,
+                Multiselect = false
+            };
+
+            if (picker.ShowDialog() != true)
+            {
+                return;
             }
-            else if (e.Key == Key.Escape)
+
+            var (ok, content, errKey) = SelfControlKeyDialogHelper.ReadKeyFileSafely(picker.FileName);
+            if (!ok || string.IsNullOrWhiteSpace(content))
             {
-                e.Handled = true;
-                if (_viewModel.CancelGuardianPromptCommand.CanExecute(null))
-                {
-                    _viewModel.CancelGuardianPromptCommand.Execute(null);
-                }
+                _viewModel.GuardianPromptMessage = GetLocalizedString(errKey ?? "KeyFileInvalidError");
+                return;
+            }
+
+            _viewModel.GuardianPinInput = content;
+            if (_viewModel.AuthorizeAndSaveCommand.CanExecute(null))
+            {
+                await _viewModel.AuthorizeAndSaveCommand.ExecuteAsync(null);
             }
         }
         catch (OperationCanceledException)
@@ -253,51 +248,10 @@ public partial class SelfControlPage : Page, IDisposable
         GuardianAuthorizationDialogRequest request,
         CancellationToken cancellationToken)
     {
-        if (_contentDialogService is null)
+        if (_contentDialogService is null || _localizationService is null)
         {
             return new GuardianAuthorizationDialogResult(false, null);
         }
-
-        var flowDirection = _localizationService?.CurrentLanguage == SupportedLanguage.English
-            ? FlowDirection.LeftToRight
-            : FlowDirection.RightToLeft;
-
-        var bodyStack = new StackPanel
-        {
-            FlowDirection = flowDirection
-        };
-
-        var messageBlock = new Wpf.Ui.Controls.TextBlock
-        {
-            Text = request.Message,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, request.HasPin ? 12 : 0)
-        };
-        bodyStack.Children.Add(messageBlock);
-
-        Wpf.Ui.Controls.PasswordBox? pinBox = null;
-        if (request.HasPin)
-        {
-            pinBox = new Wpf.Ui.Controls.PasswordBox
-            {
-                PlaceholderText = GetLocalizedString("PinPlaceholder"),
-                FlowDirection = FlowDirection.LeftToRight,
-                Width = 280,
-                HorizontalAlignment = HorizontalAlignment.Left
-            };
-            pinBox.Loaded += static (s, _) => (s as UIElement)?.Focus();
-            bodyStack.Children.Add(pinBox);
-        }
-
-        var dialog = new ContentDialog
-        {
-            Title = GetLocalizedString("GuardianAuthHeader"),
-            Content = bodyStack,
-            PrimaryButtonText = GetLocalizedString("BtnAuthorizeAndSave"),
-            CloseButtonText = GetLocalizedString("BtnCancelAction"),
-            DefaultButton = ContentDialogButton.Primary,
-            FlowDirection = flowDirection
-        };
 
         var lifetimeToken = CancellationToken.None;
         if (_lifetimeCts is { } cts)
@@ -321,16 +275,14 @@ public partial class SelfControlPage : Page, IDisposable
             cancellationToken,
             lifetimeToken);
 
-        var result = await _contentDialogService.ShowAsync(dialog, linkedCts.Token);
-        var enteredPin = pinBox?.Password;
-        if (pinBox is not null)
-        {
-            pinBox.Password = string.Empty;
-        }
+        var (confirmed, keyContent) = await SelfControlKeyDialogHelper.ShowKeyFileAuthorizationDialogAsync(
+            _contentDialogService,
+            _localizationService,
+            "GuardianAuthHeader",
+            request.Message,
+            linkedCts.Token).ConfigureAwait(true);
 
-        return new GuardianAuthorizationDialogResult(
-            Confirmed: result == ContentDialogResult.Primary,
-            Pin: enteredPin);
+        return new GuardianAuthorizationDialogResult(confirmed, keyContent);
     }
 
     private string GetLocalizedString(string key) =>
@@ -397,7 +349,6 @@ public partial class SelfControlPage : Page, IDisposable
             _viewModel.PromptGuardianAuthorizationAsync = null;
         }
 
-        _viewModel.PinInputCleared -= OnPinCleared;
         _lifetimeCts?.Cancel();
         _lifetimeCts?.Dispose();
         _lifetimeCts = null;

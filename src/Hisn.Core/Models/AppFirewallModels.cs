@@ -117,7 +117,7 @@ public sealed record AppFirewallConfig(
         Enabled: true,
         BlockNewAppsByDefault: false,
         EnforceSignaturePinning: true,
-        RequireGuardianForWeakening: false,
+        RequireGuardianForWeakening: true,
         Rules: ImmutableArray<AppNetworkRule>.Empty);
 
     private static ImmutableArray<AppNetworkRule> NormalizeRules(IReadOnlyList<AppNetworkRule>? source)

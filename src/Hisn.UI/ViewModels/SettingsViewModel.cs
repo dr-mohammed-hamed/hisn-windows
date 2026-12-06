@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Hisn.Core.Models;
 using Hisn.Ipc.Contracts;
 using Hisn.Ipc.Dtos;
 using Hisn.UI.Services;
@@ -14,14 +15,15 @@ using Wpf.Ui.Controls;
 
 namespace Hisn.UI.ViewModels;
 
-public sealed record CooldownOption(int Minutes, string Label);
-
 public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 {
     private readonly IIpcClient _ipcClient;
     private readonly LocalizationService _localizationService;
     private readonly Hisn.UI.Services.ThemeService? _themeService;
     private readonly ISnackbarService? _snackbarService;
+    private readonly IContentDialogService? _contentDialogService;
+    private readonly HomeViewModel? _homeViewModel;
+    private readonly SelfControlViewModel? _selfControlViewModel;
     private readonly SemaphoreSlim _operationLock = new(1, 1);
     private GuardianStatusDto? _lastGuardianStatus;
     private UninstallStatusDto? _lastUninstallStatus;
@@ -30,7 +32,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private bool _isRefreshingUpdateStatus;
     private bool _isDisposed;
 
-    public event EventHandler? PinInputsCleared;
+    public Func<CancellationToken, Task<(bool Confirmed, SelfControlLockMode Mode, string? KeyFileContent)>>? PromptActivateLockAsync { get; set; }
+    public Func<string, string, CancellationToken, Task<(bool Confirmed, string? KeyFileContent)>>? PromptKeyFileAsync { get; set; }
+    public Func<CancellationToken, Task<(bool Confirmed, string? KeyFileContent)>>? PromptCreateAndVerifyNewKeyAsync { get; set; }
 
     [ObservableProperty]
     private string _currentLanguageName = "العربية (Arabic)";
@@ -45,27 +49,42 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _version = ResolveUiVersion();
 
-    // Guardian Lock & Cooldown
+    // Self-Control Lock (.hisnkey)
     [ObservableProperty]
-    private bool _hasPin;
+    private SelfControlLockMode _lockMode = SelfControlLockMode.Off;
 
     [ObservableProperty]
-    private int _selectedCooldownMinutes;
+    private bool _isLockActive;
 
     [ObservableProperty]
-    private string _newPinInput = string.Empty;
+    private bool _isLockOff = true;
 
     [ObservableProperty]
-    private string _currentPinInput = string.Empty;
+    private bool _isKeyFileMode;
 
     [ObservableProperty]
-    private string _guardianStatusSummary = string.Empty;
+    private bool _isKeylessMode;
 
     [ObservableProperty]
-    private string _guardianActionMessage = string.Empty;
+    private bool _hasPendingEmergencyReset;
 
     [ObservableProperty]
-    private bool _isGuardianLockUnprotected;
+    private bool _isEmergencyResetReady;
+
+    [ObservableProperty]
+    private string _emergencyResetCountdownText = string.Empty;
+
+    [ObservableProperty]
+    private bool _isReplayTamperDetected;
+
+    [ObservableProperty]
+    private bool _isClockTamperDetected;
+
+    [ObservableProperty]
+    private string _selfControlLockStatusSummary = string.Empty;
+
+    [ObservableProperty]
+    private string _selfControlLockActionMessage = string.Empty;
 
     // Diagnostics Export
     [ObservableProperty]
@@ -73,12 +92,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     // Safe Pause
     [ObservableProperty]
-    private string _pausePinInput = string.Empty;
-
-    [ObservableProperty]
     private string _pauseStatusMessage = string.Empty;
 
-    // 48-Hour Uninstall Protection
+    // Tiered Uninstall Protection (24h with key / 48h without key)
     [ObservableProperty]
     private bool _hasPendingUninstall;
 
@@ -89,10 +105,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private bool _canRequestUninstall = true;
 
     [ObservableProperty]
-    private string _uninstallStatusMessage = string.Empty;
+    private bool _canRequestUninstallWithKey;
 
     [ObservableProperty]
-    private string _uninstallPinInput = string.Empty;
+    private string _uninstallStatusMessage = string.Empty;
 
     [ObservableProperty]
     private string _uninstallActionError = string.Empty;
@@ -131,28 +147,30 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _updateStageText = string.Empty;
 
-    public ObservableCollection<CooldownOption> CooldownOptions { get; } = [];
-
     public SettingsViewModel(
         IIpcClient ipcClient,
         LocalizationService localizationService,
         Hisn.UI.Services.ThemeService? themeService = null,
-        ISnackbarService? snackbarService = null)
+        ISnackbarService? snackbarService = null,
+        IContentDialogService? contentDialogService = null,
+        HomeViewModel? homeViewModel = null,
+        SelfControlViewModel? selfControlViewModel = null)
     {
         _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
         _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
         _themeService = themeService;
         _snackbarService = snackbarService;
+        _contentDialogService = contentDialogService;
+        _homeViewModel = homeViewModel;
+        _selfControlViewModel = selfControlViewModel;
         if (_themeService is not null)
         {
             _selectedTheme = _themeService.CurrentTheme;
         }
 
-        RebuildCooldownOptions();
         _localizationService.LanguageChanged += (_, _) =>
         {
-            RebuildCooldownOptions();
-            RenderGuardianStatusSummary();
+            RenderSelfControlLockSummary();
             RenderUninstallStatus();
             RenderUpdateStatus();
             OnPropertyChanged(nameof(IsArabicSelected));
@@ -165,15 +183,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _themeService?.ApplyTheme(value);
     }
 
-    private void RebuildCooldownOptions()
+    private void InvalidateDependentCaches()
     {
-        var current = SelectedCooldownMinutes;
-        CooldownOptions.Clear();
-        CooldownOptions.Add(new(0, _localizationService.GetString("CooldownOption0")));
-        CooldownOptions.Add(new(15, _localizationService.GetString("CooldownOption15")));
-        CooldownOptions.Add(new(60, _localizationService.GetString("CooldownOption60")));
-        CooldownOptions.Add(new(1440, _localizationService.GetString("CooldownOption1440")));
-        SelectedCooldownMinutes = current;
+        _homeViewModel?.InvalidateCache();
+        _selfControlViewModel?.InvalidateCache();
     }
 
     [RelayCommand]
@@ -191,7 +204,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         catch (Exception)
         {
             _lastGuardianStatus = null;
-            RenderGuardianStatusSummary();
+            RenderSelfControlLockSummary();
             RenderUninstallStatus();
             RenderUpdateStatus();
         }
@@ -220,141 +233,392 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         if (_lastGuardianStatus is { } status)
         {
-            HasPin = status.HasPin;
-            SelectedCooldownMinutes = status.CooldownMinutes;
+            LockMode = status.LockMode;
+            IsLockActive = status.LockMode != SelfControlLockMode.Off;
+            IsLockOff = status.LockMode == SelfControlLockMode.Off;
+            IsKeyFileMode = status.LockMode == SelfControlLockMode.KeyFile;
+            IsKeylessMode = status.LockMode == SelfControlLockMode.KeylessEmergencyOnly;
+            HasPendingEmergencyReset = status.HasPendingEmergencyReset;
+            IsEmergencyResetReady = status.IsEmergencyResetReady;
+            IsReplayTamperDetected = status.ReplayTamperDetected;
+            IsClockTamperDetected = status.ClockTamperDetected;
+        }
+        else
+        {
+            LockMode = SelfControlLockMode.Off;
+            IsLockActive = false;
+            IsLockOff = false;
+            IsKeyFileMode = false;
+            IsKeylessMode = false;
+            HasPendingEmergencyReset = false;
+            IsEmergencyResetReady = false;
+            IsReplayTamperDetected = false;
+            IsClockTamperDetected = false;
         }
 
-        RenderGuardianStatusSummary();
+        RenderSelfControlLockSummary();
         RenderUninstallStatus();
         RenderUpdateStatus();
     }
 
-    private void RenderGuardianStatusSummary()
+    private void RenderSelfControlLockSummary()
     {
         if (_lastGuardianStatus is not { } status)
         {
-            IsGuardianLockUnprotected = false;
-            GuardianStatusSummary = _localizationService.GetString("StatusServiceOffline");
+            SelfControlLockStatusSummary = _localizationService.GetString("StatusServiceOffline");
+            EmergencyResetCountdownText = string.Empty;
             return;
         }
 
-        IsGuardianLockUnprotected = !status.HasPin && status.CooldownMinutes == 0;
-
-        var parts = new List<string>
+        SelfControlLockStatusSummary = status.LockMode switch
         {
-            status.HasPin
-                ? _localizationService.GetString("GuardianPinConfigured")
-                : _localizationService.GetString("GuardianPinNotSet"),
-            string.Format(CultureInfo.CurrentCulture, _localizationService.GetString("GuardianCooldownStatusFormat"), status.CooldownMinutes)
+            SelfControlLockMode.KeyFile => _localizationService.GetString("SelfControlLockKeyFileStatus"),
+            SelfControlLockMode.KeylessEmergencyOnly => _localizationService.GetString("SelfControlLockKeylessStatus"),
+            _ => _localizationService.GetString("SelfControlLockOffStatus")
         };
 
-        if (status.HasPendingUnlock)
+        if (status.HasPendingEmergencyReset)
         {
-            parts.Add(string.Format(CultureInfo.CurrentCulture, _localizationService.GetString("CooldownRemainingFormat"), status.RemainingSeconds));
+            if (status.IsEmergencyResetReady)
+            {
+                EmergencyResetCountdownText = _localizationService.GetString("SelfControlLockEmergencyReady");
+            }
+            else
+            {
+                var totalMinutes = (long)Math.Ceiling(status.EmergencyResetRemainingSeconds / 60.0);
+                var hours = totalMinutes / 60;
+                var minutes = totalMinutes % 60;
+                EmergencyResetCountdownText = string.Format(
+                    CultureInfo.CurrentCulture,
+                    _localizationService.GetString("SelfControlLockEmergencyPendingFormat"),
+                    hours,
+                    minutes);
+            }
+        }
+        else
+        {
+            EmergencyResetCountdownText = string.Empty;
+        }
+    }
+
+    private Task<(bool Confirmed, SelfControlLockMode Mode, string? KeyFileContent)> RunActivateWizardAsync(CancellationToken ct)
+    {
+        if (PromptActivateLockAsync is not null)
+        {
+            return PromptActivateLockAsync(ct);
         }
 
-        if (status.ClockTamperDetected)
+        if (_contentDialogService is not null)
         {
-            parts.Add(_localizationService.GetString("ClockTamperWarning"));
+            return SelfControlKeyDialogHelper.ShowActivateLockWizardAsync(_contentDialogService, _localizationService, ct);
         }
 
-        GuardianStatusSummary = string.Join(" — ", parts);
+        return Task.FromResult((false, SelfControlLockMode.Off, (string?)null));
+    }
+
+    private Task<(bool Confirmed, string? KeyFileContent)> RunKeyFilePromptAsync(string headerKey, string message, CancellationToken ct)
+    {
+        if (PromptKeyFileAsync is not null)
+        {
+            return PromptKeyFileAsync(headerKey, message, ct);
+        }
+
+        if (_contentDialogService is not null)
+        {
+            return SelfControlKeyDialogHelper.ShowKeyFileAuthorizationDialogAsync(_contentDialogService, _localizationService, headerKey, message, ct);
+        }
+
+        return Task.FromResult((false, (string?)null));
+    }
+
+    private Task<(bool Confirmed, string? KeyFileContent)> RunCreateAndVerifyNewKeyAsync(CancellationToken ct)
+    {
+        if (PromptCreateAndVerifyNewKeyAsync is not null)
+        {
+            return PromptCreateAndVerifyNewKeyAsync(ct);
+        }
+
+        if (_contentDialogService is not null)
+        {
+            return SelfControlKeyDialogHelper.ShowCreateAndVerifyNewKeyDialogAsync(_contentDialogService, _localizationService, ct);
+        }
+
+        return Task.FromResult((false, (string?)null));
     }
 
     [RelayCommand]
-    private async Task SaveGuardianLockAsync(CancellationToken cancellationToken)
+    private async Task ActivateSelfControlLockAsync(CancellationToken cancellationToken)
     {
+        var (confirmed, mode, keyContent) = await RunActivateWizardAsync(cancellationToken).ConfigureAwait(true);
+        if (!confirmed || mode == SelfControlLockMode.Off)
+        {
+            return;
+        }
+
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsBusy = true;
-        GuardianActionMessage = string.Empty;
+        SelfControlLockActionMessage = string.Empty;
         try
         {
-            var newPin = string.IsNullOrWhiteSpace(NewPinInput) ? null : NewPinInput.Trim();
-            var currentPin = string.IsNullOrWhiteSpace(CurrentPinInput) ? null : CurrentPinInput.Trim();
-
-            var result = await _ipcClient.SetGuardianLockAsync(
-                newPin,
-                SelectedCooldownMinutes,
-                currentPin,
-                transitionToken: null,
-                cancellationToken).ConfigureAwait(true);
-
-            if (!result.Success && string.Equals(result.Status, "TransitionTokenRequired", StringComparison.Ordinal))
-            {
-                var unlock = await _ipcClient.RequestUnlockTokenAsync(
-                    currentPin,
-                    "Modify cooldown-only Guardian Lock",
-                    cancellationToken).ConfigureAwait(true);
-
-                if (unlock.Success && unlock.Token is not null)
-                {
-                    result = await _ipcClient.SetGuardianLockAsync(
-                        newPin,
-                        SelectedCooldownMinutes,
-                        currentPin,
-                        unlock.Token,
-                        cancellationToken).ConfigureAwait(true);
-                }
-                else if (unlock.Status is "CooldownStarted" or "CooldownPending")
-                {
-                    GuardianActionMessage = string.Format(
-                        CultureInfo.CurrentCulture,
-                        _localizationService.GetString("CooldownRemainingFormat"),
-                        unlock.RemainingSeconds);
-                    await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
-                    return;
-                }
-            }
-
+            var result = await _ipcClient.EnableSelfControlLockAsync(mode, keyContent, cancellationToken).ConfigureAwait(true);
             if (result.Success)
             {
-                GuardianActionMessage = _localizationService.GetString("GuardianLockSaved");
-                NewPinInput = string.Empty;
-                CurrentPinInput = string.Empty;
-                PinInputsCleared?.Invoke(this, EventArgs.Empty);
+                InvalidateDependentCaches();
                 await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
+                SelfControlLockActionMessage = SelfControlLockStatusSummary;
                 _snackbarService?.Show(
-                    _localizationService.GetString("GuardianLockTitle"),
-                    GuardianActionMessage,
+                    _localizationService.GetString("SelfControlLockTitle"),
+                    SelfControlLockActionMessage,
                     ControlAppearance.Success,
                     new SymbolIcon(SymbolRegular.CheckmarkCircle24),
                     TimeSpan.FromSeconds(3));
             }
-            else if (string.Equals(result.Status, "ServiceOffline", StringComparison.Ordinal))
-            {
-                GuardianActionMessage = _localizationService.GetString("StatusServiceOffline");
-            }
-            else if (string.Equals(result.Status, "PinLockedOut", StringComparison.Ordinal))
-            {
-                GuardianActionMessage = result.ErrorMessage ?? _localizationService.GetString("GuardianLockRejected");
-            }
-            else if (string.Equals(result.Status, "TransitionTokenRequired", StringComparison.Ordinal))
-            {
-                GuardianActionMessage = _localizationService.GetString("GuardianLockCooldownTokenRequired");
-            }
             else
             {
-                GuardianActionMessage = _localizationService.GetString("GuardianLockRejected");
+                SelfControlLockActionMessage = result.ErrorMessage ?? _localizationService.GetString("KeyFileInvalidError");
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Cancelled
         }
         catch (Exception ex)
         {
-            GuardianActionMessage = ex.Message;
+            SelfControlLockActionMessage = ex.Message;
         }
         finally
         {
             IsBusy = false;
-            _operationLock.Release();
+            ReleaseOperationLockSafely();
         }
+    }
+
+    [RelayCommand]
+    private async Task DisableSelfControlLockAsync(CancellationToken cancellationToken)
+    {
+        var (confirmed, keyContent) = await RunKeyFilePromptAsync(
+            "BtnDisableSelfControlLock",
+            _localizationService.GetString("KeyFileRequiredForChangeMessage"),
+            cancellationToken).ConfigureAwait(true);
+        if (!confirmed || string.IsNullOrWhiteSpace(keyContent))
+        {
+            return;
+        }
+
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        IsBusy = true;
+        SelfControlLockActionMessage = string.Empty;
+        try
+        {
+            var result = await _ipcClient.DisableOrRotateSelfControlLockAsync(
+                keyContent,
+                SelfControlLockMode.Off,
+                null,
+                cancellationToken).ConfigureAwait(true);
+
+            if (result.Success)
+            {
+                InvalidateDependentCaches();
+                await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
+                SelfControlLockActionMessage = _localizationService.GetString("SelfControlLockOffStatus");
+            }
+            else
+            {
+                SelfControlLockActionMessage = MapLockErrorMessage(result.Status, result.ErrorMessage);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            SelfControlLockActionMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+            ReleaseOperationLockSafely();
+        }
+    }
+
+    [RelayCommand]
+    private async Task RotateSelfControlKeyAsync(CancellationToken cancellationToken)
+    {
+        var (oldConfirmed, oldKeyContent) = await RunKeyFilePromptAsync(
+            "BtnRotateSelfControlKey",
+            _localizationService.GetString("KeyFileRequiredForChangeMessage"),
+            cancellationToken).ConfigureAwait(true);
+        if (!oldConfirmed || string.IsNullOrWhiteSpace(oldKeyContent))
+        {
+            return;
+        }
+
+        var (newConfirmed, newKeyContent) = await RunCreateAndVerifyNewKeyAsync(cancellationToken).ConfigureAwait(true);
+        if (!newConfirmed || string.IsNullOrWhiteSpace(newKeyContent))
+        {
+            return;
+        }
+
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        IsBusy = true;
+        SelfControlLockActionMessage = string.Empty;
+        try
+        {
+            var result = await _ipcClient.DisableOrRotateSelfControlLockAsync(
+                oldKeyContent,
+                SelfControlLockMode.KeyFile,
+                newKeyContent,
+                cancellationToken).ConfigureAwait(true);
+
+            if (result.Success)
+            {
+                InvalidateDependentCaches();
+                await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
+                SelfControlLockActionMessage = _localizationService.GetString("SelfControlLockKeyFileStatus");
+            }
+            else
+            {
+                SelfControlLockActionMessage = MapLockErrorMessage(result.Status, result.ErrorMessage);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            SelfControlLockActionMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+            ReleaseOperationLockSafely();
+        }
+    }
+
+    [RelayCommand]
+    private async Task RequestEmergencyResetAsync(CancellationToken cancellationToken)
+    {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        IsBusy = true;
+        SelfControlLockActionMessage = string.Empty;
+        try
+        {
+            var result = await _ipcClient.RequestEmergencyResetAsync("User requested 24-hour emergency reset from Settings", cancellationToken).ConfigureAwait(true);
+            InvalidateDependentCaches();
+            await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
+            if (!result.Success)
+            {
+                SelfControlLockActionMessage = result.ErrorMessage ?? _localizationService.GetString("StatusServiceOffline");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            SelfControlLockActionMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+            ReleaseOperationLockSafely();
+        }
+    }
+
+    [RelayCommand]
+    private async Task CancelEmergencyResetAsync(CancellationToken cancellationToken)
+    {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        IsBusy = true;
+        SelfControlLockActionMessage = string.Empty;
+        try
+        {
+            await _ipcClient.CancelEmergencyResetAsync(cancellationToken).ConfigureAwait(true);
+            InvalidateDependentCaches();
+            await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            SelfControlLockActionMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+            ReleaseOperationLockSafely();
+        }
+    }
+
+    [RelayCommand]
+    private async Task CompleteEmergencyResetOffAsync(CancellationToken cancellationToken)
+    {
+        await CompleteEmergencyResetCoreAsync(SelfControlLockMode.Off, null, cancellationToken).ConfigureAwait(true);
+    }
+
+    [RelayCommand]
+    private async Task CompleteEmergencyResetNewKeyAsync(CancellationToken cancellationToken)
+    {
+        var (confirmed, newKeyContent) = await RunCreateAndVerifyNewKeyAsync(cancellationToken).ConfigureAwait(true);
+        if (!confirmed || string.IsNullOrWhiteSpace(newKeyContent))
+        {
+            return;
+        }
+
+        await CompleteEmergencyResetCoreAsync(SelfControlLockMode.KeyFile, newKeyContent, cancellationToken).ConfigureAwait(true);
+    }
+
+    private async Task CompleteEmergencyResetCoreAsync(
+        SelfControlLockMode nextMode,
+        string? newKeyContent,
+        CancellationToken cancellationToken)
+    {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        IsBusy = true;
+        SelfControlLockActionMessage = string.Empty;
+        try
+        {
+            var result = await _ipcClient.CompleteEmergencyResetAsync(nextMode, newKeyContent, cancellationToken).ConfigureAwait(true);
+            if (result.Success)
+            {
+                InvalidateDependentCaches();
+                await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
+                SelfControlLockActionMessage = SelfControlLockStatusSummary;
+            }
+            else
+            {
+                SelfControlLockActionMessage = MapLockErrorMessage(result.Status, result.ErrorMessage);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            SelfControlLockActionMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+            ReleaseOperationLockSafely();
+        }
+    }
+
+    private string MapLockErrorMessage(string? status, string? fallback)
+    {
+        return status switch
+        {
+            "InvalidKeyFile" => _localizationService.GetString("KeyFileInvalidError"),
+            "ServiceOffline" => _localizationService.GetString("StatusServiceOffline"),
+            "ClockTamperDetected" => _localizationService.GetString("ClockTamperWarning"),
+            _ => fallback ?? _localizationService.GetString("KeyFileInvalidError")
+        };
     }
 
     [RelayCommand]
     private async Task ExportDiagnosticsAsync(CancellationToken cancellationToken)
     {
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsBusy = true;
         DiagnosticsExportStatus = string.Empty;
         try
@@ -387,21 +651,40 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
+            ReleaseOperationLockSafely();
         }
     }
 
     [RelayCommand]
     private async Task SafePauseProtectionAsync(CancellationToken cancellationToken)
     {
+        if (IsKeylessMode)
+        {
+            PauseStatusMessage = _localizationService.GetString("KeylessModeWeakeningBlockedMessage");
+            return;
+        }
+
+        string? keyContent = null;
+        if (IsKeyFileMode)
+        {
+            var (confirmed, selected) = await RunKeyFilePromptAsync(
+                "SafePauseTitle",
+                _localizationService.GetString("KeyFileRequiredForChangeMessage"),
+                cancellationToken).ConfigureAwait(true);
+            if (!confirmed || string.IsNullOrWhiteSpace(selected))
+            {
+                return;
+            }
+
+            keyContent = selected;
+        }
+
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         IsBusy = true;
         PauseStatusMessage = string.Empty;
         try
         {
-            var pin = string.IsNullOrWhiteSpace(PausePinInput) ? null : PausePinInput.Trim();
-            var unlock = await _ipcClient.RequestUnlockTokenAsync(pin, "Authorized Safe Pause from Hisn Settings", cancellationToken).ConfigureAwait(true);
-            PausePinInput = string.Empty;
-            PinInputsCleared?.Invoke(this, EventArgs.Empty);
+            var unlock = await _ipcClient.RequestUnlockTokenAsync(keyContent, "Authorized Safe Pause from Hisn Settings", cancellationToken).ConfigureAwait(true);
 
             if (unlock.Success && unlock.Token is not null)
             {
@@ -412,6 +695,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                     : failed.ErrorMessage ?? _localizationService.GetString("SafePauseFailed");
                 if (failed is null)
                 {
+                    InvalidateDependentCaches();
                     _snackbarService?.Show(
                         _localizationService.GetString("SafePauseTitle"),
                         PauseStatusMessage,
@@ -420,17 +704,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                         TimeSpan.FromSeconds(3));
                 }
             }
-            else if (unlock.Status is "CooldownStarted" or "CooldownPending")
-            {
-                PauseStatusMessage = string.Format(
-                    CultureInfo.CurrentCulture,
-                    _localizationService.GetString("CooldownRemainingFormat"),
-                    unlock.RemainingSeconds);
-                await LoadGuardianStatusCoreAsync(cancellationToken).ConfigureAwait(true);
-            }
             else
             {
-                PauseStatusMessage = unlock.ErrorMessage ?? _localizationService.GetString("SafePauseFailed");
+                PauseStatusMessage = MapLockErrorMessage(unlock.Status, unlock.ErrorMessage);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -456,18 +732,51 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         UninstallActionError = string.Empty;
         try
         {
-            var pin = string.IsNullOrWhiteSpace(UninstallPinInput) ? null : UninstallPinInput.Trim();
             _lastUninstallStatus = await _ipcClient
-                .RequestUninstallAsync("User requested uninstall from Hisn Settings", pin, cancellationToken)
+                .RequestUninstallAsync("User requested uninstall from Hisn Settings", null, cancellationToken)
                 .ConfigureAwait(true);
-            UninstallPinInput = string.Empty;
-            PinInputsCleared?.Invoke(this, EventArgs.Empty);
 
-            if (_lastUninstallStatus?.ErrorCode is "InvalidPin" or "PinLockedOut")
+            RenderUninstallStatus();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        catch (Exception ex)
+        {
+            UninstallActionError = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+            _operationLock.Release();
+        }
+    }
+
+    [RelayCommand]
+    private async Task RequestUninstallWithKeyAsync(CancellationToken cancellationToken)
+    {
+        var (confirmed, keyContent) = await RunKeyFilePromptAsync(
+            "BtnRequestUninstallWithKey24h",
+            _localizationService.GetString("KeyFileRequiredForChangeMessage"),
+            cancellationToken).ConfigureAwait(true);
+        if (!confirmed || string.IsNullOrWhiteSpace(keyContent))
+        {
+            return;
+        }
+
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        IsBusy = true;
+        UninstallActionError = string.Empty;
+        try
+        {
+            _lastUninstallStatus = await _ipcClient
+                .RequestUninstallAsync("User requested key-verified 24h uninstall from Hisn Settings", keyContent, cancellationToken)
+                .ConfigureAwait(true);
+
+            if (_lastUninstallStatus?.ErrorCode is "InvalidKeyFile" or "KeyLockedOut")
             {
-                UninstallActionError = _lastUninstallStatus.ErrorCode == "PinLockedOut"
-                    ? _localizationService.GetString("UninstallPinLockedOut")
-                    : _localizationService.GetString("UninstallPinRejected");
+                UninstallActionError = MapLockErrorMessage(_lastUninstallStatus.ErrorCode, _lastUninstallStatus.ErrorMessage);
             }
 
             RenderUninstallStatus();
@@ -514,6 +823,23 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void ReleaseOperationLockSafely()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        try
+        {
+            _operationLock.Release();
+        }
+        catch (ObjectDisposedException)
+        {
+            // ViewModel disposed while an async operation was unwinding
+        }
+    }
+
     public void Dispose()
     {
         _isDisposed = true;
@@ -528,6 +854,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             HasPendingUninstall = false;
             IsUninstallReady = false;
             CanRequestUninstall = false;
+            CanRequestUninstallWithKey = false;
             UninstallStatusMessage = _localizationService.GetString("StatusServiceOffline");
             return;
         }
@@ -537,12 +864,14 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             HasPendingUninstall = false;
             IsUninstallReady = false;
             CanRequestUninstall = true;
+            CanRequestUninstallWithKey = IsKeyFileMode;
             UninstallStatusMessage = _localizationService.GetString("UninstallProtectionDesc");
             return;
         }
 
         HasPendingUninstall = true;
         CanRequestUninstall = false;
+        CanRequestUninstallWithKey = IsKeyFileMode && status.RequiredDelayHours > 24;
 
         if (status.ClockTamperDetected)
         {
@@ -562,9 +891,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         var totalMinutes = (long)Math.Ceiling(status.RemainingSeconds / 60.0);
         var hours = totalMinutes / 60;
         var minutes = totalMinutes % 60;
+        var formatKey = status.RequiredDelayHours <= 24
+            ? "UninstallTier24hRemainingFormat"
+            : "UninstallTier48hRemainingFormat";
         UninstallStatusMessage = string.Format(
             CultureInfo.CurrentCulture,
-            _localizationService.GetString("UninstallRemainingFormat"),
+            _localizationService.GetString(formatKey),
             hours,
             minutes);
     }

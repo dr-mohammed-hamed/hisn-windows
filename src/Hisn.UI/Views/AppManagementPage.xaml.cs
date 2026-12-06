@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using Hisn.UI.Services;
 using Hisn.UI.ViewModels;
 using Microsoft.Win32;
+using Wpf.Ui;
 
 namespace Hisn.UI.Views;
 
@@ -14,22 +15,25 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
 
     private readonly AppManagementViewModel _viewModel;
     private readonly LocalizationService _localizationService;
+    private readonly IContentDialogService? _contentDialogService;
     private readonly ConditionalWeakTable<FrameworkElement, RowIconLoadRegistration> _rowIconLoadTokens = [];
     private CancellationTokenSource? _lifetimeCts;
 
-    public AppManagementPage(AppManagementViewModel viewModel, LocalizationService localizationService)
+    public AppManagementPage(
+        AppManagementViewModel viewModel,
+        LocalizationService localizationService,
+        IContentDialogService? contentDialogService = null)
     {
         InitializeComponent();
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+        _contentDialogService = contentDialogService;
 
         DataContext = _viewModel;
 
         Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
     }
-
-    private void OnPinCleared(object? sender, EventArgs e) => GuardianPinBox.Password = string.Empty;
 
     private void OnPolicyMenuClick(object sender, RoutedEventArgs e)
     {
@@ -155,11 +159,42 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
         }
     }
 
-    private void OnGuardianPinChanged(object sender, RoutedEventArgs e)
+    private async void OnChooseFallbackKeyFileClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Wpf.Ui.Controls.PasswordBox box)
+        try
         {
-            _viewModel.GuardianPinInput = box.Password;
+            var picker = new OpenFileDialog
+            {
+                Filter = _localizationService.GetString("KeyFileDialogFilter"),
+                CheckFileExists = true,
+                Multiselect = false
+            };
+
+            if (picker.ShowDialog() != true)
+            {
+                return;
+            }
+
+            var (ok, content, errKey) = SelfControlKeyDialogHelper.ReadKeyFileSafely(picker.FileName);
+            if (!ok || string.IsNullOrWhiteSpace(content))
+            {
+                _viewModel.GuardianPromptMessage = _localizationService.GetString(errKey ?? "KeyFileInvalidError");
+                return;
+            }
+
+            _viewModel.GuardianPinInput = content;
+            if (_viewModel.AuthorizeAndSaveCommand.CanExecute(null))
+            {
+                await _viewModel.AuthorizeAndSaveCommand.ExecuteAsync(null);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled
+        }
+        catch (Exception ex)
+        {
+            _viewModel.StatusMessage = ex.Message;
         }
     }
 
@@ -168,8 +203,11 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
         try
         {
             _viewModel.ConfirmWarningAsync = ShowWarningDialogAsync;
-            _viewModel.PinInputCleared -= OnPinCleared;
-            _viewModel.PinInputCleared += OnPinCleared;
+            if (_contentDialogService is not null && _contentDialogService.GetDialogHostEx() is not null)
+            {
+                _viewModel.PromptKeyFileAsync = (headerKey, message, ct) =>
+                    SelfControlKeyDialogHelper.ShowKeyFileAuthorizationDialogAsync(_contentDialogService, _localizationService, headerKey, message, ct);
+            }
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             _lifetimeCts?.Cancel();
@@ -194,7 +232,7 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
             _viewModel.ConfirmWarningAsync = null;
         }
 
-        _viewModel.PinInputCleared -= OnPinCleared;
+        _viewModel.PromptKeyFileAsync = null;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         PolicyPopup.IsOpen = false;
         _lifetimeCts?.Cancel();
@@ -276,7 +314,7 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
             _viewModel.ConfirmWarningAsync = null;
         }
 
-        _viewModel.PinInputCleared -= OnPinCleared;
+        _viewModel.PromptKeyFileAsync = null;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _lifetimeCts?.Cancel();
         _lifetimeCts?.Dispose();

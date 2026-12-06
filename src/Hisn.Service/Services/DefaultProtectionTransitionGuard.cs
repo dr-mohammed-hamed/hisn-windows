@@ -4,6 +4,7 @@ using System.Text;
 using Hisn.Core.Contracts;
 using Hisn.Core.Models;
 using Hisn.Data.Database;
+using Hisn.Platform.Windows.Gateways;
 
 namespace Hisn.Service.Services;
 
@@ -17,7 +18,12 @@ public sealed class DefaultProtectionTransitionGuard : IProtectionTransitionGuar
     private long _transitionUntilTicks;
     private int _activeTransitionCount;
 
-    public DefaultProtectionTransitionGuard(SqliteConnectionFactory? connectionFactory = null, byte[]? secretKey = null)
+    private const string HmacPurpose = "HisnTransitionHmacKey";
+
+    public DefaultProtectionTransitionGuard(
+        SqliteConnectionFactory? connectionFactory = null,
+        byte[]? secretKey = null,
+        ISafeLockStateAnchorGateway? anchorGateway = null)
     {
         _anchorTick64 = Environment.TickCount64;
         _anchorUtc = DateTimeOffset.UtcNow;
@@ -35,7 +41,7 @@ public sealed class DefaultProtectionTransitionGuard : IProtectionTransitionGuar
         {
             var dbPath = connectionFactory?.DatabasePath ?? SqliteConnectionFactory.GetDefaultDatabasePath();
             var directory = Path.GetDirectoryName(dbPath) ?? AppContext.BaseDirectory;
-            _secretKey = LoadOrCreateSecretKey(Path.Combine(directory, "hmac.key"));
+            _secretKey = LoadOrCreateSecretKey(Path.Combine(directory, "hmac.key"), anchorGateway);
         }
     }
 
@@ -133,6 +139,32 @@ public sealed class DefaultProtectionTransitionGuard : IProtectionTransitionGuar
         return _consumedTokens.TryAdd(token.TokenId, token.ExpiresAtUtc);
     }
 
+    public string ComputeDataHmacBase64(string canonicalPayload)
+    {
+        ArgumentNullException.ThrowIfNull(canonicalPayload);
+        var hash = HMACSHA256.HashData(_secretKey, Encoding.UTF8.GetBytes(canonicalPayload));
+        return Convert.ToBase64String(hash);
+    }
+
+    public bool VerifyDataHmacBase64(string canonicalPayload, string? expectedHmacBase64)
+    {
+        ArgumentNullException.ThrowIfNull(canonicalPayload);
+        if (string.IsNullOrWhiteSpace(expectedHmacBase64))
+        {
+            return false;
+        }
+
+        Span<byte> provided = stackalloc byte[32];
+        if (!Convert.TryFromBase64String(expectedHmacBase64, provided, out var bytesWritten) || bytesWritten != 32)
+        {
+            return false;
+        }
+
+        Span<byte> expected = stackalloc byte[32];
+        HMACSHA256.HashData(_secretKey, Encoding.UTF8.GetBytes(canonicalPayload), expected);
+        return CryptographicOperations.FixedTimeEquals(provided, expected);
+    }
+
     private void PruneExpiredConsumedTokens(DateTimeOffset nowUtc)
     {
         if (_consumedTokens.Count < 64)
@@ -177,12 +209,53 @@ public sealed class DefaultProtectionTransitionGuard : IProtectionTransitionGuar
         return $"{tokenId:N}|{initiator}|{reason}|{issuedAtUtc.ToUnixTimeSeconds()}|{expiresAtUtc.ToUnixTimeSeconds()}";
     }
 
-    private static byte[] LoadOrCreateSecretKey(string keyPath)
+    private static byte[] LoadOrCreateSecretKey(string keyPath, ISafeLockStateAnchorGateway? anchorGateway)
     {
         var directory = Path.GetDirectoryName(keyPath);
         if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
         {
             Directory.CreateDirectory(directory);
+        }
+
+        var dpapiKeyPath = keyPath + ".dpapi";
+        if (anchorGateway is not null)
+        {
+            if (File.Exists(dpapiKeyPath))
+            {
+                var protectedBytes = File.ReadAllBytes(dpapiKeyPath);
+                var unprotected = anchorGateway.UnprotectBytes(protectedBytes, HmacPurpose);
+                if (unprotected is not { Length: 32 })
+                {
+                    throw new CryptographicException("Failed to decrypt existing HMAC key.");
+                }
+
+                return unprotected;
+            }
+
+            if (File.Exists(keyPath))
+            {
+                var legacyPlain = File.ReadAllBytes(keyPath);
+                if (legacyPlain.Length == 32)
+                {
+                    var protectedLegacy = anchorGateway.ProtectBytes(legacyPlain, HmacPurpose);
+                    File.WriteAllBytes(dpapiKeyPath, protectedLegacy);
+                    try
+                    {
+                        File.Delete(keyPath);
+                    }
+                    catch
+                    {
+                        // Best-effort cleanup of legacy plaintext key
+                    }
+
+                    return legacyPlain;
+                }
+            }
+
+            var generatedProtected = RandomNumberGenerator.GetBytes(32);
+            var wrapped = anchorGateway.ProtectBytes(generatedProtected, HmacPurpose);
+            File.WriteAllBytes(dpapiKeyPath, wrapped);
+            return generatedProtected;
         }
 
         if (File.Exists(keyPath))

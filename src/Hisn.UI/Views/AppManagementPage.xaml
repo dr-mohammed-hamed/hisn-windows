@@ -65,22 +65,11 @@
             <ui:ToggleSwitch IsChecked="{Binding BlockNewAppsByDefault, Mode=TwoWay}"
                              Command="{Binding SaveBlockNewAppsCommand}" />
           </ui:CardControl>
-
-          <ui:CardControl Style="{StaticResource HisnCardRowStyle}"
-                          Margin="0">
-            <ui:CardControl.Header>
-              <controls:SettingRowHeaderControl Icon="LockClosed24"
-                                                Title="{DynamicResource AppsRequireGuardianTitle}"
-                                                Description="{DynamicResource AppsRequireGuardianSubtitle}" />
-            </ui:CardControl.Header>
-            <ui:ToggleSwitch IsChecked="{Binding RequireGuardianForWeakening, Mode=TwoWay}"
-                             Command="{Binding SaveRequireGuardianCommand}" />
-          </ui:CardControl>
         </StackPanel>
       </Border>
     </Popup>
 
-    <!-- Guardian Authorization Prompt -->
+    <!-- Key File Authorization Prompt -->
     <ui:Card Grid.Row="1"
              Margin="0,0,0,8"
              Visibility="{Binding IsGuardianPromptVisible, Converter={StaticResource BoolToVisibility}}">
@@ -89,20 +78,11 @@
                                           Title="{DynamicResource GuardianAuthHeader}"
                                           Description="{Binding GuardianPromptMessage}" />
 
-        <StackPanel Orientation="Horizontal"
-                    Visibility="{Binding GuardianHasPin, Converter={StaticResource BoolToVisibility}}"
-                    Margin="0,10,0,10">
-          <ui:PasswordBox x:Name="GuardianPinBox"
-                          PlaceholderText="{DynamicResource PinPlaceholder}"
-                          Width="240"
-                          FlowDirection="LeftToRight"
-                          PasswordChanged="OnGuardianPinChanged" />
-        </StackPanel>
-
-        <ui:Button Command="{Binding AuthorizeAndSaveCommand}"
-                   Content="{DynamicResource BtnAuthorizeAndSave}"
+        <ui:Button Click="OnChooseFallbackKeyFileClick"
+                   Content="{DynamicResource BtnChooseKeyFile}"
+                   Icon="{ui:SymbolIcon Key24}"
                    Appearance="Primary"
-                   Margin="0,8,0,0" />
+                   Margin="0,10,0,0" />
       </StackPanel>
     </ui:Card>
 

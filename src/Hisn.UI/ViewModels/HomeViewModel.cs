@@ -25,6 +25,9 @@ public sealed partial class HomeViewModel : ObservableObject
     private bool _hasAttemptedLoad;
     private const long CacheValidityMilliseconds = 15_000;
     private long _lastLoadedTimestampMs = -1;
+    private int _refreshVersion;
+
+    public void InvalidateCache() => _lastLoadedTimestampMs = -1;
 
     [ObservableProperty]
     private bool _isProtected;
@@ -55,6 +58,15 @@ public sealed partial class HomeViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isBusy;
+
+    [ObservableProperty]
+    private string _selfControlLockBadgeText = string.Empty;
+
+    [ObservableProperty]
+    private string _selfControlLockBadgeTone = "Neutral";
+
+    [ObservableProperty]
+    private bool _showSelfControlLockBadge;
 
     [ObservableProperty]
     private double _blockedRatePercent;
@@ -93,10 +105,17 @@ public sealed partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task RefreshStatusAsync(CancellationToken cancellationToken)
     {
+        var version = Interlocked.Increment(ref _refreshVersion);
         IsBusy = true;
         try
         {
-            _lastSnapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
+            var snapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
+            if (version != _refreshVersion)
+            {
+                return;
+            }
+
+            _lastSnapshot = snapshot;
             _hasAttemptedLoad = true;
             if (_lastSnapshot is not null)
             {
@@ -110,13 +129,19 @@ public sealed partial class HomeViewModel : ObservableObject
         }
         catch (Exception)
         {
-            _lastSnapshot = null;
-            _hasAttemptedLoad = true;
-            ApplySnapshotToUi();
+            if (version == _refreshVersion)
+            {
+                _lastSnapshot = null;
+                _hasAttemptedLoad = true;
+                ApplySnapshotToUi();
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (version == _refreshVersion)
+            {
+                IsBusy = false;
+            }
         }
     }
 
@@ -144,6 +169,9 @@ public sealed partial class HomeViewModel : ObservableObject
             StatusHeroIcon = SymbolRegular.ShieldError24;
             ProtectionStatusText = _localizationService.GetString("StatusServiceOffline");
             ActiveShieldsSummary = _localizationService.GetString("ShieldsOfflineSummary");
+            ShowSelfControlLockBadge = false;
+            SelfControlLockBadgeText = string.Empty;
+            SelfControlLockBadgeTone = "Neutral";
             return;
         }
 
@@ -186,6 +214,23 @@ public sealed partial class HomeViewModel : ObservableObject
         ActiveShieldsSummary = snapshot.IsOverallProtected
             ? _localizationService.GetString("HomeHeroProtectedSummary")
             : _localizationService.GetString("HomeHeroUnprotectedSummary");
+
+        ShowSelfControlLockBadge = true;
+        if (snapshot.HasPendingEmergencyReset)
+        {
+            SelfControlLockBadgeText = _localizationService.GetString("SelfControlLockHomeBadgeEmergency");
+            SelfControlLockBadgeTone = "Warning";
+        }
+        else if (snapshot.SelfControlLockMode != SelfControlLockMode.Off)
+        {
+            SelfControlLockBadgeText = _localizationService.GetString("SelfControlLockHomeBadgeActive");
+            SelfControlLockBadgeTone = "Success";
+        }
+        else
+        {
+            SelfControlLockBadgeText = _localizationService.GetString("SelfControlLockHomeBadgeOff");
+            SelfControlLockBadgeTone = "Neutral";
+        }
     }
 
     private string LocalizeShieldName(string rawName)

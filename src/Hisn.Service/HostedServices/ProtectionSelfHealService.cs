@@ -2,6 +2,8 @@ using System.Threading.Channels;
 using Hisn.Core.Contracts;
 using Hisn.Core.Engine;
 using Hisn.Core.Models;
+using Hisn.Data.Database;
+using Hisn.Ipc.Constants;
 using Hisn.Platform.Windows.Gateways;
 using Hisn.Service.Dns;
 using Hisn.Service.Shields;
@@ -25,6 +27,9 @@ public sealed class ProtectionSelfHealService : BackgroundService
     private readonly LocalDnsProxyServer? _localDnsProxy;
     private readonly ProcessGuardShield? _processGuardShield;
     private readonly AppFirewallShield? _appFirewallShield;
+    private readonly ISafeSystemAclGateway? _aclGateway;
+    private readonly ISafeLockStateAnchorGateway? _anchorGateway;
+    private readonly SqliteConnectionFactory? _connectionFactory;
     private readonly ILogger<ProtectionSelfHealService> _logger;
 
     private readonly Channel<HealTrigger> _triggerChannel = Channel.CreateBounded<HealTrigger>(
@@ -37,7 +42,9 @@ public sealed class ProtectionSelfHealService : BackgroundService
     private int _pendingTriggers;
     private int _postTransitionScheduled;
     private long _lastProcessGuardRunTick64 = -1;
+    private volatile bool _aclSelfHealSuspended;
     private CancellationToken _stoppingToken = CancellationToken.None;
+    private CancellationTokenSource? _aclHealCts;
 
     public ProtectionSelfHealService(
         ProtectionEngine protectionEngine,
@@ -75,7 +82,10 @@ public sealed class ProtectionSelfHealService : BackgroundService
         LocalDnsProxyServer? localDnsProxy,
         ProcessGuardShield? processGuardShield,
         ILogger<ProtectionSelfHealService> logger,
-        AppFirewallShield? appFirewallShield = null)
+        AppFirewallShield? appFirewallShield = null,
+        ISafeSystemAclGateway? aclGateway = null,
+        ISafeLockStateAnchorGateway? anchorGateway = null,
+        SqliteConnectionFactory? connectionFactory = null)
     {
         _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
         _networkGateway = networkGateway ?? throw new ArgumentNullException(nameof(networkGateway));
@@ -87,7 +97,23 @@ public sealed class ProtectionSelfHealService : BackgroundService
         _localDnsProxy = localDnsProxy;
         _processGuardShield = processGuardShield;
         _appFirewallShield = appFirewallShield;
+        _aclGateway = aclGateway;
+        _anchorGateway = anchorGateway;
+        _connectionFactory = connectionFactory;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    public void SuspendAclSelfHealForAuthorizedUninstall()
+    {
+        _aclSelfHealSuspended = true;
+        try
+        {
+            _aclHealCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Ignore if already disposed during shutdown
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -98,20 +124,109 @@ public sealed class ProtectionSelfHealService : BackgroundService
         // Initial event-driven reconciliation once orchestrator has started
         EnqueueTrigger(HealTrigger.All);
 
+        var channelTask = RunTriggerChannelLoopAsync(stoppingToken);
+        var aclTask = RunPeriodicAclSelfHealAsync(stoppingToken);
+
         try
         {
-            await foreach (var _ in _triggerChannel.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
-            {
-                var trigger = (HealTrigger)Interlocked.Exchange(ref _pendingTriggers, (int)HealTrigger.None);
-                if (trigger != HealTrigger.None)
-                {
-                    await RunHealAsync(trigger, stoppingToken).ConfigureAwait(false);
-                }
-            }
+            await Task.WhenAll(channelTask, aclTask).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             _logger.LogInformation("Protection self-heal service stopping.");
+        }
+    }
+
+    private async Task RunTriggerChannelLoopAsync(CancellationToken stoppingToken)
+    {
+        await foreach (var _ in _triggerChannel.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+        {
+            var trigger = (HealTrigger)Interlocked.Exchange(ref _pendingTriggers, (int)HealTrigger.None);
+            if (trigger != HealTrigger.None)
+            {
+                await RunHealAsync(trigger, stoppingToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task RunPeriodicAclSelfHealAsync(CancellationToken stoppingToken)
+    {
+        if (Environment.UserInteractive || _aclGateway is null)
+        {
+            return;
+        }
+
+        using var aclCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        _aclHealCts = aclCts;
+        var aclToken = aclCts.Token;
+
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(aclToken).ConfigureAwait(false))
+            {
+                if (_aclSelfHealSuspended || _transitionGuard.IsTransitionActive)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    string[] hardenedServices = [IpcConstants.ProtectionServiceName, IpcConstants.WatchdogServiceName];
+                    var safeBootOk = await _aclGateway.AreSafeBootServicesRegisteredAsync(hardenedServices, aclToken).ConfigureAwait(false);
+                    if (!safeBootOk && !_aclSelfHealSuspended)
+                    {
+                        await _aclGateway.RegisterSafeBootServicesAsync(hardenedServices, aclToken).ConfigureAwait(false);
+                        await _recorder.RecordTamperAttemptAsync(
+                            "ProtectionSelfHeal",
+                            "SafeBoot service registration was removed; re-registered hardened services.",
+                            cancellationToken: aclToken).ConfigureAwait(false);
+                    }
+
+                    if (_aclSelfHealSuspended)
+                    {
+                        continue;
+                    }
+
+                    var dbPath = _connectionFactory?.DatabasePath ?? SqliteConnectionFactory.GetDefaultDatabasePath();
+                    var dataDir = Path.GetDirectoryName(dbPath);
+                    if (!string.IsNullOrWhiteSpace(dataDir))
+                    {
+                        await _aclGateway.LockDirectoryPermissionsAsync(dataDir, aclToken).ConfigureAwait(false);
+                    }
+
+                    foreach (var svc in hardenedServices)
+                    {
+                        if (_aclSelfHealSuspended)
+                        {
+                            break;
+                        }
+
+                        await _aclGateway.LockServiceSecurityDescriptorAsync(svc, aclToken).ConfigureAwait(false);
+                    }
+
+                    if (_anchorGateway is not null && !_aclSelfHealSuspended)
+                    {
+                        await _anchorGateway.EnforceAnchorAclAsync(aclToken).ConfigureAwait(false);
+                    }
+                }
+                catch (OperationCanceledException) when (aclToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Periodic ACL self-heal check encountered an error.");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (aclToken.IsCancellationRequested)
+        {
+            // Periodic ACL self-heal cancelled by shutdown or authorized uninstall
+        }
+        finally
+        {
+            _aclHealCts = null;
         }
     }
 

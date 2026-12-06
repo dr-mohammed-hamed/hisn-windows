@@ -20,4 +20,8 @@ public interface IProtectionTransitionGuard
 
     bool TryConsumeTransitionToken(ProtectionTransitionToken token, DateTimeOffset currentTimeUtc) =>
         ValidateTransitionToken(token, currentTimeUtc);
+
+    string ComputeDataHmacBase64(string canonicalPayload) => string.Empty;
+
+    bool VerifyDataHmacBase64(string canonicalPayload, string? expectedHmacBase64) => false;
 }

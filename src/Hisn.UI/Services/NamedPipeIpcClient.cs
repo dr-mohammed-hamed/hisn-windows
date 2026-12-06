@@ -186,6 +186,133 @@ public sealed class NamedPipeIpcClient : IIpcClient
         }
     }
 
+    public async Task<SetGuardianLockResultDto> EnableSelfControlLockAsync(
+        SelfControlLockMode mode,
+        string? keyFileContent,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<EnableSelfControlLockRequest, SetGuardianLockResultDto>(
+                IpcConstants.CommandEnableSelfControlLock,
+                new EnableSelfControlLockRequest(mode, keyFileContent),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true, Data: { } result }
+                ? result
+                : new SetGuardianLockResultDto(false, "Rejected", response?.ErrorMessage ?? "Enable Self-Control Lock failed.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SetGuardianLockResultDto(false, "ServiceOffline", ex.Message);
+        }
+    }
+
+    public async Task<SetGuardianLockResultDto> DisableOrRotateSelfControlLockAsync(
+        string? currentKeyFileContent,
+        SelfControlLockMode nextMode,
+        string? nextKeyFileContent,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<DisableOrRotateSelfControlLockRequest, SetGuardianLockResultDto>(
+                IpcConstants.CommandDisableOrRotateSelfControlLock,
+                new DisableOrRotateSelfControlLockRequest(currentKeyFileContent, nextMode, nextKeyFileContent),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true, Data: { } result }
+                ? result
+                : new SetGuardianLockResultDto(false, "Rejected", response?.ErrorMessage ?? "Update Self-Control Lock failed.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SetGuardianLockResultDto(false, "ServiceOffline", ex.Message);
+        }
+    }
+
+    public async Task<SetGuardianLockResultDto> RequestEmergencyResetAsync(
+        string reason,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<RequestEmergencyResetRequest, SetGuardianLockResultDto>(
+                IpcConstants.CommandRequestEmergencyReset,
+                new RequestEmergencyResetRequest(reason),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true, Data: { } result }
+                ? result
+                : new SetGuardianLockResultDto(false, "Rejected", response?.ErrorMessage ?? "Emergency reset request failed.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SetGuardianLockResultDto(false, "ServiceOffline", ex.Message);
+        }
+    }
+
+    public async Task<SetGuardianLockResultDto> CancelEmergencyResetAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<CancelEmergencyResetRequest, SetGuardianLockResultDto>(
+                IpcConstants.CommandCancelEmergencyReset,
+                new CancelEmergencyResetRequest(),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true, Data: { } result }
+                ? result
+                : new SetGuardianLockResultDto(false, "Rejected", response?.ErrorMessage ?? "Cancel emergency reset failed.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SetGuardianLockResultDto(false, "ServiceOffline", ex.Message);
+        }
+    }
+
+    public async Task<SetGuardianLockResultDto> CompleteEmergencyResetAsync(
+        SelfControlLockMode nextMode,
+        string? newKeyFileContent,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await SendRequestAsync<CompleteEmergencyResetRequest, SetGuardianLockResultDto>(
+                IpcConstants.CommandCompleteEmergencyReset,
+                new CompleteEmergencyResetRequest(nextMode, newKeyFileContent),
+                cancellationToken).ConfigureAwait(false);
+
+            return response is { Success: true, Data: { } result }
+                ? result
+                : new SetGuardianLockResultDto(false, "Rejected", response?.ErrorMessage ?? "Complete emergency reset failed.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SetGuardianLockResultDto(false, "ServiceOffline", ex.Message);
+        }
+    }
+
     public async Task<UnlockTokenResultDto> RequestUnlockTokenAsync(
         string? pin,
         string reason,

@@ -408,6 +408,76 @@ public sealed class UninstallDelayAndHardeningTests
         Assert.Contains(@"C:\Program Files\Hisn", aclSpy.RestoredInstallDirectories);
     }
 
+    [Fact]
+    public async Task StubLockStateAnchorGateway_RoundTripsProtectedBytesAndAnchor()
+    {
+        var gateway = new StubLockStateAnchorGateway();
+        var plain = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        var protectedBytes = gateway.ProtectBytes(plain, "TestPurpose");
+        Assert.NotEqual(plain, protectedBytes);
+
+        var unprotected = gateway.UnprotectBytes(protectedBytes, "TestPurpose");
+        Assert.Equal(plain, unprotected);
+
+        var snapshot = new LockStateAnchorSnapshot(
+            LockMode: SelfControlLockMode.KeyFile,
+            KeyId: "abcdef0123456789",
+            KeyHashBase64: "hash",
+            KeySaltBase64: "salt",
+            StateEpoch: 2,
+            HasPendingEmergencyReset: true,
+            EmergencyResetUnlockAtUtc: DateTimeOffset.UtcNow.AddHours(24),
+            LastTrustedUtcWatermark: DateTimeOffset.UtcNow,
+            UpdatedAtUtc: DateTimeOffset.UtcNow);
+
+        var writeResult = await gateway.WriteAnchorAsync(snapshot);
+        Assert.True(writeResult.Success);
+
+        var readBack = await gateway.ReadAnchorAsync();
+        Assert.Equal(snapshot, readBack);
+
+        var deleteResult = await gateway.DeleteAnchorForAuthorizedUninstallAsync();
+        Assert.True(deleteResult.Success);
+        Assert.Null(await gateway.ReadAnchorAsync());
+    }
+
+    [Fact]
+    public void DefaultProtectionTransitionGuard_MigratesPlaintextHmacKeyToProtectedFile()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"hisn_hmac_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var dbPath = Path.Combine(tempDir, "hisn.db");
+            var legacyKeyPath = Path.Combine(tempDir, "hmac.key");
+            var dpapiKeyPath = Path.Combine(tempDir, "hmac.key.dpapi");
+
+            var originalKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+            File.WriteAllBytes(legacyKeyPath, originalKey);
+
+            var factory = new Hisn.Data.Database.SqliteConnectionFactory(dbPath);
+            var anchorGateway = new StubLockStateAnchorGateway();
+            var guard1 = new DefaultProtectionTransitionGuard(factory, anchorGateway: anchorGateway);
+
+            Assert.False(File.Exists(legacyKeyPath));
+            Assert.True(File.Exists(dpapiKeyPath));
+
+            var sig = guard1.ComputeDataHmacBase64("payload|1");
+            Assert.True(guard1.VerifyDataHmacBase64("payload|1", sig));
+
+            // Reloading from hmac.key.dpapi produces the exact same HMAC
+            var guard2 = new DefaultProtectionTransitionGuard(factory, anchorGateway: anchorGateway);
+            Assert.True(guard2.VerifyDataHmacBase64("payload|1", sig));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private static GuardianLockService CreateGuardianLockService(
         InMemoryGuardianAuthRepository repo,
         FakeTrustedTimeProvider timeProvider)
@@ -581,26 +651,35 @@ public sealed class UninstallDelayAndHardeningTests
     }
 
     [Fact]
-    public async Task RequestUninstallAsync_WhenGuardianPinIsSet_RejectsWithoutValidPin_AndSucceedsWithValidPin()
+    public async Task RequestUninstallAsync_TieredDelay_48HoursWithoutKey_And_24HoursWithValidKey()
     {
         var repo = new InMemoryGuardianAuthRepository();
-        var timeProvider = new FakeTrustedTimeProvider(DateTimeOffset.UtcNow);
+        var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+        var timeProvider = new FakeTrustedTimeProvider(now);
         using var service = CreateGuardianLockService(repo, timeProvider);
 
-        var setResult = await service.SetGuardianLockAsync(newPin: "4321", cooldownMinutes: 0, currentPin: null);
+        var (_, validKey) = Hisn.Core.Security.SelfControlKeyFormat.CreateNewKeyFile();
+        var (_, wrongKey) = Hisn.Core.Security.SelfControlKeyFormat.CreateNewKeyFile();
+        var setResult = await service.EnableSelfControlLockAsync(SelfControlLockMode.KeyFile, validKey);
         Assert.True(setResult.Success);
 
-        var missingPin = await service.RequestUninstallAsync("Unauthorized attempt", pin: null);
-        Assert.False(missingPin.HasPendingUninstall);
-        Assert.Equal("InvalidPin", missingPin.ErrorCode);
+        // Wrong key is rejected
+        var wrongKeyResult = await service.RequestUninstallAsync("Unauthorized attempt", wrongKey);
+        Assert.False(wrongKeyResult.HasPendingUninstall);
+        Assert.Equal("InvalidKeyFile", wrongKeyResult.ErrorCode);
 
-        var wrongPin = await service.RequestUninstallAsync("Unauthorized attempt", pin: "0000");
-        Assert.False(wrongPin.HasPendingUninstall);
-        Assert.Equal("InvalidPin", wrongPin.ErrorCode);
+        // Without key -> 48 hours
+        var withoutKey = await service.RequestUninstallAsync("Lost key", null);
+        Assert.True(withoutKey.HasPendingUninstall);
+        Assert.Equal(48, withoutKey.RequiredDelayHours);
+        Assert.Equal(now.AddHours(48), withoutKey.UnlockAtUtc);
 
-        var validPin = await service.RequestUninstallAsync("Authorized attempt", pin: "4321");
-        Assert.True(validPin.HasPendingUninstall);
-        Assert.Null(validPin.ErrorCode);
+        // Providing valid key later upgrades pending 48h timer to 24h
+        var withKey = await service.RequestUninstallAsync("Found key", validKey);
+        Assert.True(withKey.HasPendingUninstall);
+        Assert.Null(withKey.ErrorCode);
+        Assert.Equal(24, withKey.RequiredDelayHours);
+        Assert.Equal(now.AddHours(24), withKey.UnlockAtUtc);
     }
 
     [Fact]

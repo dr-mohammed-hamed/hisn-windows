@@ -96,16 +96,6 @@ public sealed class ProtectionEngine : IDisposable
 
     private static bool IsAppFirewallWeakening(AppFirewallConfig current, AppFirewallConfig next)
     {
-        if (!current.RequireGuardianForWeakening)
-        {
-            return false;
-        }
-
-        if (!next.RequireGuardianForWeakening)
-        {
-            return true;
-        }
-
         if ((current.Enabled && !next.Enabled) ||
             (current.BlockNewAppsByDefault && !next.BlockNewAppsByDefault) ||
             (current.EnforceSignaturePinning && !next.EnforceSignaturePinning))

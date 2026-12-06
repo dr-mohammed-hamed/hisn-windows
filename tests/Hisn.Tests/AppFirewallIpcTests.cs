@@ -157,7 +157,8 @@ public sealed class AppFirewallIpcTests : IAsyncLifetime, IDisposable
                 ])
         };
 
-        var applyResults = await _engine.ApplyPolicyAsync(updatedPolicy);
+        var unlock = await _guardianLockService.RequestOrClaimUnlockAsync(null, "Test setup");
+        var applyResults = await _engine.ApplyPolicyAsync(updatedPolicy, unlock.Token);
         Assert.All(applyResults, r => Assert.True(r.Success));
 
         var response = await _client.GetManagedAppsAsync();

@@ -63,11 +63,19 @@
                         Margin="0,4,0,0" />
         </StackPanel>
 
-        <controls:StatusBadgeControl Grid.Column="2"
-                                     Text="{Binding ActiveShieldCountText}"
-                                     Tone="{Binding StatusBannerTone}"
-                                     VerticalAlignment="Center"
-                                     Margin="16,0,0,0" />
+        <StackPanel Grid.Column="2"
+                    Orientation="Horizontal"
+                    VerticalAlignment="Center"
+                    Margin="16,0,0,0">
+          <controls:StatusBadgeControl Text="{Binding SelfControlLockBadgeText}"
+                                       Tone="{Binding SelfControlLockBadgeTone}"
+                                       Visibility="{Binding ShowSelfControlLockBadge, Converter={StaticResource BoolToVisibility}}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+          <controls:StatusBadgeControl Text="{Binding ActiveShieldCountText}"
+                                       Tone="{Binding StatusBannerTone}"
+                                       VerticalAlignment="Center" />
+        </StackPanel>
       </Grid>
     </ui:Card>
 

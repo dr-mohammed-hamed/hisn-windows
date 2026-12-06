@@ -520,7 +520,7 @@ public sealed class AppManagementViewModelTests
         ])
         {
             RequireTokenOnWeakening = true,
-            GuardianStatus = new GuardianStatusDto(HasPin: true, CooldownMinutes: 0, HasPendingUnlock: false, UnlockAtUtc: null, RemainingSeconds: 0, IsReadyToClaim: false, ClockTamperDetected: false),
+            GuardianStatus = new GuardianStatusDto(HasPin: true, CooldownMinutes: 0, HasPendingUnlock: false, UnlockAtUtc: null, RemainingSeconds: 0, IsReadyToClaim: false, ClockTamperDetected: false, LockMode: Hisn.Core.Models.SelfControlLockMode.KeyFile),
             UnlockResult = new UnlockTokenResultDto(true, "Granted", null, token, 0)
         };
         var localization = new LocalizationService();
@@ -551,13 +551,13 @@ public sealed class AppManagementViewModelTests
         var viewModel = new AppManagementViewModel(ipcClient, localization);
 
         await viewModel.LoadAppsAsync();
-        Assert.False(viewModel.RequireGuardianForWeakening);
+        Assert.True(viewModel.RequireGuardianForWeakening);
 
-        viewModel.RequireGuardianForWeakening = true;
+        viewModel.RequireGuardianForWeakening = false;
         await viewModel.SaveRequireGuardianAsync();
 
         var updated = Assert.Single(ipcClient.UpdatedPolicies);
-        Assert.True(updated.AppFirewall?.RequireGuardianForWeakening);
+        Assert.False(updated.AppFirewall?.RequireGuardianForWeakening);
     }
 
     [Fact]

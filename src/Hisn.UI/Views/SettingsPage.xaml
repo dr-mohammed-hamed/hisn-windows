@@ -54,66 +54,95 @@
     <ui:TextBlock Text="{DynamicResource SettingsSectionProtection}"
                   Style="{StaticResource HisnSectionLabelStyle}" />
 
-    <!-- Guardian Lock & Cooldown -->
+    <!-- Self-Control Lock (.hisnkey) -->
     <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
-                     IsExpanded="False">
+                     IsExpanded="{Binding IsLockActive, Mode=OneWay}">
       <ui:CardExpander.Header>
         <controls:SettingRowHeaderControl Icon="LockClosed24"
-                                          Title="{DynamicResource GuardianLockTitle}"
-                                          Description="{Binding GuardianStatusSummary}" />
+                                          Title="{DynamicResource SelfControlLockTitle}"
+                                          Description="{Binding SelfControlLockStatusSummary}" />
       </ui:CardExpander.Header>
       <StackPanel>
-        <StackPanel Visibility="{Binding HasPin, Converter={StaticResource BoolToVisibility}}"
-                    Margin="0,0,0,10">
-          <ui:TextBlock Text="{DynamicResource CurrentPinLabel}"
-                        Margin="0,0,0,4" />
-          <ui:PasswordBox x:Name="CurrentPinBox"
-                          PlaceholderText="{DynamicResource PinPlaceholder}"
-                          Width="280"
-                          HorizontalAlignment="Left"
-                          FlowDirection="LeftToRight"
-                          PasswordChanged="OnCurrentPinChanged" />
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Error"
+                    Message="{DynamicResource SelfControlLockReplayTamperWarning}"
+                    Visibility="{Binding IsReplayTamperDetected, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,0,0,10" />
+
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Warning"
+                    Message="{DynamicResource ClockTamperWarning}"
+                    Visibility="{Binding IsClockTamperDetected, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,0,0,10" />
+
+        <!-- When Lock is Off -->
+        <StackPanel Orientation="Horizontal"
+                    Visibility="{Binding IsLockOff, Converter={StaticResource BoolToVisibility}}">
+          <ui:Button Command="{Binding ActivateSelfControlLockCommand}"
+                     Content="{DynamicResource BtnActivateSelfControlLock}"
+                     Icon="{ui:SymbolIcon LockClosed24}"
+                     Appearance="Primary" />
         </StackPanel>
 
-        <ui:TextBlock Text="{DynamicResource NewPinLabel}"
-                      Margin="0,0,0,4" />
-        <ui:PasswordBox x:Name="NewPinBox"
-                        PlaceholderText="{DynamicResource PinPlaceholder}"
-                        Width="280"
-                        HorizontalAlignment="Left"
-                        FlowDirection="LeftToRight"
-                        PasswordChanged="OnNewPinChanged" />
+        <!-- When KeyFile Mode is Active -->
+        <StackPanel Orientation="Horizontal"
+                    Visibility="{Binding IsKeyFileMode, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,0,0,10">
+          <ui:Button Command="{Binding DisableSelfControlLockCommand}"
+                     Content="{DynamicResource BtnDisableSelfControlLock}"
+                     Icon="{ui:SymbolIcon LockOpen24}"
+                     Appearance="Secondary"
+                     Margin="0,0,8,0" />
+          <ui:Button Command="{Binding RotateSelfControlKeyCommand}"
+                     Content="{DynamicResource BtnRotateSelfControlKey}"
+                     Icon="{ui:SymbolIcon Key24}"
+                     Appearance="Secondary" />
+        </StackPanel>
 
-        <ui:TextBlock Text="{DynamicResource CooldownDurationLabel}"
-                      Margin="0,12,0,4" />
-        <ComboBox ItemsSource="{Binding CooldownOptions}"
-                  SelectedValue="{Binding SelectedCooldownMinutes, Mode=TwoWay}"
-                  SelectedValuePath="Minutes"
-                  DisplayMemberPath="Label"
-                  Width="280"
-                  HorizontalAlignment="Left" />
+        <!-- 24h Emergency Reset Section (when Lock is Active) -->
+        <StackPanel Visibility="{Binding IsLockActive, Converter={StaticResource BoolToVisibility}}"
+                    Margin="0,4,0,0">
+          <ui:InfoBar IsOpen="True"
+                      IsClosable="False"
+                      Severity="Warning"
+                      Message="{Binding EmergencyResetCountdownText}"
+                      Visibility="{Binding HasPendingEmergencyReset, Converter={StaticResource BoolToVisibility}}"
+                      Margin="0,0,0,10" />
 
-        <ui:Button Command="{Binding SaveGuardianLockCommand}"
-                   Content="{DynamicResource BtnSaveGuardianLock}"
-                   Icon="{ui:SymbolIcon Save24}"
-                   Appearance="Primary"
-                   Margin="0,14,0,0" />
+          <WrapPanel Orientation="Horizontal">
+            <ui:Button Command="{Binding RequestEmergencyResetCommand}"
+                       Content="{DynamicResource BtnRequestEmergencyReset}"
+                       Appearance="Caution"
+                       Visibility="{Binding HasPendingEmergencyReset, Converter={StaticResource InverseBoolToVisibility}}"
+                       Margin="0,0,8,6" />
+            <ui:Button Command="{Binding CancelEmergencyResetCommand}"
+                       Content="{DynamicResource BtnCancelEmergencyReset}"
+                       Appearance="Primary"
+                       Visibility="{Binding HasPendingEmergencyReset, Converter={StaticResource BoolToVisibility}}"
+                       Margin="0,0,8,6" />
+            <ui:Button Command="{Binding CompleteEmergencyResetOffCommand}"
+                       Content="{DynamicResource BtnCompleteEmergencyResetDisable}"
+                       Appearance="Caution"
+                       Visibility="{Binding IsEmergencyResetReady, Converter={StaticResource BoolToVisibility}}"
+                       Margin="0,0,8,6" />
+            <ui:Button Command="{Binding CompleteEmergencyResetNewKeyCommand}"
+                       Content="{DynamicResource BtnCompleteEmergencyResetNewKey}"
+                       Appearance="Secondary"
+                       Visibility="{Binding IsEmergencyResetReady, Converter={StaticResource BoolToVisibility}}"
+                       Margin="0,0,0,6" />
+          </WrapPanel>
+        </StackPanel>
 
         <ui:InfoBar IsOpen="True"
                     IsClosable="False"
                     Severity="Informational"
-                    Message="{Binding GuardianActionMessage}"
-                    Visibility="{Binding GuardianActionMessage, Converter={StaticResource StringNotEmptyToVisibility}}"
+                    Message="{Binding SelfControlLockActionMessage}"
+                    Visibility="{Binding SelfControlLockActionMessage, Converter={StaticResource StringNotEmptyToVisibility}}"
                     Margin="0,12,0,0" />
       </StackPanel>
     </ui:CardExpander>
-
-    <ui:InfoBar IsOpen="True"
-                IsClosable="False"
-                Severity="Warning"
-                Message="{DynamicResource SettingsGuardianUnlockedHint}"
-                Visibility="{Binding IsGuardianLockUnprotected, Converter={StaticResource BoolToVisibility}}"
-                Margin="0,0,0,8" />
 
     <!-- Safe Pause -->
     <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
@@ -124,18 +153,6 @@
                                           Description="{DynamicResource SafePauseDesc}" />
       </ui:CardExpander.Header>
       <StackPanel>
-        <StackPanel Visibility="{Binding HasPin, Converter={StaticResource BoolToVisibility}}"
-                    Margin="0,0,0,10">
-          <ui:TextBlock Text="{DynamicResource GuardianPinForPauseLabel}"
-                        Margin="0,0,0,4" />
-          <ui:PasswordBox x:Name="PausePinBox"
-                          PlaceholderText="{DynamicResource PinPlaceholder}"
-                          Width="280"
-                          HorizontalAlignment="Left"
-                          FlowDirection="LeftToRight"
-                          PasswordChanged="OnPausePinChanged" />
-        </StackPanel>
-
         <ui:Button Command="{Binding SafePauseProtectionCommand}"
                    Content="{DynamicResource BtnSafePause}"
                    Icon="{ui:SymbolIcon Pause24}"
@@ -150,7 +167,7 @@
       </StackPanel>
     </ui:CardExpander>
 
-    <!-- Uninstall Protection (48-Hour Delay) -->
+    <!-- Uninstall Protection (24h with key / 48h without key) -->
     <ui:CardExpander Style="{StaticResource HisnCardExpanderStyle}"
                      IsExpanded="{Binding HasPendingUninstall, Mode=OneWay}">
       <ui:CardExpander.Header>
@@ -159,20 +176,6 @@
                                           Description="{Binding UninstallStatusMessage}" />
       </ui:CardExpander.Header>
       <StackPanel>
-        <StackPanel Visibility="{Binding CanRequestUninstall, Converter={StaticResource BoolToVisibility}}">
-          <StackPanel Visibility="{Binding HasPin, Converter={StaticResource BoolToVisibility}}"
-                      Margin="0,0,0,10">
-            <ui:TextBlock Text="{DynamicResource GuardianPinForPauseLabel}"
-                          Margin="0,0,0,4" />
-            <ui:PasswordBox x:Name="UninstallPinBox"
-                            PlaceholderText="{DynamicResource PinPlaceholder}"
-                            Width="280"
-                            HorizontalAlignment="Left"
-                            FlowDirection="LeftToRight"
-                            PasswordChanged="OnUninstallPinChanged" />
-          </StackPanel>
-        </StackPanel>
-
         <ui:InfoBar IsOpen="True"
                     IsClosable="False"
                     Severity="Error"
@@ -180,17 +183,24 @@
                     Visibility="{Binding UninstallActionError, Converter={StaticResource StringNotEmptyToVisibility}}"
                     Margin="0,0,0,10" />
 
-        <StackPanel Orientation="Horizontal">
+        <WrapPanel Orientation="Horizontal">
+          <ui:Button Command="{Binding RequestUninstallWithKeyCommand}"
+                     Content="{DynamicResource BtnRequestUninstallWithKey24h}"
+                     Icon="{ui:SymbolIcon Key24}"
+                     Appearance="Primary"
+                     Visibility="{Binding CanRequestUninstallWithKey, Converter={StaticResource BoolToVisibility}}"
+                     Margin="0,0,8,6" />
           <ui:Button Command="{Binding RequestUninstallCommand}"
-                     Content="{DynamicResource BtnRequestUninstall}"
+                     Content="{DynamicResource BtnRequestUninstallNoKey48h}"
                      Appearance="Caution"
                      Visibility="{Binding CanRequestUninstall, Converter={StaticResource BoolToVisibility}}"
-                     Margin="0,0,8,0" />
+                     Margin="0,0,8,6" />
           <ui:Button Command="{Binding CancelUninstallCommand}"
                      Content="{DynamicResource BtnCancelUninstall}"
                      Appearance="Secondary"
-                     Visibility="{Binding HasPendingUninstall, Converter={StaticResource BoolToVisibility}}" />
-        </StackPanel>
+                     Visibility="{Binding HasPendingUninstall, Converter={StaticResource BoolToVisibility}}"
+                     Margin="0,0,0,6" />
+        </WrapPanel>
       </StackPanel>
     </ui:CardExpander>
 

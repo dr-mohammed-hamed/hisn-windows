@@ -36,6 +36,7 @@ public sealed class NamedPipeServerHost : BackgroundService
     private readonly WatchdogPeerMonitorService? _watchdogPeerMonitor;
     private readonly SelfUpdateOrchestrator? _updateOrchestrator;
     private readonly ISafeAppIconExtractorGateway? _appIconExtractor;
+    private readonly ProtectionSelfHealService? _selfHealService;
     private readonly ILogger<NamedPipeServerHost> _logger;
     private readonly string _pipeName;
     private readonly SemaphoreSlim _clientConcurrencyGate = new(32, 32);
@@ -56,9 +57,11 @@ public sealed class NamedPipeServerHost : BackgroundService
         IWindowsTeardownManager? teardownManager = null,
         WatchdogPeerMonitorService? watchdogPeerMonitor = null,
         SelfUpdateOrchestrator? updateOrchestrator = null,
-        ISafeAppIconExtractorGateway? appIconExtractor = null)
+        ISafeAppIconExtractorGateway? appIconExtractor = null,
+        ProtectionSelfHealService? selfHealService = null)
         : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway, teardownManager, watchdogPeerMonitor, updateOrchestrator, appIconExtractor)
     {
+        _selfHealService = selfHealService;
     }
 
     public NamedPipeServerHost(
@@ -301,6 +304,14 @@ public sealed class NamedPipeServerHost : BackgroundService
                 var statuses = await _protectionEngine.GetShieldStatusesAsync(cancellationToken).ConfigureAwait(false);
                 var policy = _protectionEngine.CurrentPolicy;
                 var isProtected = HisnServiceMetadata.IsOverallProtected(policy, statuses);
+                var lockMode = SelfControlLockMode.Off;
+                var hasPendingEmergencyReset = false;
+                if (_guardianLockService is not null)
+                {
+                    var lockState = await _guardianLockService.GetSelfControlStateSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                    lockMode = lockState.Mode;
+                    hasPendingEmergencyReset = lockState.EmergencyReset is not null;
+                }
 
                 var snapshot = new ProtectionSnapshotDto(
                     IsOverallProtected: isProtected,
@@ -312,7 +323,9 @@ public sealed class NamedPipeServerHost : BackgroundService
                     ServiceVersion: HisnServiceMetadata.ServiceVersion,
                     TotalDnsQueries: _localDnsProxy?.TotalQueriesCount ?? 0,
                     BlockedDnsQueries: _localDnsProxy?.BlockedQueriesCount ?? 0,
-                    IsLocalDnsActive: _localDnsProxy?.IsRunning ?? false);
+                    IsLocalDnsActive: _localDnsProxy?.IsRunning ?? false,
+                    SelfControlLockMode: lockMode,
+                    HasPendingEmergencyReset: hasPendingEmergencyReset);
 
                 return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, snapshot), JsonOptions);
             }
@@ -330,7 +343,7 @@ public sealed class NamedPipeServerHost : BackgroundService
                 var results = await _protectionEngine.ApplyPolicyAsync(req.Policy, req.TransitionToken, cancellationToken).ConfigureAwait(false);
                 if (results.All(r => r.Success))
                 {
-                    await _policyRepository.SavePolicyAsync(_protectionEngine.CurrentPolicy, cancellationToken).ConfigureAwait(false);
+                    await _policyRepository.SavePolicyAsync(_protectionEngine.CurrentPolicy, CancellationToken.None).ConfigureAwait(false);
                 }
 
                 return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, results), JsonOptions);
@@ -349,12 +362,12 @@ public sealed class NamedPipeServerHost : BackgroundService
                 var results = await _protectionEngine.RollbackAllAsync(req.TransitionToken, cancellationToken).ConfigureAwait(false);
                 if (results.All(r => r.Success))
                 {
-                    await _policyRepository.SavePolicyAsync(_protectionEngine.CurrentPolicy, cancellationToken).ConfigureAwait(false);
+                    await _policyRepository.SavePolicyAsync(_protectionEngine.CurrentPolicy, CancellationToken.None).ConfigureAwait(false);
                     await _recorder.RecordEventAsync(
                         DiagnosticSeverity.Warning,
                         "NamedPipeServerHost",
                         $"Emergency rollback executed. Reason: {req.AdminReason}",
-                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                        cancellationToken: CancellationToken.None).ConfigureAwait(false);
                 }
 
                 return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, results), JsonOptions);
@@ -396,6 +409,100 @@ public sealed class NamedPipeServerHost : BackgroundService
                     req.CurrentPin,
                     req.TransitionToken,
                     cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandEnableSelfControlLock:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<SetGuardianLockResultDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<EnableSelfControlLockRequest>(JsonOptions);
+                if (req is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<SetGuardianLockResultDto>(envelope.CorrelationId, "Invalid EnableSelfControlLockRequest payload."),
+                        JsonOptions);
+                }
+
+                var result = await _guardianLockService.EnableSelfControlLockAsync(req.Mode, req.KeyFileContent, cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandDisableOrRotateSelfControlLock:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<SetGuardianLockResultDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<DisableOrRotateSelfControlLockRequest>(JsonOptions);
+                if (req is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<SetGuardianLockResultDto>(envelope.CorrelationId, "Invalid DisableOrRotateSelfControlLockRequest payload."),
+                        JsonOptions);
+                }
+
+                var result = await _guardianLockService.DisableOrRotateSelfControlLockAsync(
+                    req.CurrentKeyFileContent,
+                    req.NextMode,
+                    req.NextKeyFileContent,
+                    cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandRequestEmergencyReset:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<SetGuardianLockResultDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<RequestEmergencyResetRequest>(JsonOptions);
+                var result = await _guardianLockService.RequestEmergencyResetAsync(req?.Reason ?? "User requested emergency reset", cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandCancelEmergencyReset:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<SetGuardianLockResultDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var result = await _guardianLockService.CancelEmergencyResetAsync(cancellationToken).ConfigureAwait(false);
+                return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
+            }
+
+            case IpcConstants.CommandCompleteEmergencyReset:
+            {
+                if (_guardianLockService is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<SetGuardianLockResultDto>(envelope.CorrelationId, "Guardian lock service is not configured."),
+                        JsonOptions);
+                }
+
+                var req = envelope.Payload.Deserialize<CompleteEmergencyResetRequest>(JsonOptions);
+                if (req is null)
+                {
+                    return JsonSerializer.Serialize(
+                        IpcResponse.Fail<SetGuardianLockResultDto>(envelope.CorrelationId, "Invalid CompleteEmergencyResetRequest payload."),
+                        JsonOptions);
+                }
+
+                var result = await _guardianLockService.CompleteEmergencyResetAsync(req.NextMode, req.NewKeyFileContent, cancellationToken).ConfigureAwait(false);
                 return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, result), JsonOptions);
             }
 
@@ -492,6 +599,7 @@ public sealed class NamedPipeServerHost : BackgroundService
                 }
 
                 _watchdogPeerMonitor?.SuspendRecoveryForAuthorizedUninstall();
+                _selfHealService?.SuspendAclSelfHealForAuthorizedUninstall();
                 var aclResults = await _teardownManager.ExecuteAclTeardownAsync(cancellationToken).ConfigureAwait(false);
                 var failed = aclResults.Where(r => !r.Success).ToList();
                 if (failed.Count > 0)

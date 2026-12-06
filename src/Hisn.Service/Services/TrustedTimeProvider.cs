@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -25,9 +26,18 @@ public sealed class TrustedTimeProvider : ITrustedTimeProvider, IDisposable
             [])
     ];
 
+    private static readonly string[] SntpHosts =
+    [
+        "time.cloudflare.com",
+        "time.windows.com",
+        "pool.ntp.org"
+    ];
+
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan MaxAllowedClockSkew = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromMilliseconds(2500);
+    private static readonly TimeSpan SntpTimeout = TimeSpan.FromMilliseconds(2000);
+    private const ulong NtpEpochOffsetSeconds = 2_208_988_800UL;
 
     private sealed record TimeAnchor(DateTimeOffset NetworkUtc, long TickCount64);
 
@@ -39,6 +49,8 @@ public sealed class TrustedTimeProvider : ITrustedTimeProvider, IDisposable
     private TimeAnchor? _anchor;
 
     public bool HasVerifiedNetworkTime => Volatile.Read(ref _anchor) is not null;
+
+    public DateTimeOffset? LastVerifiedNetworkUtc => Volatile.Read(ref _anchor)?.NetworkUtc;
 
     public TrustedTimeProvider(ILogger<TrustedTimeProvider>? logger = null, HttpClient? httpClient = null)
     {
@@ -113,6 +125,13 @@ public sealed class TrustedTimeProvider : ITrustedTimeProvider, IDisposable
                 }
             }
 
+            var sntpUtc = await TryQuerySntpAsync(cancellationToken).ConfigureAwait(false);
+            if (sntpUtc is { } verifiedSntpUtc)
+            {
+                Volatile.Write(ref _anchor, new TimeAnchor(verifiedSntpUtc, Environment.TickCount64));
+                return verifiedSntpUtc;
+            }
+
             if (Volatile.Read(ref _anchor) is { } priorAnchor)
             {
                 var elapsedMs = Math.Max(0L, Environment.TickCount64 - priorAnchor.TickCount64);
@@ -157,6 +176,85 @@ public sealed class TrustedTimeProvider : ITrustedTimeProvider, IDisposable
 
         timeUtc = default;
         return false;
+    }
+
+    private async Task<DateTimeOffset?> TryQuerySntpAsync(CancellationToken cancellationToken)
+    {
+        foreach (var host in SntpHosts)
+        {
+            try
+            {
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeoutCts.CancelAfter(SntpTimeout);
+
+                using var udp = new UdpClient();
+                udp.Connect(host, 123);
+
+                var request = new byte[48];
+                request[0] = 0x1B; // LI = 0, VN = 3, Mode = 3 (Client)
+
+                await udp.SendAsync(request, timeoutCts.Token).ConfigureAwait(false);
+                var result = await udp.ReceiveAsync(timeoutCts.Token).ConfigureAwait(false);
+
+                if (TryParseNtpResponse(result.Buffer, out var networkUtc))
+                {
+                    return networkUtc;
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogDebug(ex, "SNTP time probe failed for {Host}.", host);
+            }
+        }
+
+        return null;
+    }
+
+    internal static bool TryParseNtpResponse(ReadOnlySpan<byte> packet, out DateTimeOffset utc)
+    {
+        utc = default;
+        if (packet.Length < 48)
+        {
+            return false;
+        }
+
+        var stratum = packet[1];
+        if (stratum == 0)
+        {
+            // Kiss-o'-Death or unspecified stratum
+            return false;
+        }
+
+        var intPart = BinaryPrimitives.ReadUInt32BigEndian(packet.Slice(40, 4));
+        var fracPart = BinaryPrimitives.ReadUInt32BigEndian(packet.Slice(44, 4));
+
+        if (intPart < NtpEpochOffsetSeconds)
+        {
+            return false;
+        }
+
+        var unixSeconds = intPart - NtpEpochOffsetSeconds;
+        var milliseconds = (ulong)((fracPart * 1000.0) / 0x1_0000_0000L);
+
+        try
+        {
+            var candidate = DateTimeOffset.FromUnixTimeSeconds((long)unixSeconds).AddMilliseconds(milliseconds);
+            if (candidate.Year is < 2025 or > 2100)
+            {
+                return false;
+            }
+
+            utc = candidate;
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
     }
 
     private static async ValueTask<Stream> ConnectWithDirectIpFallbackAsync(

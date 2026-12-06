@@ -13,7 +13,9 @@ public sealed record ProtectionSnapshotDto(
     string ServiceVersion,
     long TotalDnsQueries = 0,
     long BlockedDnsQueries = 0,
-    bool IsLocalDnsActive = false)
+    bool IsLocalDnsActive = false,
+    SelfControlLockMode SelfControlLockMode = SelfControlLockMode.Off,
+    bool HasPendingEmergencyReset = false)
 {
     private readonly IReadOnlyList<ShieldStatus> _shieldStatuses = NormalizeStatuses(ShieldStatuses);
 
@@ -34,7 +36,9 @@ public sealed record ProtectionSnapshotDto(
         && string.Equals(ServiceVersion, other.ServiceVersion, StringComparison.Ordinal)
         && TotalDnsQueries == other.TotalDnsQueries
         && BlockedDnsQueries == other.BlockedDnsQueries
-        && IsLocalDnsActive == other.IsLocalDnsActive;
+        && IsLocalDnsActive == other.IsLocalDnsActive
+        && SelfControlLockMode == other.SelfControlLockMode
+        && HasPendingEmergencyReset == other.HasPendingEmergencyReset;
 
     public override int GetHashCode()
     {
@@ -53,6 +57,8 @@ public sealed record ProtectionSnapshotDto(
         hash.Add(TotalDnsQueries);
         hash.Add(BlockedDnsQueries);
         hash.Add(IsLocalDnsActive);
+        hash.Add(SelfControlLockMode);
+        hash.Add(HasPendingEmergencyReset);
         return hash.ToHashCode();
     }
 
@@ -77,4 +83,5 @@ public sealed record UninstallStatusDto(
     bool IsReadyToUninstall,
     bool ClockTamperDetected,
     string? ErrorCode = null,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    int RequiredDelayHours = 48);

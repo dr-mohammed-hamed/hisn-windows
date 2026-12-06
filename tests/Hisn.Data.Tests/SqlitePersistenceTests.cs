@@ -57,7 +57,7 @@ public sealed class SqlitePersistenceTests : IDisposable
         await migrator.MigrateAsync();
 
         var migratedVersion = await migrator.GetCurrentVersionAsync();
-        Assert.Equal(5, migrator.TargetVersion);
+        Assert.Equal(6, migrator.TargetVersion);
         Assert.Equal(migrator.TargetVersion, migratedVersion);
 
         // Verify WAL mode is active
@@ -158,5 +158,61 @@ public sealed class SqlitePersistenceTests : IDisposable
 
         await repo.UpdateUninstallRequestStatusAsync("uninstall-1", "Cancelled");
         Assert.Null(await repo.GetActiveUninstallRequestAsync());
+    }
+
+    [Fact]
+    public async Task GuardianAuthRepository_PersistsSelfControlLockModeEpochWatermarkAndEmergencyReset()
+    {
+        var migrator = new SqliteSchemaMigrator(_connectionFactory);
+        await migrator.MigrateAsync();
+
+        var repo = new SqliteGuardianAuthRepository(_connectionFactory);
+        var now = new DateTimeOffset(2026, 12, 6, 14, 0, 0, TimeSpan.Zero);
+
+        var settings = new GuardianLockSettings(
+            HasPin: true,
+            PinHashBase64: "hash-b64",
+            PinSaltBase64: "salt-b64",
+            CooldownMinutes: 0,
+            UpdatedAtUtc: now,
+            FailedPinAttempts: 2,
+            PinLockoutUntilUtc: now.AddMinutes(5),
+            PinLockoutUntilUptimeMs: 12345,
+            LockMode: 1,
+            KeyId: "abcdef0123456789",
+            StateEpoch: 3,
+            HmacSignatureBase64: "sig-b64",
+            LastTrustedUtcWatermark: now.AddMinutes(-1));
+
+        await repo.SaveLockSettingsAsync(settings);
+
+        var loaded = await repo.GetLockSettingsAsync();
+        Assert.Equal(1, loaded.LockMode);
+        Assert.Equal("abcdef0123456789", loaded.KeyId);
+        Assert.Equal(3, loaded.StateEpoch);
+        Assert.Equal("sig-b64", loaded.HmacSignatureBase64);
+        Assert.Equal(now.AddMinutes(-1), loaded.LastTrustedUtcWatermark);
+        Assert.Equal(2, loaded.FailedPinAttempts);
+
+        var resetReq = new PendingUnlockRequest(
+            Id: "emg-1",
+            RequestedAtUtc: now,
+            UnlockAtUtc: now.AddHours(24),
+            RequestedUptimeMs: 5000,
+            RequiredWaitMs: 86_400_000,
+            Reason: "Lost key",
+            Status: "Pending",
+            RequestedWithNetworkTime: true,
+            RebootObserved: false);
+
+        await repo.SaveEmergencyResetRequestAsync(resetReq);
+        var activeReset = await repo.GetActiveEmergencyResetRequestAsync();
+        Assert.NotNull(activeReset);
+        Assert.Equal("emg-1", activeReset.Id);
+        Assert.Equal(86_400_000, activeReset.RequiredWaitMs);
+        Assert.True(activeReset.RequestedWithNetworkTime);
+
+        await repo.UpdateEmergencyResetRequestStatusAsync("emg-1", "Cancelled");
+        Assert.Null(await repo.GetActiveEmergencyResetRequestAsync());
     }
 }

@@ -1,41 +1,541 @@
 using System.Security.Cryptography;
-using System.Text;
 using Hisn.Core.Contracts;
 using Hisn.Core.Models;
+using Hisn.Core.Security;
 using Hisn.Data.Repositories;
 using Hisn.Ipc.Dtos;
+using Hisn.Platform.Windows.Gateways;
 
 namespace Hisn.Service.Services;
 
 public sealed class GuardianLockService : IDisposable
 {
+    public const int MandatoryEmergencyResetDelayHours = 24;
+    public const long MandatoryEmergencyResetDelayMs = MandatoryEmergencyResetDelayHours * 60L * 60L * 1000L; // 86_400_000 ms
+    public const int KeyAuthorizedUninstallDelayHours = 24;
+    public const long KeyAuthorizedUninstallDelayMs = KeyAuthorizedUninstallDelayHours * 60L * 60L * 1000L; // 86_400_000 ms
     public const int MandatoryUninstallDelayHours = 48;
     public const long MandatoryUninstallDelayMs = MandatoryUninstallDelayHours * 60L * 60L * 1000L; // 172_800_000 ms
 
     private const int SaltSizeBytes = 16;
     private const int HashSizeBytes = 32;
     private const int Pbkdf2Iterations = 100_000;
-    private const int MaxCooldownMinutes = 10080; // 7 days
-    private const int MaxFailedPinAttemptsBeforeLockout = 5;
-    private static readonly TimeSpan BasePinLockoutDuration = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan MaxPinLockoutDuration = TimeSpan.FromMinutes(15);
+    private const int MaxFailedAttemptsBeforeLockout = 5;
+    private static readonly TimeSpan BaseLockoutDuration = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan MaxLockoutDuration = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan OfflineWatermarkSkewTolerance = TimeSpan.FromMinutes(10);
 
     private readonly IGuardianAuthRepository _authRepository;
     private readonly IProtectionTransitionGuard _transitionGuard;
     private readonly ITrustedTimeProvider _trustedTimeProvider;
     private readonly IBlackBoxRecorder _recorder;
+    private readonly ISafeLockStateAnchorGateway? _anchorGateway;
     private readonly SemaphoreSlim _stateLock = new(1, 1);
+
+    private volatile bool _replayTamperDetected;
+
+    public bool ReplayTamperDetected => _replayTamperDetected;
 
     public GuardianLockService(
         IGuardianAuthRepository authRepository,
         IProtectionTransitionGuard transitionGuard,
         ITrustedTimeProvider trustedTimeProvider,
-        IBlackBoxRecorder recorder)
+        IBlackBoxRecorder recorder,
+        ISafeLockStateAnchorGateway? anchorGateway = null)
     {
         _authRepository = authRepository ?? throw new ArgumentNullException(nameof(authRepository));
         _transitionGuard = transitionGuard ?? throw new ArgumentNullException(nameof(transitionGuard));
         _trustedTimeProvider = trustedTimeProvider ?? throw new ArgumentNullException(nameof(trustedTimeProvider));
         _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+        _anchorGateway = anchorGateway;
+    }
+
+    public async Task ReconcileStateWithAnchorAsync(CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_anchorGateway is null)
+            {
+                return;
+            }
+
+            var db = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
+            var anchor = await _anchorGateway.ReadAnchorAsync(ct).ConfigureAwait(false);
+
+            var dbMode = NormalizeLockMode(db);
+            var hmacValid = db.StateEpoch == 0 ||
+                            _transitionGuard.VerifyDataHmacBase64(
+                                BuildSettingsHmacPayload(dbMode, db.KeyId, db.PinHashBase64, db.PinSaltBase64, db.StateEpoch),
+                                db.HmacSignatureBase64);
+
+            if (anchor is not null)
+            {
+                var isRollback = anchor.StateEpoch > db.StateEpoch ||
+                                 (anchor.LockMode != SelfControlLockMode.Off && dbMode == SelfControlLockMode.Off) ||
+                                 !hmacValid;
+
+                if (isRollback)
+                {
+                    _replayTamperDetected = true;
+                    await _recorder.RecordTamperAttemptAsync(
+                        "GuardianLockService",
+                        "Replay or database rollback detected; restored stricter lock state from protected anchor.",
+                        cancellationToken: ct).ConfigureAwait(false);
+
+                    var restoredEpoch = Math.Max(anchor.StateEpoch, db.StateEpoch) + 1;
+                    var restoredHmac = _transitionGuard.ComputeDataHmacBase64(
+                        BuildSettingsHmacPayload(anchor.LockMode, anchor.KeyId, anchor.KeyHashBase64, anchor.KeySaltBase64, restoredEpoch));
+
+                    var restored = db with
+                    {
+                        HasPin = anchor.LockMode == SelfControlLockMode.KeyFile,
+                        PinHashBase64 = anchor.KeyHashBase64,
+                        PinSaltBase64 = anchor.KeySaltBase64,
+                        CooldownMinutes = 0,
+                        UpdatedAtUtc = DateTimeOffset.UtcNow,
+                        LockMode = (int)anchor.LockMode,
+                        KeyId = anchor.KeyId,
+                        StateEpoch = restoredEpoch,
+                        HmacSignatureBase64 = restoredHmac,
+                        LastTrustedUtcWatermark = MaxDateTimeOffset(db.LastTrustedUtcWatermark, anchor.LastTrustedUtcWatermark)
+                    };
+
+                    await _authRepository.SaveLockSettingsAsync(restored, ct).ConfigureAwait(false);
+
+                    if (anchor.HasPendingEmergencyReset && anchor.EmergencyResetUnlockAtUtc is { } unlockAtUtc)
+                    {
+                        var existingReset = await _authRepository.GetActiveEmergencyResetRequestAsync(ct).ConfigureAwait(false);
+                        if (existingReset is null)
+                        {
+                            var recreated = new PendingUnlockRequest(
+                                Id: Guid.NewGuid().ToString("N"),
+                                RequestedAtUtc: unlockAtUtc.AddHours(-MandatoryEmergencyResetDelayHours),
+                                UnlockAtUtc: unlockAtUtc,
+                                RequestedUptimeMs: Environment.TickCount64,
+                                RequiredWaitMs: MandatoryEmergencyResetDelayMs,
+                                Reason: "Restored from protected lock state anchor",
+                                Status: "Pending",
+                                RequestedWithNetworkTime: true);
+                            await _authRepository.SaveEmergencyResetRequestAsync(recreated, ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    await SyncAnchorAsync(restored, ct).ConfigureAwait(false);
+                }
+            }
+            else if (db.StateEpoch > 0 || dbMode != SelfControlLockMode.Off)
+            {
+                if (dbMode != SelfControlLockMode.Off)
+                {
+                    _replayTamperDetected = true;
+                    await _recorder.RecordTamperAttemptAsync(
+                        "GuardianLockService",
+                        "Protected lock state anchor was missing; restored anchor from database.",
+                        cancellationToken: ct).ConfigureAwait(false);
+                }
+
+                await SyncAnchorAsync(db, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    public async Task<SetGuardianLockResultDto> EnableSelfControlLockAsync(
+        SelfControlLockMode mode,
+        string? keyFileContent,
+        CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (mode == SelfControlLockMode.Off)
+            {
+                return new SetGuardianLockResultDto(false, "InvalidLockMode", "Specify KeyFile or KeylessEmergencyOnly to enable lock.");
+            }
+
+            var existing = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
+            var currentMode = NormalizeLockMode(existing);
+            if (currentMode != SelfControlLockMode.Off)
+            {
+                return new SetGuardianLockResultDto(
+                    false,
+                    "LockAlreadyActive",
+                    "Self-Control Lock is already active. Use DisableOrRotateSelfControlLockAsync to change it.");
+            }
+
+            var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
+            var watermark = ComputeUpdatedWatermark(existing.LastTrustedUtcWatermark, nowUtc);
+            var nextEpoch = existing.StateEpoch + 1;
+
+            string? keyId = null;
+            string? keyHashB64 = null;
+            string? keySaltB64 = null;
+
+            if (mode == SelfControlLockMode.KeyFile)
+            {
+                if (!SelfControlKeyFormat.TryParse(keyFileContent, out var parsed, out var errorCode) || parsed is null)
+                {
+                    return new SetGuardianLockResultDto(false, errorCode ?? "KeyFileInvalidFormat", "A valid .hisnkey file is required.");
+                }
+
+                try
+                {
+                    var salt = RandomNumberGenerator.GetBytes(SaltSizeBytes);
+                    var hash = DeriveSecretHash(parsed.SecretBytes, salt);
+                    keyId = parsed.KeyId;
+                    keySaltB64 = Convert.ToBase64String(salt);
+                    keyHashB64 = Convert.ToBase64String(hash);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(parsed.SecretBytes);
+                }
+            }
+
+            var hmac = _transitionGuard.ComputeDataHmacBase64(
+                BuildSettingsHmacPayload(mode, keyId, keyHashB64, keySaltB64, nextEpoch));
+
+            var updated = new GuardianLockSettings(
+                HasPin: mode == SelfControlLockMode.KeyFile,
+                PinHashBase64: keyHashB64,
+                PinSaltBase64: keySaltB64,
+                CooldownMinutes: 0,
+                UpdatedAtUtc: nowUtc,
+                FailedPinAttempts: 0,
+                PinLockoutUntilUtc: null,
+                PinLockoutUntilUptimeMs: 0,
+                LockMode: (int)mode,
+                KeyId: keyId,
+                StateEpoch: nextEpoch,
+                HmacSignatureBase64: hmac,
+                LastTrustedUtcWatermark: watermark);
+
+            await _authRepository.SaveLockSettingsAsync(updated, ct).ConfigureAwait(false);
+            await SyncAnchorAsync(updated, ct).ConfigureAwait(false);
+
+            await _recorder.RecordEventAsync(
+                DiagnosticSeverity.Info,
+                "GuardianLockService",
+                $"Self-Control Lock enabled in {mode} mode.",
+                cancellationToken: ct).ConfigureAwait(false);
+
+            return new SetGuardianLockResultDto(true, "Saved", null);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    public async Task<SetGuardianLockResultDto> DisableOrRotateSelfControlLockAsync(
+        string? currentKeyFileContent,
+        SelfControlLockMode nextMode,
+        string? nextKeyFileContent,
+        CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var existing = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
+            var currentMode = NormalizeLockMode(existing);
+            var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
+            var nowUptimeMs = Environment.TickCount64;
+
+            if (currentMode == SelfControlLockMode.KeylessEmergencyOnly)
+            {
+                await _recorder.RecordTamperAttemptAsync(
+                    "GuardianLockService",
+                    "Rejected direct disable/rotate attempt while KeylessEmergencyOnly mode is active.",
+                    cancellationToken: ct).ConfigureAwait(false);
+                return new SetGuardianLockResultDto(
+                    false,
+                    "EmergencyResetRequired",
+                    "Keyless mode is active. Complete the 24-hour Emergency Reset to disable or change the lock.");
+            }
+
+            if (currentMode == SelfControlLockMode.KeyFile)
+            {
+                var lockoutSeconds = GetRemainingLockoutSeconds(existing, nowUtc, nowUptimeMs);
+                if (lockoutSeconds > 0)
+                {
+                    return new SetGuardianLockResultDto(
+                        false,
+                        "KeyLockedOut",
+                        $"Too many failed key file attempts. Try again in {lockoutSeconds}s.");
+                }
+
+                if (!VerifyKeyFileContent(currentKeyFileContent, existing))
+                {
+                    await RecordFailedAttemptAsync(existing, nowUtc, nowUptimeMs, ct).ConfigureAwait(false);
+                    await _recorder.RecordTamperAttemptAsync(
+                        "GuardianLockService",
+                        "Rejected unauthorized attempt to disable or rotate Self-Control Lock with invalid .hisnkey.",
+                        cancellationToken: ct).ConfigureAwait(false);
+                    return new SetGuardianLockResultDto(false, "InvalidKeyFile", "The selected .hisnkey file does not match the active lock.");
+                }
+            }
+
+            string? nextKeyId = null;
+            string? nextHashB64 = null;
+            string? nextSaltB64 = null;
+
+            if (nextMode == SelfControlLockMode.KeyFile)
+            {
+                if (!SelfControlKeyFormat.TryParse(nextKeyFileContent, out var parsedNext, out var nextErr) || parsedNext is null)
+                {
+                    return new SetGuardianLockResultDto(false, nextErr ?? "KeyFileInvalidFormat", "A valid new .hisnkey file is required.");
+                }
+
+                try
+                {
+                    var salt = RandomNumberGenerator.GetBytes(SaltSizeBytes);
+                    var hash = DeriveSecretHash(parsedNext.SecretBytes, salt);
+                    nextKeyId = parsedNext.KeyId;
+                    nextSaltB64 = Convert.ToBase64String(salt);
+                    nextHashB64 = Convert.ToBase64String(hash);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(parsedNext.SecretBytes);
+                }
+            }
+
+            var pendingReset = await _authRepository.GetActiveEmergencyResetRequestAsync(ct).ConfigureAwait(false);
+
+            var nextEpoch = existing.StateEpoch + 1;
+            var watermark = ComputeUpdatedWatermark(existing.LastTrustedUtcWatermark, nowUtc);
+            var hmac = _transitionGuard.ComputeDataHmacBase64(
+                BuildSettingsHmacPayload(nextMode, nextKeyId, nextHashB64, nextSaltB64, nextEpoch));
+
+            var updated = new GuardianLockSettings(
+                HasPin: nextMode == SelfControlLockMode.KeyFile,
+                PinHashBase64: nextHashB64,
+                PinSaltBase64: nextSaltB64,
+                CooldownMinutes: 0,
+                UpdatedAtUtc: nowUtc,
+                FailedPinAttempts: 0,
+                PinLockoutUntilUtc: null,
+                PinLockoutUntilUptimeMs: 0,
+                LockMode: (int)nextMode,
+                KeyId: nextKeyId,
+                StateEpoch: nextEpoch,
+                HmacSignatureBase64: hmac,
+                LastTrustedUtcWatermark: watermark);
+
+            await _authRepository.SaveLockSettingsAsync(updated, ct).ConfigureAwait(false);
+            await SyncAnchorAsync(updated, ct, explicitResetOverride: null, clearReset: pendingReset is not null).ConfigureAwait(false);
+
+            if (pendingReset is not null)
+            {
+                await _authRepository.UpdateEmergencyResetRequestStatusAsync(pendingReset.Id, "Cancelled", CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await _recorder.RecordEventAsync(
+                DiagnosticSeverity.Info,
+                "GuardianLockService",
+                $"Self-Control Lock transitioned from {currentMode} to {nextMode}.",
+                cancellationToken: ct).ConfigureAwait(false);
+
+            return new SetGuardianLockResultDto(true, "Saved", null);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    public async Task<SetGuardianLockResultDto> RequestEmergencyResetAsync(string reason, CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
+            var mode = NormalizeLockMode(settings);
+            if (mode == SelfControlLockMode.Off)
+            {
+                return new SetGuardianLockResultDto(false, "LockNotActive", "Self-Control Lock is already Off.");
+            }
+
+            var existing = await _authRepository.GetActiveEmergencyResetRequestAsync(ct).ConfigureAwait(false);
+            if (existing is not null)
+            {
+                return new SetGuardianLockResultDto(true, "EmergencyResetPending", null);
+            }
+
+            var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
+            var updatedSettings = await AdvanceWatermarkIfNeededAsync(settings, nowUtc, ct).ConfigureAwait(false);
+
+            var safeReason = string.IsNullOrWhiteSpace(reason) ? "User requested 24-hour emergency reset" : reason.Trim();
+            var request = new PendingUnlockRequest(
+                Id: Guid.NewGuid().ToString("N"),
+                RequestedAtUtc: nowUtc,
+                UnlockAtUtc: nowUtc.AddMilliseconds(MandatoryEmergencyResetDelayMs),
+                RequestedUptimeMs: Environment.TickCount64,
+                RequiredWaitMs: MandatoryEmergencyResetDelayMs,
+                Reason: safeReason,
+                Status: "Pending",
+                RequestedWithNetworkTime: _trustedTimeProvider.HasVerifiedNetworkTime);
+
+            await _authRepository.SaveEmergencyResetRequestAsync(request, ct).ConfigureAwait(false);
+            await SyncAnchorAsync(updatedSettings, ct, request).ConfigureAwait(false);
+
+            await _recorder.RecordEventAsync(
+                DiagnosticSeverity.Warning,
+                "GuardianLockService",
+                "24-hour Emergency Reset timer started.",
+                cancellationToken: ct).ConfigureAwait(false);
+
+            return new SetGuardianLockResultDto(true, "EmergencyResetStarted", null);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    public async Task<SetGuardianLockResultDto> CancelEmergencyResetAsync(CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var pending = await _authRepository.GetActiveEmergencyResetRequestAsync(ct).ConfigureAwait(false);
+            if (pending is not null)
+            {
+                await _authRepository.UpdateEmergencyResetRequestStatusAsync(pending.Id, "Cancelled", ct).ConfigureAwait(false);
+                var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
+                await SyncAnchorAsync(settings, ct, explicitResetOverride: null, clearReset: true).ConfigureAwait(false);
+
+                await _recorder.RecordEventAsync(
+                    DiagnosticSeverity.Info,
+                    "GuardianLockService",
+                    "Pending 24-hour Emergency Reset was cancelled.",
+                    cancellationToken: ct).ConfigureAwait(false);
+            }
+
+            return new SetGuardianLockResultDto(true, "Cancelled", null);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    public async Task<SetGuardianLockResultDto> CompleteEmergencyResetAsync(
+        SelfControlLockMode nextMode,
+        string? newKeyFileContent,
+        CancellationToken ct = default)
+    {
+        await _stateLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var pending = await _authRepository.GetActiveEmergencyResetRequestAsync(ct).ConfigureAwait(false);
+            if (pending is null)
+            {
+                return new SetGuardianLockResultDto(false, "EmergencyResetNotRequested", "No active emergency reset request exists.");
+            }
+
+            var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
+            var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
+            var clockOk = await EvaluateClockIntegrityAsync(settings, nowUtc, ct).ConfigureAwait(false);
+            var hasNetworkTime = _trustedTimeProvider.HasVerifiedNetworkTime;
+            var nowUptimeMs = Environment.TickCount64;
+            pending = await MarkRebootObservedIfNeededAsync(pending, nowUptimeMs, _authRepository.SaveEmergencyResetRequestAsync, ct).ConfigureAwait(false);
+            var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, nowUptimeMs, hasNetworkTime);
+
+            if (!hasNetworkTime)
+            {
+                return new SetGuardianLockResultDto(
+                    false,
+                    "NetworkTimeRequired",
+                    "Internet connection is required to verify trusted network time before completing emergency reset.");
+            }
+
+            if (!clockOk)
+            {
+                await _recorder.RecordTamperAttemptAsync(
+                    "GuardianLockService",
+                    "Rejected emergency reset completion due to clock tamper detection.",
+                    cancellationToken: ct).ConfigureAwait(false);
+                return new SetGuardianLockResultDto(
+                    false,
+                    "ClockTamperDetected",
+                    "System clock tampering detected. Restore accurate time and internet connection.");
+            }
+
+            if (remainingMs > 0)
+            {
+                var remainingSeconds = (long)Math.Ceiling(remainingMs / 1000.0);
+                return new SetGuardianLockResultDto(
+                    false,
+                    "EmergencyResetPending",
+                    $"24-hour Emergency Reset delay is still active ({remainingSeconds}s remaining).");
+            }
+
+            string? nextKeyId = null;
+            string? nextHashB64 = null;
+            string? nextSaltB64 = null;
+
+            if (nextMode == SelfControlLockMode.KeyFile)
+            {
+                if (!SelfControlKeyFormat.TryParse(newKeyFileContent, out var parsed, out var errCode) || parsed is null)
+                {
+                    return new SetGuardianLockResultDto(false, errCode ?? "KeyFileInvalidFormat", "A valid new .hisnkey file is required.");
+                }
+
+                try
+                {
+                    var salt = RandomNumberGenerator.GetBytes(SaltSizeBytes);
+                    var hash = DeriveSecretHash(parsed.SecretBytes, salt);
+                    nextKeyId = parsed.KeyId;
+                    nextSaltB64 = Convert.ToBase64String(salt);
+                    nextHashB64 = Convert.ToBase64String(hash);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(parsed.SecretBytes);
+                }
+            }
+
+            var nextEpoch = settings.StateEpoch + 1;
+            var watermark = ComputeUpdatedWatermark(settings.LastTrustedUtcWatermark, nowUtc);
+            var hmac = _transitionGuard.ComputeDataHmacBase64(
+                BuildSettingsHmacPayload(nextMode, nextKeyId, nextHashB64, nextSaltB64, nextEpoch));
+
+            var updated = new GuardianLockSettings(
+                HasPin: nextMode == SelfControlLockMode.KeyFile,
+                PinHashBase64: nextHashB64,
+                PinSaltBase64: nextSaltB64,
+                CooldownMinutes: 0,
+                UpdatedAtUtc: nowUtc,
+                FailedPinAttempts: 0,
+                PinLockoutUntilUtc: null,
+                PinLockoutUntilUptimeMs: 0,
+                LockMode: (int)nextMode,
+                KeyId: nextKeyId,
+                StateEpoch: nextEpoch,
+                HmacSignatureBase64: hmac,
+                LastTrustedUtcWatermark: watermark);
+
+            await _authRepository.SaveLockSettingsAsync(updated, ct).ConfigureAwait(false);
+            await SyncAnchorAsync(updated, ct, explicitResetOverride: null, clearReset: true).ConfigureAwait(false);
+            await _authRepository.UpdateEmergencyResetRequestStatusAsync(pending.Id, "Completed", CancellationToken.None).ConfigureAwait(false);
+
+            await _recorder.RecordEventAsync(
+                DiagnosticSeverity.Warning,
+                "GuardianLockService",
+                $"24-hour Emergency Reset completed; lock transitioned to {nextMode}.",
+                cancellationToken: ct).ConfigureAwait(false);
+
+            return new SetGuardianLockResultDto(true, "Completed", null);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
     }
 
     public async Task<SetGuardianLockResultDto> SetGuardianLockAsync(
@@ -45,94 +545,40 @@ public sealed class GuardianLockService : IDisposable
         ProtectionTransitionToken? transitionToken = null,
         CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(newPin))
+        {
+            return await DisableOrRotateSelfControlLockAsync(currentPin, SelfControlLockMode.Off, null, ct).ConfigureAwait(false);
+        }
+
+        return await EnableSelfControlLockAsync(SelfControlLockMode.KeyFile, newPin, ct).ConfigureAwait(false);
+    }
+
+    public async Task<(SelfControlLockMode Mode, string? KeyId, PendingUnlockRequest? EmergencyReset, long EmergencyRemainingMs, bool ClockOk, bool HasNetworkTime)> GetSelfControlStateSnapshotAsync(
+        CancellationToken ct = default)
+    {
         await _stateLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var existing = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
-            var clampedCooldown = Math.Clamp(cooldownMinutes, 0, MaxCooldownMinutes);
+            var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
+            var mode = NormalizeLockMode(settings);
             var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
-            var nowUptimeMs = Environment.TickCount64;
+            var clockOk = await EvaluateClockIntegrityAsync(settings, nowUtc, ct).ConfigureAwait(false);
+            var hasNetworkTime = _trustedTimeProvider.HasVerifiedNetworkTime;
+            var emergencyReset = await _authRepository.GetActiveEmergencyResetRequestAsync(ct).ConfigureAwait(false);
+            long remainingMs = 0;
 
-            if (existing.HasPin)
+            if (emergencyReset is not null)
             {
-                var lockoutSeconds = GetRemainingPinLockoutSeconds(existing, nowUtc, nowUptimeMs);
-                if (lockoutSeconds > 0)
-                {
-                    return new SetGuardianLockResultDto(
-                        false,
-                        "PinLockedOut",
-                        $"Too many failed Guardian PIN attempts. Try again in {lockoutSeconds}s.");
-                }
-
-                if (!VerifyPin(currentPin, existing.PinHashBase64, existing.PinSaltBase64))
-                {
-                    await RecordFailedPinAttemptAsync(existing, nowUtc, nowUptimeMs, ct).ConfigureAwait(false);
-                    await _recorder.RecordTamperAttemptAsync(
-                        "GuardianLockService",
-                        "Rejected unauthorized attempt to modify Guardian Lock settings.",
-                        cancellationToken: ct).ConfigureAwait(false);
-                    return new SetGuardianLockResultDto(false, "InvalidPin", "Invalid current Guardian PIN.");
-                }
-            }
-            else if (existing.CooldownMinutes > 0 && (newPin is not null || clampedCooldown < existing.CooldownMinutes))
-            {
-                if (transitionToken is null || !_transitionGuard.ValidateTransitionToken(transitionToken, nowUtc))
-                {
-                    await _recorder.RecordTamperAttemptAsync(
-                        "GuardianLockService",
-                        "Rejected unauthorized attempt to weaken cooldown-only Guardian Lock without a transition token.",
-                        cancellationToken: ct).ConfigureAwait(false);
-                    return new SetGuardianLockResultDto(
-                        false,
-                        "TransitionTokenRequired",
-                        "Valid transition token is required to lower or replace an active cooldown lock.");
-                }
+                var nowUptimeMs = Environment.TickCount64;
+                emergencyReset = await MarkRebootObservedIfNeededAsync(
+                    emergencyReset,
+                    nowUptimeMs,
+                    _authRepository.SaveEmergencyResetRequestAsync,
+                    ct).ConfigureAwait(false);
+                remainingMs = ComputeRemainingMilliseconds(emergencyReset, nowUtc, nowUptimeMs, hasNetworkTime);
             }
 
-            string? pinHashB64 = existing.PinHashBase64;
-            string? pinSaltB64 = existing.PinSaltBase64;
-            var hasPin = existing.HasPin;
-
-            if (newPin is not null)
-            {
-                if (string.IsNullOrWhiteSpace(newPin))
-                {
-                    pinHashB64 = null;
-                    pinSaltB64 = null;
-                    hasPin = false;
-                }
-                else
-                {
-                    var salt = RandomNumberGenerator.GetBytes(SaltSizeBytes);
-                    var hash = DerivePinHash(newPin.Trim(), salt);
-                    pinSaltB64 = Convert.ToBase64String(salt);
-                    pinHashB64 = Convert.ToBase64String(hash);
-                    hasPin = true;
-                }
-            }
-
-            var updated = new GuardianLockSettings(
-                HasPin: hasPin,
-                PinHashBase64: pinHashB64,
-                PinSaltBase64: pinSaltB64,
-                CooldownMinutes: clampedCooldown,
-                UpdatedAtUtc: nowUtc,
-                FailedPinAttempts: 0,
-                PinLockoutUntilUtc: null,
-                PinLockoutUntilUptimeMs: 0);
-
-            await _authRepository.SaveLockSettingsAsync(updated, ct).ConfigureAwait(false);
-
-            if (clampedCooldown == 0)
-            {
-                var pending = await _authRepository.GetActiveUnlockRequestAsync(ct).ConfigureAwait(false);
-                if (pending is not null)
-                {
-                    await _authRepository.UpdateUnlockRequestStatusAsync(pending.Id, "Cancelled", ct).ConfigureAwait(false);
-                }
-            }
-
-            return new SetGuardianLockResultDto(true, "Saved", null);
+            return (mode, settings.KeyId, emergencyReset, remainingMs, clockOk, hasNetworkTime);
         }
         finally
         {
@@ -147,34 +593,67 @@ public sealed class GuardianLockService : IDisposable
         {
             var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
             var pending = await _authRepository.GetActiveUnlockRequestAsync(ct).ConfigureAwait(false);
+            var emergencyReset = await _authRepository.GetActiveEmergencyResetRequestAsync(ct).ConfigureAwait(false);
             var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
-            var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
+            var clockOk = await EvaluateClockIntegrityAsync(settings, nowUtc, ct).ConfigureAwait(false);
+            var hasNetworkTime = _trustedTimeProvider.HasVerifiedNetworkTime;
+            await AdvanceWatermarkIfNeededAsync(settings, nowUtc, ct).ConfigureAwait(false);
+
+            var mode = NormalizeLockMode(settings);
+            var nowUptimeMs = Environment.TickCount64;
+
+            long emergencyRemainingSeconds = 0;
+            var isEmergencyReady = false;
+            if (emergencyReset is not null)
+            {
+                emergencyReset = await MarkRebootObservedIfNeededAsync(
+                    emergencyReset,
+                    nowUptimeMs,
+                    _authRepository.SaveEmergencyResetRequestAsync,
+                    ct).ConfigureAwait(false);
+                var emergencyRemainingMs = ComputeRemainingMilliseconds(emergencyReset, nowUtc, nowUptimeMs, hasNetworkTime);
+                emergencyRemainingSeconds = (long)Math.Ceiling(emergencyRemainingMs / 1000.0);
+                isEmergencyReady = emergencyRemainingMs == 0 && clockOk && hasNetworkTime;
+            }
 
             if (pending is null)
             {
                 return new GuardianStatusDto(
-                    HasPin: settings.HasPin,
-                    CooldownMinutes: settings.CooldownMinutes,
+                    HasPin: mode == SelfControlLockMode.KeyFile,
+                    CooldownMinutes: 0,
                     HasPendingUnlock: false,
                     UnlockAtUtc: null,
                     RemainingSeconds: 0,
                     IsReadyToClaim: false,
-                    ClockTamperDetected: !clockOk);
+                    ClockTamperDetected: !clockOk,
+                    LockMode: mode,
+                    KeyId: settings.KeyId,
+                    HasPendingEmergencyReset: emergencyReset is not null,
+                    EmergencyResetUnlockAtUtc: emergencyReset?.UnlockAtUtc,
+                    EmergencyResetRemainingSeconds: emergencyRemainingSeconds,
+                    IsEmergencyResetReady: isEmergencyReady,
+                    ReplayTamperDetected: _replayTamperDetected);
             }
 
-            var nowUptimeMs = Environment.TickCount64;
             pending = await MarkRebootObservedIfNeededAsync(pending, nowUptimeMs, _authRepository.SaveUnlockRequestAsync, ct).ConfigureAwait(false);
-            var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, nowUptimeMs, _trustedTimeProvider.HasVerifiedNetworkTime);
+            var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, nowUptimeMs, hasNetworkTime);
             var remainingSeconds = (long)Math.Ceiling(remainingMs / 1000.0);
 
             return new GuardianStatusDto(
-                HasPin: settings.HasPin,
-                CooldownMinutes: settings.CooldownMinutes,
+                HasPin: mode == SelfControlLockMode.KeyFile,
+                CooldownMinutes: 0,
                 HasPendingUnlock: true,
                 UnlockAtUtc: pending.UnlockAtUtc,
                 RemainingSeconds: remainingSeconds,
                 IsReadyToClaim: remainingMs == 0,
-                ClockTamperDetected: !clockOk);
+                ClockTamperDetected: !clockOk,
+                LockMode: mode,
+                KeyId: settings.KeyId,
+                HasPendingEmergencyReset: emergencyReset is not null,
+                EmergencyResetUnlockAtUtc: emergencyReset?.UnlockAtUtc,
+                EmergencyResetRemainingSeconds: emergencyRemainingSeconds,
+                IsEmergencyResetReady: isEmergencyReady,
+                ReplayTamperDetected: _replayTamperDetected);
         }
         finally
         {
@@ -183,7 +662,7 @@ public sealed class GuardianLockService : IDisposable
     }
 
     public async Task<UnlockTokenResultDto> RequestOrClaimUnlockAsync(
-        string? pin,
+        string? keyFileContent,
         string reason,
         CancellationToken ct = default)
     {
@@ -191,100 +670,69 @@ public sealed class GuardianLockService : IDisposable
         try
         {
             var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
+            var mode = NormalizeLockMode(settings);
             var safeReason = string.IsNullOrWhiteSpace(reason) ? "Authorized protection adjustment" : reason.Trim();
 
-            // Case A: No PIN and Cooldown == 0 ("Standard / Easy Test Mode")
-            if (!settings.HasPin && settings.CooldownMinutes == 0)
+            if (mode == SelfControlLockMode.Off)
             {
                 var token = _transitionGuard.IssueSignedToken("User", safeReason, TimeSpan.FromMinutes(10));
                 return new UnlockTokenResultDto(true, "Granted", null, token, 0);
             }
 
+            if (mode == SelfControlLockMode.KeylessEmergencyOnly)
+            {
+                return new UnlockTokenResultDto(
+                    false,
+                    "EmergencyResetRequired",
+                    "Keyless Self-Control Lock is active. Complete the 24-hour Emergency Reset in Settings to weaken protection.",
+                    null,
+                    0);
+            }
+
+            if (string.IsNullOrWhiteSpace(keyFileContent))
+            {
+                return new UnlockTokenResultDto(false, "KeyFileRequired", "Select your .hisnkey file to authorize this change.", null, 0);
+            }
+
             var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
             var nowUptimeMs = Environment.TickCount64;
 
-            // Case B / D: PIN provided
-            if (!string.IsNullOrEmpty(pin))
+            var lockoutSeconds = GetRemainingLockoutSeconds(settings, nowUtc, nowUptimeMs);
+            if (lockoutSeconds > 0)
             {
-                if (settings.HasPin)
-                {
-                    var lockoutSeconds = GetRemainingPinLockoutSeconds(settings, nowUtc, nowUptimeMs);
-                    if (lockoutSeconds > 0)
-                    {
-                        return new UnlockTokenResultDto(
-                            false,
-                            "PinLockedOut",
-                            $"Too many failed PIN attempts. Try again in {lockoutSeconds}s.",
-                            null,
-                            lockoutSeconds);
-                    }
-
-                    if (VerifyPin(pin, settings.PinHashBase64, settings.PinSaltBase64))
-                    {
-                        if (settings.FailedPinAttempts > 0 || settings.PinLockoutUntilUtc is not null)
-                        {
-                            await _authRepository.SaveLockSettingsAsync(
-                                settings with { FailedPinAttempts = 0, PinLockoutUntilUtc = null, PinLockoutUntilUptimeMs = 0, UpdatedAtUtc = nowUtc },
-                                ct).ConfigureAwait(false);
-                        }
-
-                        var pending = await _authRepository.GetActiveUnlockRequestAsync(ct).ConfigureAwait(false);
-                        if (pending is not null)
-                        {
-                            await _authRepository.UpdateUnlockRequestStatusAsync(pending.Id, "Completed", ct).ConfigureAwait(false);
-                        }
-
-                        var token = _transitionGuard.IssueSignedToken("Guardian", safeReason, TimeSpan.FromMinutes(10));
-                        return new UnlockTokenResultDto(true, "Granted", null, token, 0);
-                    }
-
-                    await RecordFailedPinAttemptAsync(settings, nowUtc, nowUptimeMs, ct).ConfigureAwait(false);
-                }
-
-                await _recorder.RecordTamperAttemptAsync(
-                    "GuardianLockService",
-                    "Invalid Guardian PIN entered during unlock attempt.",
-                    cancellationToken: ct).ConfigureAwait(false);
-
-                return new UnlockTokenResultDto(false, "InvalidPin", "Invalid Guardian PIN.", null, 0);
+                return new UnlockTokenResultDto(
+                    false,
+                    "KeyLockedOut",
+                    $"Too many failed key file attempts. Try again in {lockoutSeconds}s.",
+                    null,
+                    lockoutSeconds);
             }
 
-            // Case C: Cooldown > 0 and no PIN provided
-            if (settings.CooldownMinutes > 0)
+            if (VerifyKeyFileContent(keyFileContent, settings))
             {
-                var existing = await _authRepository.GetActiveUnlockRequestAsync(ct).ConfigureAwait(false);
-
-                if (existing is null)
+                if (settings.FailedPinAttempts > 0 || settings.PinLockoutUntilUtc is not null)
                 {
-                    var waitMs = settings.CooldownMinutes * 60_000L;
-                    var newRequest = new PendingUnlockRequest(
-                        Id: Guid.NewGuid().ToString("N"),
-                        RequestedAtUtc: nowUtc,
-                        UnlockAtUtc: nowUtc.AddMilliseconds(waitMs),
-                        RequestedUptimeMs: nowUptimeMs,
-                        RequiredWaitMs: waitMs,
-                        Reason: safeReason,
-                        Status: "Pending",
-                        RequestedWithNetworkTime: _trustedTimeProvider.HasVerifiedNetworkTime);
-
-                    await _authRepository.SaveUnlockRequestAsync(newRequest, ct).ConfigureAwait(false);
-                    return new UnlockTokenResultDto(false, "CooldownStarted", null, null, settings.CooldownMinutes * 60L);
+                    var resetAttempts = settings with
+                    {
+                        FailedPinAttempts = 0,
+                        PinLockoutUntilUtc = null,
+                        PinLockoutUntilUptimeMs = 0,
+                        UpdatedAtUtc = nowUtc
+                    };
+                    await _authRepository.SaveLockSettingsAsync(resetAttempts, ct).ConfigureAwait(false);
                 }
 
-                existing = await MarkRebootObservedIfNeededAsync(existing, nowUptimeMs, _authRepository.SaveUnlockRequestAsync, ct).ConfigureAwait(false);
-                var remainingMs = ComputeRemainingMilliseconds(existing, nowUtc, nowUptimeMs, _trustedTimeProvider.HasVerifiedNetworkTime);
-                if (remainingMs == 0)
-                {
-                    await _authRepository.UpdateUnlockRequestStatusAsync(existing.Id, "Completed", ct).ConfigureAwait(false);
-                    var token = _transitionGuard.IssueSignedToken("Cooldown", safeReason, TimeSpan.FromMinutes(10));
-                    return new UnlockTokenResultDto(true, "Granted", null, token, 0);
-                }
-
-                var remainingSeconds = (long)Math.Ceiling(remainingMs / 1000.0);
-                return new UnlockTokenResultDto(false, "CooldownPending", null, null, remainingSeconds);
+                var token = _transitionGuard.IssueSignedToken("SelfControlKey", safeReason, TimeSpan.FromMinutes(10));
+                return new UnlockTokenResultDto(true, "Granted", null, token, 0);
             }
 
-            return new UnlockTokenResultDto(false, "PinRequired", "Guardian PIN is required.", null, 0);
+            await RecordFailedAttemptAsync(settings, nowUtc, nowUptimeMs, ct).ConfigureAwait(false);
+            await _recorder.RecordTamperAttemptAsync(
+                "GuardianLockService",
+                "Invalid .hisnkey file presented during unlock attempt.",
+                cancellationToken: ct).ConfigureAwait(false);
+
+            return new UnlockTokenResultDto(false, "InvalidKeyFile", "The selected .hisnkey file does not match the active lock.", null, 0);
         }
         finally
         {
@@ -297,9 +745,12 @@ public sealed class GuardianLockService : IDisposable
         await _stateLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
             var pending = await _authRepository.GetActiveUninstallRequestAsync(ct).ConfigureAwait(false);
             var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
-            var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
+            var clockOk = await EvaluateClockIntegrityAsync(settings, nowUtc, ct).ConfigureAwait(false);
+            await AdvanceWatermarkIfNeededAsync(settings, nowUtc, ct).ConfigureAwait(false);
+
             if (pending is not null)
             {
                 pending = await MarkRebootObservedIfNeededAsync(
@@ -318,52 +769,49 @@ public sealed class GuardianLockService : IDisposable
     }
 
     public Task<UninstallStatusDto> RequestUninstallAsync(string reason, CancellationToken ct = default) =>
-        RequestUninstallAsync(reason, pin: null, ct);
+        RequestUninstallAsync(reason, keyFileContent: null, ct);
 
-    public async Task<UninstallStatusDto> RequestUninstallAsync(string reason, string? pin, CancellationToken ct = default)
+    public async Task<UninstallStatusDto> RequestUninstallAsync(string reason, string? keyFileContent, CancellationToken ct = default)
     {
         await _stateLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
-            var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
-            var existing = await _authRepository.GetActiveUninstallRequestAsync(ct).ConfigureAwait(false);
-
-            if (existing is not null)
-            {
-                existing = await MarkRebootObservedIfNeededAsync(
-                    existing,
-                    Environment.TickCount64,
-                    _authRepository.SaveUninstallRequestAsync,
-                    ct).ConfigureAwait(false);
-                return BuildUninstallStatus(existing, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
-            }
-
             var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
-            if (settings.HasPin)
+            var clockOk = await EvaluateClockIntegrityAsync(settings, nowUtc, ct).ConfigureAwait(false);
+            settings = await AdvanceWatermarkIfNeededAsync(settings, nowUtc, ct).ConfigureAwait(false);
+
+            var mode = NormalizeLockMode(settings);
+            var existing = await _authRepository.GetActiveUninstallRequestAsync(ct).ConfigureAwait(false);
+            var nowUptimeMs = Environment.TickCount64;
+
+            var delayMs = MandatoryUninstallDelayMs;
+            var delayHours = MandatoryUninstallDelayHours;
+            var usedValidKey = false;
+
+            if (mode == SelfControlLockMode.KeyFile && !string.IsNullOrWhiteSpace(keyFileContent))
             {
-                var nowUptimeMs = Environment.TickCount64;
-                var lockoutSeconds = GetRemainingPinLockoutSeconds(settings, nowUtc, nowUptimeMs);
+                var lockoutSeconds = GetRemainingLockoutSeconds(settings, nowUtc, nowUptimeMs);
                 if (lockoutSeconds > 0)
                 {
-                    return BuildUninstallStatus(null, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime) with
+                    return BuildUninstallStatus(existing, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime) with
                     {
-                        ErrorCode = "PinLockedOut",
-                        ErrorMessage = $"Too many failed Guardian PIN attempts. Try again in {lockoutSeconds}s."
+                        ErrorCode = "KeyLockedOut",
+                        ErrorMessage = $"Too many failed key file attempts. Try again in {lockoutSeconds}s."
                     };
                 }
 
-                if (!VerifyPin(pin, settings.PinHashBase64, settings.PinSaltBase64))
+                if (!VerifyKeyFileContent(keyFileContent, settings))
                 {
-                    await RecordFailedPinAttemptAsync(settings, nowUtc, nowUptimeMs, ct).ConfigureAwait(false);
+                    await RecordFailedAttemptAsync(settings, nowUtc, nowUptimeMs, ct).ConfigureAwait(false);
                     await _recorder.RecordTamperAttemptAsync(
                         "GuardianLockService",
-                        "Rejected unauthorized uninstall request due to missing or invalid Guardian PIN.",
+                        "Rejected key-accelerated uninstall request due to invalid .hisnkey file.",
                         cancellationToken: ct).ConfigureAwait(false);
-                    return BuildUninstallStatus(null, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime) with
+                    return BuildUninstallStatus(existing, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime) with
                     {
-                        ErrorCode = "InvalidPin",
-                        ErrorMessage = "Valid Guardian PIN is required to start the 48-hour uninstall timer."
+                        ErrorCode = "InvalidKeyFile",
+                        ErrorMessage = "The selected .hisnkey file does not match the active lock."
                     };
                 }
 
@@ -373,15 +821,46 @@ public sealed class GuardianLockService : IDisposable
                         settings with { FailedPinAttempts = 0, PinLockoutUntilUtc = null, PinLockoutUntilUptimeMs = 0, UpdatedAtUtc = nowUtc },
                         ct).ConfigureAwait(false);
                 }
+
+                delayMs = KeyAuthorizedUninstallDelayMs;
+                delayHours = KeyAuthorizedUninstallDelayHours;
+                usedValidKey = true;
+            }
+
+            if (existing is not null)
+            {
+                existing = await MarkRebootObservedIfNeededAsync(
+                    existing,
+                    nowUptimeMs,
+                    _authRepository.SaveUninstallRequestAsync,
+                    ct).ConfigureAwait(false);
+
+                if (usedValidKey && existing.RequiredWaitMs > KeyAuthorizedUninstallDelayMs)
+                {
+                    var upgraded = existing with
+                    {
+                        RequiredWaitMs = KeyAuthorizedUninstallDelayMs,
+                        UnlockAtUtc = existing.RequestedAtUtc.AddHours(KeyAuthorizedUninstallDelayHours)
+                    };
+                    await _authRepository.SaveUninstallRequestAsync(upgraded, ct).ConfigureAwait(false);
+                    await _recorder.RecordEventAsync(
+                        DiagnosticSeverity.Warning,
+                        "GuardianLockService",
+                        "Pending 48-hour uninstall timer upgraded to 24 hours via valid .hisnkey.",
+                        cancellationToken: ct).ConfigureAwait(false);
+                    return BuildUninstallStatus(upgraded, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
+                }
+
+                return BuildUninstallStatus(existing, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
             }
 
             var safeReason = string.IsNullOrWhiteSpace(reason) ? "User requested uninstall" : reason.Trim();
             var newRequest = new PendingUnlockRequest(
                 Id: Guid.NewGuid().ToString("N"),
                 RequestedAtUtc: nowUtc,
-                UnlockAtUtc: nowUtc.AddMilliseconds(MandatoryUninstallDelayMs),
-                RequestedUptimeMs: Environment.TickCount64,
-                RequiredWaitMs: MandatoryUninstallDelayMs,
+                UnlockAtUtc: nowUtc.AddMilliseconds(delayMs),
+                RequestedUptimeMs: nowUptimeMs,
+                RequiredWaitMs: delayMs,
                 Reason: safeReason,
                 Status: "Pending",
                 RequestedWithNetworkTime: _trustedTimeProvider.HasVerifiedNetworkTime);
@@ -390,7 +869,7 @@ public sealed class GuardianLockService : IDisposable
             await _recorder.RecordEventAsync(
                 DiagnosticSeverity.Warning,
                 "GuardianLockService",
-                "48-hour mandatory uninstall delay started.",
+                $"{delayHours}-hour mandatory uninstall delay started.",
                 cancellationToken: ct).ConfigureAwait(false);
 
             return BuildUninstallStatus(newRequest, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
@@ -413,12 +892,13 @@ public sealed class GuardianLockService : IDisposable
                 await _recorder.RecordEventAsync(
                     DiagnosticSeverity.Info,
                     "GuardianLockService",
-                    "Pending 48-hour uninstall request was cancelled.",
+                    "Pending uninstall request was cancelled.",
                     cancellationToken: ct).ConfigureAwait(false);
             }
 
+            var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
             var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
-            var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
+            var clockOk = await EvaluateClockIntegrityAsync(settings, nowUtc, ct).ConfigureAwait(false);
             return BuildUninstallStatus(null, nowUtc, clockOk, _trustedTimeProvider.HasVerifiedNetworkTime);
         }
         finally
@@ -427,10 +907,6 @@ public sealed class GuardianLockService : IDisposable
         }
     }
 
-    /// <summary>
-    /// Verifies that the mandatory 48-hour uninstall delay and clock integrity checks have passed
-    /// WITHOUT consuming the pending uninstall request (used by --prepare-uninstall before stopping services).
-    /// </summary>
     public async Task<UnlockTokenResultDto> VerifyUninstallAuthorizationAsync(CancellationToken ct = default)
     {
         await _stateLock.WaitAsync(ct).ConfigureAwait(false);
@@ -465,13 +941,14 @@ public sealed class GuardianLockService : IDisposable
             return new UnlockTokenResultDto(
                 false,
                 "UninstallNotRequested",
-                "No uninstall request exists. Start a 48-hour uninstall request in Hisn Settings first.",
+                "No uninstall request exists. Start an uninstall request in Hisn Settings first.",
                 null,
                 MandatoryUninstallDelayHours * 3600L);
         }
 
+        var settings = await _authRepository.GetLockSettingsAsync(ct).ConfigureAwait(false);
         var nowUtc = await _trustedTimeProvider.GetCurrentTimeUtcAsync(ct).ConfigureAwait(false);
-        var clockOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
+        var clockOk = await EvaluateClockIntegrityAsync(settings, nowUtc, ct).ConfigureAwait(false);
         var hasNetworkTime = _trustedTimeProvider.HasVerifiedNetworkTime;
         var nowUptimeMs = Environment.TickCount64;
         pending = await MarkRebootObservedIfNeededAsync(pending, nowUptimeMs, _authRepository.SaveUninstallRequestAsync, ct).ConfigureAwait(false);
@@ -510,7 +987,7 @@ public sealed class GuardianLockService : IDisposable
             return new UnlockTokenResultDto(
                 false,
                 "UninstallDelayPending",
-                "Mandatory 48-hour uninstall delay is still active.",
+                "Mandatory uninstall delay is still active.",
                 null,
                 (long)Math.Ceiling(remainingMs / 1000.0));
         }
@@ -521,11 +998,11 @@ public sealed class GuardianLockService : IDisposable
         }
 
         await _authRepository.UpdateUninstallRequestStatusAsync(pending.Id, "Completed", ct).ConfigureAwait(false);
-        var token = _transitionGuard.IssueSignedToken("UninstallDelay48h", "AuthorizedUninstall", TimeSpan.FromMinutes(15));
+        var token = _transitionGuard.IssueSignedToken("UninstallDelay", "AuthorizedUninstall", TimeSpan.FromMinutes(15));
         await _recorder.RecordEventAsync(
             DiagnosticSeverity.Warning,
             "GuardianLockService",
-            "48-hour mandatory uninstall delay completed; uninstall authorization granted.",
+            "Mandatory uninstall delay completed; uninstall authorization granted.",
             cancellationToken: ct).ConfigureAwait(false);
 
         return new UnlockTokenResultDto(true, "Granted", null, token, 0);
@@ -550,6 +1027,9 @@ public sealed class GuardianLockService : IDisposable
 
         var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, Environment.TickCount64, hasVerifiedNetworkTime);
         var remainingSeconds = (long)Math.Ceiling(remainingMs / 1000.0);
+        var requiredHours = pending.RequiredWaitMs <= KeyAuthorizedUninstallDelayMs
+            ? KeyAuthorizedUninstallDelayHours
+            : MandatoryUninstallDelayHours;
 
         return new UninstallStatusDto(
             HasPendingUninstall: true,
@@ -557,7 +1037,8 @@ public sealed class GuardianLockService : IDisposable
             UnlockAtUtc: pending.UnlockAtUtc,
             RemainingSeconds: remainingSeconds,
             IsReadyToUninstall: remainingMs == 0 && clockOk && hasVerifiedNetworkTime,
-            ClockTamperDetected: !clockOk);
+            ClockTamperDetected: !clockOk,
+            RequiredDelayHours: requiredHours);
     }
 
     public static long ComputeRemainingMilliseconds(
@@ -568,8 +1049,6 @@ public sealed class GuardianLockService : IDisposable
     {
         var trustedRemainingMs = (long)Math.Ceiling((request.UnlockAtUtc - nowUtc).TotalMilliseconds);
 
-        // When both request creation and current evaluation are backed by verified HTTPS network time,
-        // wall-clock spoofing is impossible and reboots must never reset or extend the countdown.
         if (hasVerifiedNetworkTime && request.RequestedWithNetworkTime)
         {
             return Math.Max(0L, trustedRemainingMs);
@@ -584,10 +1063,6 @@ public sealed class GuardianLockService : IDisposable
             return Math.Max(0L, Math.Max(trustedRemainingMs, monotonicRemainingMs));
         }
 
-        // A reboot reset Environment.TickCount64 (either observed earlier or uptimeDelta < 0).
-        // If we have verified HTTPS network time, trust it so normal daily reboots
-        // do not trap users in an endless 48h continuous-uptime requirement.
-        // If offline (no verified network anchor), fall back to post-boot uptime to block wall-clock spoofing.
         if (hasVerifiedNetworkTime)
         {
             return Math.Max(0L, trustedRemainingMs);
@@ -595,6 +1070,128 @@ public sealed class GuardianLockService : IDisposable
 
         var offlineMonotonicRemainingMs = Math.Max(0L, request.RequiredWaitMs - Math.Max(0L, nowUptimeMs));
         return Math.Max(0L, Math.Max(trustedRemainingMs, offlineMonotonicRemainingMs));
+    }
+
+    private async Task<bool> EvaluateClockIntegrityAsync(GuardianLockSettings settings, DateTimeOffset nowUtc, CancellationToken ct)
+    {
+        var providerOk = await _trustedTimeProvider.VerifyClockIntegrityAsync(ct).ConfigureAwait(false);
+        if (!providerOk)
+        {
+            return false;
+        }
+
+        if (!_trustedTimeProvider.HasVerifiedNetworkTime &&
+            settings.LastTrustedUtcWatermark is { } watermark &&
+            DateTimeOffset.UtcNow < watermark - OfflineWatermarkSkewTolerance)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private async Task<GuardianLockSettings> AdvanceWatermarkIfNeededAsync(
+        GuardianLockSettings settings,
+        DateTimeOffset nowUtc,
+        CancellationToken ct)
+    {
+        if (!_trustedTimeProvider.HasVerifiedNetworkTime)
+        {
+            return settings;
+        }
+
+        if (settings.LastTrustedUtcWatermark is { } existingWatermark && nowUtc <= existingWatermark)
+        {
+            return settings;
+        }
+
+        var updated = settings with { LastTrustedUtcWatermark = nowUtc };
+        await _authRepository.SaveLockSettingsAsync(updated, ct).ConfigureAwait(false);
+        await SyncAnchorAsync(updated, ct).ConfigureAwait(false);
+        return updated;
+    }
+
+    private async Task SyncAnchorAsync(
+        GuardianLockSettings settings,
+        CancellationToken ct,
+        PendingUnlockRequest? explicitResetOverride = null,
+        bool clearReset = false)
+    {
+        if (_anchorGateway is null)
+        {
+            return;
+        }
+
+        var pendingReset = clearReset
+            ? null
+            : explicitResetOverride ?? await _authRepository.GetActiveEmergencyResetRequestAsync(ct).ConfigureAwait(false);
+
+        var snapshot = new LockStateAnchorSnapshot(
+            LockMode: NormalizeLockMode(settings),
+            KeyId: settings.KeyId,
+            KeyHashBase64: settings.PinHashBase64,
+            KeySaltBase64: settings.PinSaltBase64,
+            StateEpoch: settings.StateEpoch,
+            HasPendingEmergencyReset: pendingReset is not null,
+            EmergencyResetUnlockAtUtc: pendingReset?.UnlockAtUtc,
+            LastTrustedUtcWatermark: settings.LastTrustedUtcWatermark,
+            UpdatedAtUtc: settings.UpdatedAtUtc);
+
+        var anchorResult = await _anchorGateway.WriteAnchorAsync(snapshot, ct).ConfigureAwait(false);
+        if (!anchorResult.Success)
+        {
+            throw new InvalidOperationException(
+                $"Failed to synchronize protected lock state anchor: {anchorResult.ErrorMessage ?? "Unknown error"}");
+        }
+    }
+
+    private static SelfControlLockMode NormalizeLockMode(GuardianLockSettings settings)
+    {
+        if (Enum.IsDefined(typeof(SelfControlLockMode), settings.LockMode))
+        {
+            var mode = (SelfControlLockMode)settings.LockMode;
+            if (mode != SelfControlLockMode.Off)
+            {
+                return mode;
+            }
+        }
+
+        return settings.HasPin ? SelfControlLockMode.KeyFile : SelfControlLockMode.Off;
+    }
+
+    private static DateTimeOffset? ComputeUpdatedWatermark(DateTimeOffset? existingWatermark, DateTimeOffset nowUtc)
+    {
+        if (existingWatermark is null)
+        {
+            return nowUtc;
+        }
+
+        return nowUtc > existingWatermark.Value ? nowUtc : existingWatermark.Value;
+    }
+
+    private static DateTimeOffset? MaxDateTimeOffset(DateTimeOffset? a, DateTimeOffset? b)
+    {
+        if (a is null)
+        {
+            return b;
+        }
+
+        if (b is null)
+        {
+            return a;
+        }
+
+        return a.Value >= b.Value ? a : b;
+    }
+
+    private static string BuildSettingsHmacPayload(
+        SelfControlLockMode lockMode,
+        string? keyId,
+        string? hashBase64,
+        string? saltBase64,
+        long stateEpoch)
+    {
+        return $"{(int)lockMode}|{keyId ?? string.Empty}|{hashBase64 ?? string.Empty}|{saltBase64 ?? string.Empty}|{stateEpoch}";
     }
 
     private static async Task<PendingUnlockRequest> MarkRebootObservedIfNeededAsync(
@@ -613,7 +1210,7 @@ public sealed class GuardianLockService : IDisposable
         return updated;
     }
 
-    private static long GetRemainingPinLockoutSeconds(GuardianLockSettings settings, DateTimeOffset nowUtc, long nowUptimeMs)
+    private static long GetRemainingLockoutSeconds(GuardianLockSettings settings, DateTimeOffset nowUtc, long nowUptimeMs)
     {
         if (settings.PinLockoutUntilUtc is not { } untilUtc)
         {
@@ -621,15 +1218,16 @@ public sealed class GuardianLockService : IDisposable
         }
 
         var utcRemainingMs = (long)Math.Ceiling((untilUtc - nowUtc).TotalMilliseconds);
-        var monotonicRemainingMs = settings.PinLockoutUntilUptimeMs > 0 && nowUptimeMs <= settings.PinLockoutUntilUptimeMs
+        var rawMonotonicRemainingMs = settings.PinLockoutUntilUptimeMs > 0 && nowUptimeMs <= settings.PinLockoutUntilUptimeMs
             ? settings.PinLockoutUntilUptimeMs - nowUptimeMs
             : 0L;
+        var monotonicRemainingMs = Math.Min(rawMonotonicRemainingMs, (long)MaxLockoutDuration.TotalMilliseconds);
 
         var remainingMs = Math.Max(0L, Math.Max(utcRemainingMs, monotonicRemainingMs));
         return remainingMs > 0 ? (long)Math.Ceiling(remainingMs / 1000.0) : 0;
     }
 
-    private async Task RecordFailedPinAttemptAsync(
+    private async Task RecordFailedAttemptAsync(
         GuardianLockSettings existing,
         DateTimeOffset nowUtc,
         long nowUptimeMs,
@@ -639,12 +1237,12 @@ public sealed class GuardianLockService : IDisposable
         DateTimeOffset? lockoutUntilUtc = existing.PinLockoutUntilUtc;
         var lockoutUntilUptimeMs = existing.PinLockoutUntilUptimeMs;
 
-        if (nextAttempts >= MaxFailedPinAttemptsBeforeLockout)
+        if (nextAttempts >= MaxFailedAttemptsBeforeLockout)
         {
-            var exponent = Math.Min(6, nextAttempts - MaxFailedPinAttemptsBeforeLockout);
+            var exponent = Math.Min(6, nextAttempts - MaxFailedAttemptsBeforeLockout);
             var lockoutMs = Math.Min(
-                (long)MaxPinLockoutDuration.TotalMilliseconds,
-                (long)BasePinLockoutDuration.TotalMilliseconds * (1L << exponent));
+                (long)MaxLockoutDuration.TotalMilliseconds,
+                (long)BaseLockoutDuration.TotalMilliseconds * (1L << exponent));
             lockoutUntilUtc = nowUtc.AddMilliseconds(lockoutMs);
             lockoutUntilUptimeMs = nowUptimeMs + lockoutMs;
         }
@@ -660,40 +1258,54 @@ public sealed class GuardianLockService : IDisposable
             ct).ConfigureAwait(false);
     }
 
-    private static bool VerifyPin(string? candidatePin, string? storedHashB64, string? storedSaltB64)
+    private static bool VerifyKeyFileContent(string? keyFileContent, GuardianLockSettings settings)
     {
-        if (string.IsNullOrWhiteSpace(candidatePin) ||
-            string.IsNullOrWhiteSpace(storedHashB64) ||
-            string.IsNullOrWhiteSpace(storedSaltB64))
+        if (string.IsNullOrWhiteSpace(settings.PinHashBase64) ||
+            string.IsNullOrWhiteSpace(settings.PinSaltBase64) ||
+            !SelfControlKeyFormat.TryParse(keyFileContent, out var parsed, out _) ||
+            parsed is null)
         {
             return false;
         }
 
-        byte[] expectedHash;
-        byte[] salt;
         try
         {
-            expectedHash = Convert.FromBase64String(storedHashB64);
-            salt = Convert.FromBase64String(storedSaltB64);
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
+            if (!string.IsNullOrWhiteSpace(settings.KeyId) &&
+                !string.Equals(parsed.KeyId, settings.KeyId, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
 
-        if (expectedHash.Length != HashSizeBytes || salt.Length == 0)
-        {
-            return false;
-        }
+            byte[] expectedHash;
+            byte[] salt;
+            try
+            {
+                expectedHash = Convert.FromBase64String(settings.PinHashBase64);
+                salt = Convert.FromBase64String(settings.PinSaltBase64);
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
 
-        var candidateHash = DerivePinHash(candidatePin.Trim(), salt);
-        return CryptographicOperations.FixedTimeEquals(candidateHash, expectedHash);
+            if (expectedHash.Length != HashSizeBytes || salt.Length == 0)
+            {
+                return false;
+            }
+
+            var candidateHash = DeriveSecretHash(parsed.SecretBytes, salt);
+            return CryptographicOperations.FixedTimeEquals(candidateHash, expectedHash);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(parsed.SecretBytes);
+        }
     }
 
-    private static byte[] DerivePinHash(string pin, byte[] salt)
+    private static byte[] DeriveSecretHash(byte[] secretBytes, byte[] salt)
     {
         return Rfc2898DeriveBytes.Pbkdf2(
-            Encoding.UTF8.GetBytes(pin),
+            secretBytes,
             salt,
             Pbkdf2Iterations,
             HashAlgorithmName.SHA256,

@@ -251,25 +251,29 @@ public sealed class UiDesignSystemTests
                 UnlockAtUtc: null,
                 RemainingSeconds: 0,
                 IsReadyToClaim: false,
-                ClockTamperDetected: false)
+                ClockTamperDetected: false,
+                LockMode: SelfControlLockMode.Off)
         };
 
         using var vm = new SettingsViewModel(ipc, new LocalizationService());
 
         await vm.LoadGuardianStatusCommand.ExecuteAsync(null);
-        Assert.True(vm.IsGuardianLockUnprotected);
+        Assert.True(vm.IsLockOff);
+        Assert.False(vm.IsLockActive);
 
         ipc.GuardianStatus = new GuardianStatusDto(
-            HasPin: false,
-            CooldownMinutes: 15,
+            HasPin: true,
+            CooldownMinutes: 0,
             HasPendingUnlock: false,
             UnlockAtUtc: null,
             RemainingSeconds: 0,
             IsReadyToClaim: false,
-            ClockTamperDetected: false);
+            ClockTamperDetected: false,
+            LockMode: SelfControlLockMode.KeyFile);
 
         await vm.LoadGuardianStatusCommand.ExecuteAsync(null);
-        Assert.False(vm.IsGuardianLockUnprotected);
+        Assert.False(vm.IsLockOff);
+        Assert.True(vm.IsLockActive);
     }
 
     private sealed class StubIpcClient(

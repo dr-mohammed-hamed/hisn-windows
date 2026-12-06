@@ -23,7 +23,8 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
             {
                 command.CommandText = @"
                     SELECT pin_hash_b64, pin_salt_b64, cooldown_minutes, updated_at_utc,
-                           failed_pin_attempts, pin_lockout_until_utc, pin_lockout_until_uptime_ms
+                           failed_pin_attempts, pin_lockout_until_utc, pin_lockout_until_uptime_ms,
+                           lock_mode, key_id, state_epoch, hmac_signature_b64, last_trusted_utc_watermark
                     FROM guardian_auth
                     WHERE id = 1
                     LIMIT 1;
@@ -48,6 +49,15 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                             lockoutUntilUtc = parsedLockout;
                         }
                         var lockoutUntilUptimeMs = reader.IsDBNull(6) ? 0L : reader.GetInt64(6);
+                        var lockMode = reader.IsDBNull(7) ? 0 : reader.GetInt32(7);
+                        var keyId = reader.IsDBNull(8) ? null : reader.GetString(8);
+                        var stateEpoch = reader.IsDBNull(9) ? 0L : reader.GetInt64(9);
+                        var hmacSignature = reader.IsDBNull(10) ? null : reader.GetString(10);
+                        DateTimeOffset? lastTrustedUtcWatermark = null;
+                        if (!reader.IsDBNull(11) && DateTimeOffset.TryParse(reader.GetString(11), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedWatermark))
+                        {
+                            lastTrustedUtcWatermark = parsedWatermark;
+                        }
 
                         var hasPin = !string.IsNullOrWhiteSpace(pinHash) && !string.IsNullOrWhiteSpace(pinSalt);
                         return new GuardianLockSettings(
@@ -58,7 +68,12 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                             updated,
                             failedAttempts,
                             lockoutUntilUtc,
-                            lockoutUntilUptimeMs);
+                            lockoutUntilUptimeMs,
+                            lockMode,
+                            keyId,
+                            stateEpoch,
+                            hmacSignature,
+                            lastTrustedUtcWatermark);
                     }
                 }
             }
@@ -85,10 +100,12 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                 command.CommandText = @"
                     INSERT INTO guardian_auth (
                         id, pin_hash_b64, pin_salt_b64, cooldown_minutes, updated_at_utc,
-                        failed_pin_attempts, pin_lockout_until_utc, pin_lockout_until_uptime_ms)
+                        failed_pin_attempts, pin_lockout_until_utc, pin_lockout_until_uptime_ms,
+                        lock_mode, key_id, state_epoch, hmac_signature_b64, last_trusted_utc_watermark)
                     VALUES (
                         1, $pinHash, $pinSalt, $cooldown, $updatedAt,
-                        $failedPinAttempts, $pinLockoutUntilUtc, $pinLockoutUntilUptimeMs)
+                        $failedPinAttempts, $pinLockoutUntilUtc, $pinLockoutUntilUptimeMs,
+                        $lockMode, $keyId, $stateEpoch, $hmacSignature, $lastTrustedUtcWatermark)
                     ON CONFLICT(id) DO UPDATE SET
                         pin_hash_b64 = excluded.pin_hash_b64,
                         pin_salt_b64 = excluded.pin_salt_b64,
@@ -96,7 +113,12 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                         updated_at_utc = excluded.updated_at_utc,
                         failed_pin_attempts = excluded.failed_pin_attempts,
                         pin_lockout_until_utc = excluded.pin_lockout_until_utc,
-                        pin_lockout_until_uptime_ms = excluded.pin_lockout_until_uptime_ms;
+                        pin_lockout_until_uptime_ms = excluded.pin_lockout_until_uptime_ms,
+                        lock_mode = excluded.lock_mode,
+                        key_id = excluded.key_id,
+                        state_epoch = excluded.state_epoch,
+                        hmac_signature_b64 = excluded.hmac_signature_b64,
+                        last_trusted_utc_watermark = excluded.last_trusted_utc_watermark;
                 ";
 
                 command.Parameters.AddWithValue("$pinHash", (object?)settings.PinHashBase64 ?? DBNull.Value);
@@ -106,6 +128,11 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                 command.Parameters.AddWithValue("$failedPinAttempts", settings.FailedPinAttempts);
                 command.Parameters.AddWithValue("$pinLockoutUntilUtc", (object?)settings.PinLockoutUntilUtc?.ToString("O") ?? DBNull.Value);
                 command.Parameters.AddWithValue("$pinLockoutUntilUptimeMs", settings.PinLockoutUntilUptimeMs);
+                command.Parameters.AddWithValue("$lockMode", settings.LockMode);
+                command.Parameters.AddWithValue("$keyId", (object?)settings.KeyId ?? DBNull.Value);
+                command.Parameters.AddWithValue("$stateEpoch", settings.StateEpoch);
+                command.Parameters.AddWithValue("$hmacSignature", (object?)settings.HmacSignatureBase64 ?? DBNull.Value);
+                command.Parameters.AddWithValue("$lastTrustedUtcWatermark", (object?)settings.LastTrustedUtcWatermark?.ToString("O") ?? DBNull.Value);
 
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
@@ -130,9 +157,18 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
     public Task UpdateUninstallRequestStatusAsync(string id, string status, CancellationToken ct = default) =>
         UpdateRequestStatusInTableAsync("uninstall_requests", id, status, ct);
 
+    public Task<PendingUnlockRequest?> GetActiveEmergencyResetRequestAsync(CancellationToken ct = default) =>
+        GetActiveRequestFromTableAsync("emergency_reset_requests", ct);
+
+    public Task SaveEmergencyResetRequestAsync(PendingUnlockRequest request, CancellationToken ct = default) =>
+        SaveRequestToTableAsync("emergency_reset_requests", request, ct);
+
+    public Task UpdateEmergencyResetRequestStatusAsync(string id, string status, CancellationToken ct = default) =>
+        UpdateRequestStatusInTableAsync("emergency_reset_requests", id, status, ct);
+
     private static string ValidateRequestTableName(string tableName) => tableName switch
     {
-        "unlock_requests" or "uninstall_requests" => tableName,
+        "unlock_requests" or "uninstall_requests" or "emergency_reset_requests" => tableName,
         _ => throw new ArgumentOutOfRangeException(nameof(tableName), tableName, "Unsupported request table name.")
     };
 
@@ -163,12 +199,15 @@ public sealed class SqliteGuardianAuthRepository : IGuardianAuthRepository
                     }
 
                     var id = reader.GetString(0);
-                    var requestedAt = DateTimeOffset.TryParse(reader.GetString(1), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var reqParsed)
-                        ? reqParsed
-                        : DateTimeOffset.UtcNow;
-                    var unlockAt = DateTimeOffset.TryParse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var unlParsed)
-                        ? unlParsed
-                        : DateTimeOffset.UtcNow;
+                    if (!DateTimeOffset.TryParse(reader.GetString(1), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var requestedAt))
+                    {
+                        throw new FormatException($"Invalid requested_at_utc timestamp in '{safeTable}' for request '{id}'.");
+                    }
+
+                    if (!DateTimeOffset.TryParse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var unlockAt))
+                    {
+                        throw new FormatException($"Invalid unlock_at_utc timestamp in '{safeTable}' for request '{id}'.");
+                    }
                     var requestedUptimeMs = reader.GetInt64(3);
                     var requiredWaitMs = reader.GetInt64(4);
                     var reason = reader.GetString(5);

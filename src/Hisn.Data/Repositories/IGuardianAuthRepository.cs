@@ -8,7 +8,12 @@ public sealed record GuardianLockSettings(
     DateTimeOffset UpdatedAtUtc,
     int FailedPinAttempts = 0,
     DateTimeOffset? PinLockoutUntilUtc = null,
-    long PinLockoutUntilUptimeMs = 0);
+    long PinLockoutUntilUptimeMs = 0,
+    int LockMode = 0,
+    string? KeyId = null,
+    long StateEpoch = 0,
+    string? HmacSignatureBase64 = null,
+    DateTimeOffset? LastTrustedUtcWatermark = null);
 
 public sealed record PendingUnlockRequest(
     string Id,
@@ -38,4 +43,13 @@ public interface IGuardianAuthRepository
     Task SaveUninstallRequestAsync(PendingUnlockRequest request, CancellationToken ct = default);
 
     Task UpdateUninstallRequestStatusAsync(string id, string status, CancellationToken ct = default);
+
+    Task<PendingUnlockRequest?> GetActiveEmergencyResetRequestAsync(CancellationToken ct = default) =>
+        Task.FromResult<PendingUnlockRequest?>(null);
+
+    Task SaveEmergencyResetRequestAsync(PendingUnlockRequest request, CancellationToken ct = default) =>
+        Task.CompletedTask;
+
+    Task UpdateEmergencyResetRequestStatusAsync(string id, string status, CancellationToken ct = default) =>
+        Task.CompletedTask;
 }

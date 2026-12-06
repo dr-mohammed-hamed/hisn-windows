@@ -82,6 +82,7 @@ public static class Program
                         services.AddSingleton<ISafeInstalledAppsDiscoveryGateway, StubInstalledAppsDiscoveryGateway>();
                         services.AddSingleton<ISafeAppIconExtractorGateway, StubAppIconExtractorGateway>();
                         services.AddSingleton<ISafeUpdateApplierGateway, StubUpdateApplierGateway>();
+                        services.AddSingleton<ISafeLockStateAnchorGateway, StubLockStateAnchorGateway>();
                     }
                     else
 #endif
@@ -99,6 +100,7 @@ public static class Program
                         services.AddSingleton<ISafeInstalledAppsDiscoveryGateway, WindowsInstalledAppsDiscoveryGateway>();
                         services.AddSingleton<ISafeAppIconExtractorGateway, WindowsAppIconExtractorGateway>();
                         services.AddSingleton<ISafeUpdateApplierGateway, WindowsUpdateApplierGateway>();
+                        services.AddSingleton<ISafeLockStateAnchorGateway, WindowsLockStateAnchorGateway>();
                     }
 
                     services.AddSingleton<IWindowsTeardownManager>(sp => new SafeWindowsTeardownManager(
@@ -108,7 +110,8 @@ public static class Program
                         sp.GetRequiredService<ISafeAppFirewallWfpGateway>(),
                         sp.GetRequiredService<ISafeSystemAclGateway>(),
                         AppContext.BaseDirectory,
-                        Path.GetDirectoryName(sp.GetRequiredService<SqliteConnectionFactory>().DatabasePath)));
+                        Path.GetDirectoryName(sp.GetRequiredService<SqliteConnectionFactory>().DatabasePath),
+                        sp.GetRequiredService<ISafeLockStateAnchorGateway>()));
                     services.AddSingleton<IOsEnvironmentAuditor, WindowsEnvironmentAuditor>();
 
                     // Core Domain & Protection Engine Services
@@ -149,7 +152,8 @@ public static class Program
                     {
                         // Hosted Background Services
                         services.AddHostedService<ProtectionOrchestratorService>();
-                        services.AddHostedService<ProtectionSelfHealService>();
+                        services.AddSingleton<ProtectionSelfHealService>();
+                        services.AddHostedService(sp => sp.GetRequiredService<ProtectionSelfHealService>());
                         services.AddHostedService<NamedPipeServerHost>();
                         services.AddSingleton<WatchdogPeerMonitorService>();
                         services.AddHostedService(sp => sp.GetRequiredService<WatchdogPeerMonitorService>());

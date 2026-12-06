@@ -233,18 +233,20 @@ public sealed class NamedPipeIpcIntegrationTests : IAsyncLifetime, IDisposable
     [Fact]
     public async Task GuardianLock_UnlockToken_EmergencyRollback_AndDiagnosticsExport_WorkEndToEndOverIpc()
     {
-        var setPin = await _client.SetGuardianLockAsync("1357", cooldownMinutes: 0, currentPin: null);
-        Assert.True(setPin.Success);
+        var (_, validKey) = Hisn.Core.Security.SelfControlKeyFormat.CreateNewKeyFile();
+        var (_, wrongKey) = Hisn.Core.Security.SelfControlKeyFormat.CreateNewKeyFile();
+        var setLock = await _client.EnableSelfControlLockAsync(SelfControlLockMode.KeyFile, validKey);
+        Assert.True(setLock.Success);
 
         var status = await _client.GetGuardianStatusAsync();
         Assert.NotNull(status);
-        Assert.True(status.HasPin);
+        Assert.Equal(SelfControlLockMode.KeyFile, status.LockMode);
 
-        var wrongUpdate = await _client.SetGuardianLockAsync("2468", cooldownMinutes: 0, currentPin: "0000");
+        var wrongUpdate = await _client.DisableOrRotateSelfControlLockAsync(wrongKey, SelfControlLockMode.Off, null);
         Assert.False(wrongUpdate.Success);
-        Assert.Equal("InvalidPin", wrongUpdate.Status);
+        Assert.Equal("InvalidKeyFile", wrongUpdate.Status);
 
-        var unlock = await _client.RequestUnlockTokenAsync("1357", "Integration test rollback");
+        var unlock = await _client.RequestUnlockTokenAsync(validKey, "Integration test rollback");
         Assert.True(unlock.Success);
         Assert.NotNull(unlock.Token);
 
@@ -260,6 +262,37 @@ public sealed class NamedPipeIpcIntegrationTests : IAsyncLifetime, IDisposable
 
         var badExport = await _client.ExportDiagnosticsAsync(@"\\attacker\share");
         Assert.False(badExport.Success);
+    }
+
+    [Fact]
+    public async Task NamedPipeIpc_SelfControlLock_EnableVerifyUnlockAndEmergencyResetRoundTrip()
+    {
+        var (keyId, keyContent) = Hisn.Core.Security.SelfControlKeyFormat.CreateNewKeyFile();
+        var enableResult = await _client.EnableSelfControlLockAsync(SelfControlLockMode.KeyFile, keyContent);
+        Assert.True(enableResult.Success);
+
+        var snapshot = await _client.GetProtectionSnapshotAsync();
+        Assert.NotNull(snapshot);
+        Assert.Equal(SelfControlLockMode.KeyFile, snapshot.SelfControlLockMode);
+        Assert.False(snapshot.HasPendingEmergencyReset);
+
+        var status = await _client.GetGuardianStatusAsync();
+        Assert.NotNull(status);
+        Assert.Equal(SelfControlLockMode.KeyFile, status.LockMode);
+        Assert.Equal(keyId, status.KeyId);
+
+        var startReset = await _client.RequestEmergencyResetAsync("Lost key in IPC test");
+        Assert.True(startReset.Success);
+
+        var afterResetSnapshot = await _client.GetProtectionSnapshotAsync();
+        Assert.NotNull(afterResetSnapshot);
+        Assert.True(afterResetSnapshot.HasPendingEmergencyReset);
+
+        var cancelReset = await _client.CancelEmergencyResetAsync();
+        Assert.True(cancelReset.Success);
+
+        var disableResult = await _client.DisableOrRotateSelfControlLockAsync(keyContent, SelfControlLockMode.Off, null);
+        Assert.True(disableResult.Success);
     }
 
     private sealed class StubEnvironmentAuditor : IOsEnvironmentAuditor

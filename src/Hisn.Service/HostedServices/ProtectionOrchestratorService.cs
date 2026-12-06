@@ -3,6 +3,7 @@ using Hisn.Core.Engine;
 using Hisn.Core.Models;
 using Hisn.Data.Migrations;
 using Hisn.Data.Repositories;
+using Hisn.Service.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -14,6 +15,7 @@ public sealed class ProtectionOrchestratorService : BackgroundService
     private readonly IPolicyRepository _policyRepository;
     private readonly ProtectionEngine _protectionEngine;
     private readonly IBlackBoxRecorder _recorder;
+    private readonly GuardianLockService? _guardianLockService;
     private readonly ILogger<ProtectionOrchestratorService> _logger;
 
     public ProtectionOrchestratorService(
@@ -21,13 +23,15 @@ public sealed class ProtectionOrchestratorService : BackgroundService
         IPolicyRepository policyRepository,
         ProtectionEngine protectionEngine,
         IBlackBoxRecorder recorder,
-        ILogger<ProtectionOrchestratorService> logger)
+        ILogger<ProtectionOrchestratorService> logger,
+        GuardianLockService? guardianLockService = null)
     {
         _migrator = migrator ?? throw new ArgumentNullException(nameof(migrator));
         _policyRepository = policyRepository ?? throw new ArgumentNullException(nameof(policyRepository));
         _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
         _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _guardianLockService = guardianLockService;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -37,6 +41,12 @@ public sealed class ProtectionOrchestratorService : BackgroundService
         // 1. Initialize & verify SQLite schema (WAL mode)
         await _migrator.MigrateAsync(stoppingToken).ConfigureAwait(false);
         _logger.LogInformation("Database migration verified at version {Version}.", _migrator.TargetVersion);
+
+        // 1b. Reconcile Self-Control Lock state against protected Registry anchor (anti-replay)
+        if (_guardianLockService is not null)
+        {
+            await _guardianLockService.ReconcileStateWithAnchorAsync(stoppingToken).ConfigureAwait(false);
+        }
 
         // 2. Load active device policy
         var policy = await _policyRepository.GetActivePolicyAsync(stoppingToken).ConfigureAwait(false);
