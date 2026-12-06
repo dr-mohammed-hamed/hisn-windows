@@ -50,11 +50,11 @@ public sealed class UiPerformanceGuardrailTests(WpfStaTestFixture wpfSta)
             services.AddSingleton<AccountabilityViewModel>();
             services.AddSingleton<SettingsViewModel>();
             services.AddSingleton<MainWindow>();
-            services.AddTransient<HomePage>();
-            services.AddTransient<SelfControlPage>();
-            services.AddTransient<AppManagementPage>();
-            services.AddTransient<AccountabilityPage>();
-            services.AddTransient<SettingsPage>();
+            services.AddSingleton<HomePage>();
+            services.AddSingleton<SelfControlPage>();
+            services.AddSingleton<AppManagementPage>();
+            services.AddSingleton<AccountabilityPage>();
+            services.AddSingleton<SettingsPage>();
 
             using var provider = services.BuildServiceProvider();
             var mainWindow = provider.GetRequiredService<MainWindow>();
@@ -126,6 +126,99 @@ public sealed class UiPerformanceGuardrailTests(WpfStaTestFixture wpfSta)
         Assert.Equal(ScrollBarVisibility.Auto, homePageOuterScroll);
         Assert.Equal(ScrollBarVisibility.Disabled, appsPageOuterScroll);
         Assert.InRange(realizedContainers, 1, 60);
+    }
+
+    [Fact]
+    public void NavigationView_ReusesSingletonPageInstancesAcrossNavigation()
+    {
+        HomePage? firstHomePage = null;
+        HomePage? secondHomePage = null;
+
+        _wpfSta.Run(() =>
+        {
+            var stubIpc = new FiveHundredAppsIpcClient();
+            var services = new ServiceCollection();
+            services.AddSingleton<LocalizationService>();
+            services.AddSingleton<Hisn.UI.Services.ThemeService>();
+            services.AddSingleton<IIpcClient>(stubIpc);
+            services.AddSingleton<INavigationViewPageProvider, DependencyInjectionNavigationViewPageProvider>();
+            services.AddSingleton<INavigationService, NavigationService>();
+            services.AddSingleton<ISnackbarService, SnackbarService>();
+            services.AddSingleton<IContentDialogService, ContentDialogService>();
+            services.AddSingleton<MainViewModel>();
+            services.AddSingleton<HomeViewModel>();
+            services.AddSingleton<SelfControlViewModel>();
+            services.AddSingleton<AppManagementViewModel>();
+            services.AddSingleton<AccountabilityViewModel>();
+            services.AddSingleton<SettingsViewModel>();
+            services.AddSingleton<MainWindow>();
+            services.AddSingleton<HomePage>();
+            services.AddSingleton<SelfControlPage>();
+            services.AddSingleton<AppManagementPage>();
+            services.AddSingleton<AccountabilityPage>();
+            services.AddSingleton<SettingsPage>();
+
+            using var provider = services.BuildServiceProvider();
+            var mainWindow = provider.GetRequiredService<MainWindow>();
+            var previousMainWindow = Application.Current.MainWindow;
+            Application.Current.MainWindow = mainWindow;
+
+            mainWindow.ShowInTaskbar = false;
+            mainWindow.ShowActivated = false;
+            mainWindow.Opacity = 0;
+
+            var frame = new DispatcherFrame();
+            Exception? testException = null;
+
+            mainWindow.Loaded += (_, _) =>
+            {
+                try
+                {
+                    var nav = Assert.IsType<NavigationView>(mainWindow.FindName("RootNavigation"));
+                    PumpUi(mainWindow);
+
+                    var presenter = FindVisualChild<NavigationViewContentPresenter>(nav);
+                    Assert.NotNull(presenter);
+
+                    firstHomePage = Assert.IsType<HomePage>(presenter.Content);
+
+                    nav.Navigate(typeof(SelfControlPage));
+                    PumpUi(mainWindow);
+                    Assert.IsType<SelfControlPage>(presenter.Content);
+
+                    nav.Navigate(typeof(HomePage));
+                    PumpUi(mainWindow);
+                    secondHomePage = Assert.IsType<HomePage>(presenter.Content);
+                }
+                catch (Exception ex)
+                {
+                    testException = ex;
+                }
+                finally
+                {
+                    mainWindow.Hide();
+                    if (mainWindow.FindName("TrayIcon") is IDisposable trayIcon)
+                    {
+                        trayIcon.Dispose();
+                    }
+
+                    Wpf.Ui.Appearance.SystemThemeWatcher.UnWatch(mainWindow);
+                    Application.Current.MainWindow = previousMainWindow;
+                    frame.Continue = false;
+                }
+            };
+
+            mainWindow.Show();
+            Dispatcher.PushFrame(frame);
+
+            if (testException is not null)
+            {
+                throw new InvalidOperationException("WPF singleton page navigation test failed.", testException);
+            }
+        });
+
+        Assert.NotNull(firstHomePage);
+        Assert.Same(firstHomePage, secondHomePage);
     }
 
     [Fact]

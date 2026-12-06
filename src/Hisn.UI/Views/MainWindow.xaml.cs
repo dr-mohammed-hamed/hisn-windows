@@ -19,6 +19,8 @@ public partial class MainWindow : FluentWindow
     private bool _isExplicitExit;
     private bool _hasInitialNavigated;
     private bool _isThemeWatcherActive;
+    private NavigationViewContentPresenter? _cachedContentPresenter;
+    private DynamicScrollViewer? _cachedOuterScrollViewer;
 
     public MainWindow(
         MainViewModel viewModel,
@@ -221,10 +223,27 @@ public partial class MainWindow : FluentWindow
         ApplyPageScrollMode(args.Page);
     }
 
+    private (NavigationViewContentPresenter? Presenter, DynamicScrollViewer? ScrollViewer) GetNavigationContainers()
+    {
+        if (_cachedContentPresenter is null || VisualTreeHelper.GetParent(_cachedContentPresenter) is null)
+        {
+            _cachedContentPresenter = FindVisualChild<NavigationViewContentPresenter>(RootNavigation);
+            _cachedOuterScrollViewer = null;
+        }
+
+        if (_cachedContentPresenter is not null &&
+            (_cachedOuterScrollViewer is null || VisualTreeHelper.GetParent(_cachedOuterScrollViewer) is null))
+        {
+            _cachedOuterScrollViewer = FindVisualChild<DynamicScrollViewer>(_cachedContentPresenter);
+        }
+
+        return (_cachedContentPresenter, _cachedOuterScrollViewer);
+    }
+
     private void ApplyPageScrollMode(object? navigatedPage)
     {
-        if (FindVisualChild<NavigationViewContentPresenter>(RootNavigation) is not { } presenter ||
-            FindVisualChild<DynamicScrollViewer>(presenter) is not { } scrollViewer)
+        var (presenter, scrollViewer) = GetNavigationContainers();
+        if (presenter is null || scrollViewer is null)
         {
             return;
         }
@@ -258,9 +277,10 @@ public partial class MainWindow : FluentWindow
         // NavigationViewContentPresenter derives from Frame (InheritanceBehavior.SkipToAppNow),
         // which prevents its DynamicScrollViewer template child and navigated Pages from inheriting
         // MainWindow.FlowDirection on initial load.
-        if (FindVisualChild<NavigationViewContentPresenter>(RootNavigation) is { } presenter)
+        var (presenter, scrollViewer) = GetNavigationContainers();
+        if (presenter is not null)
         {
-            if (FindVisualChild<DynamicScrollViewer>(presenter) is { } scrollViewer &&
+            if (scrollViewer is not null &&
                 scrollViewer.FlowDirection != direction)
             {
                 scrollViewer.FlowDirection = direction;

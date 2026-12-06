@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Hisn.UI.Services;
 using Hisn.UI.ViewModels;
@@ -14,7 +15,9 @@ public partial class SelfControlPage : Page, IDisposable
     private readonly SelfControlViewModel _viewModel;
     private readonly LocalizationService? _localizationService;
     private readonly IContentDialogService? _contentDialogService;
+    private readonly DispatcherTimer _suggestionDebounceTimer;
     private CancellationTokenSource? _lifetimeCts;
+    private string _pendingSuggestionText = string.Empty;
     private bool _suppressNextQuerySubmit;
 
     public SelfControlPage(
@@ -30,6 +33,12 @@ public partial class SelfControlPage : Page, IDisposable
 
         Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
+
+        _suggestionDebounceTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(120)
+        };
+        _suggestionDebounceTimer.Tick += OnSuggestionDebounceTick;
     }
 
     private void OnPinCleared(object? sender, EventArgs e) => GuardianPinBox.Password = string.Empty;
@@ -51,10 +60,7 @@ public partial class SelfControlPage : Page, IDisposable
                 _viewModel.PromptGuardianAuthorizationAsync = ShowGuardianDialogAsync;
             }
 
-            if (_viewModel.LoadPolicyCommand.CanExecute(null))
-            {
-                await _viewModel.LoadPolicyCommand.ExecuteAsync(null);
-            }
+            await _viewModel.LoadPolicyIfStaleAsync(_lifetimeCts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -73,6 +79,7 @@ public partial class SelfControlPage : Page, IDisposable
             _viewModel.PromptGuardianAuthorizationAsync = null;
         }
 
+        _suggestionDebounceTimer.Stop();
         _viewModel.PinInputCleared -= OnPinCleared;
         CancelActiveViewModelCommands();
         _lifetimeCts?.Cancel();
@@ -142,18 +149,40 @@ public partial class SelfControlPage : Page, IDisposable
 
         _suppressNextQuerySubmit = false;
         var text = args.Text ?? string.Empty;
+        _pendingSuggestionText = text;
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            _suggestionDebounceTimer.Stop();
+            ApplySuggestionInput(text);
+            return;
+        }
+
+        _suggestionDebounceTimer.Stop();
+        _suggestionDebounceTimer.Start();
+    }
+
+    private void OnSuggestionDebounceTick(object? sender, EventArgs e)
+    {
+        _suggestionDebounceTimer.Stop();
+        ApplySuggestionInput(_pendingSuggestionText);
+    }
+
+    private void ApplySuggestionInput(string text)
+    {
         if (!string.Equals(_viewModel.NewBlockedDomain, text, StringComparison.Ordinal))
         {
             _viewModel.NewBlockedDomain = text;
         }
 
-        sender.IsSuggestionListOpen = !string.IsNullOrWhiteSpace(text) && _viewModel.Suggestions.Count > 0;
+        SmartBlockInputBox.IsSuggestionListOpen = !string.IsNullOrWhiteSpace(text) && _viewModel.Suggestions.Count > 0;
     }
 
     private async void OnSmartInputSuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
     {
         try
         {
+            _suggestionDebounceTimer.Stop();
             sender.IsSuggestionListOpen = false;
             if (args.SelectedItem is SiteSuggestionItem item)
             {
@@ -184,6 +213,7 @@ public partial class SelfControlPage : Page, IDisposable
 
         try
         {
+            _suggestionDebounceTimer.Stop();
             sender.IsSuggestionListOpen = false;
             await _viewModel.SubmitBlockedInputCommand.ExecuteAsync(args.QueryText);
         }
@@ -306,8 +336,62 @@ public partial class SelfControlPage : Page, IDisposable
     private string GetLocalizedString(string key) =>
         _localizationService?.GetString(key) ?? (Application.Current?.TryFindResource(key) as string ?? key);
 
+    private void OnInnerListPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (sender is not DependencyObject listControl || e.Handled)
+        {
+            return;
+        }
+
+        var innerScrollViewer = FindVisualChild<ScrollViewer>(listControl);
+        var shouldForwardToParent = innerScrollViewer is null ||
+            innerScrollViewer.ScrollableHeight <= 0 ||
+            (e.Delta > 0 && innerScrollViewer.VerticalOffset <= 0) ||
+            (e.Delta < 0 && innerScrollViewer.VerticalOffset >= innerScrollViewer.ScrollableHeight);
+
+        if (!shouldForwardToParent)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var parentEventArgs = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = UIElement.MouseWheelEvent,
+            Source = sender
+        };
+
+        if (VisualTreeHelper.GetParent(listControl) is UIElement parentElement)
+        {
+            parentElement.RaiseEvent(parentEventArgs);
+        }
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            if (FindVisualChild<T>(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
     public void Dispose()
     {
+        Loaded -= OnPageLoaded;
+        Unloaded -= OnPageUnloaded;
+        _suggestionDebounceTimer.Stop();
+        _suggestionDebounceTimer.Tick -= OnSuggestionDebounceTick;
         if (ReferenceEquals(_viewModel.PromptGuardianAuthorizationAsync?.Target, this))
         {
             _viewModel.PromptGuardianAuthorizationAsync = null;

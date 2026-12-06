@@ -41,11 +41,11 @@ public class UiFlowDirectionGuardrailTests(WpfStaTestFixture wpfSta)
             services.AddSingleton<AccountabilityViewModel>();
             services.AddSingleton<SettingsViewModel>();
             services.AddSingleton<MainWindow>();
-            services.AddTransient<HomePage>();
-            services.AddTransient<SelfControlPage>();
-            services.AddTransient<AppManagementPage>();
-            services.AddTransient<AccountabilityPage>();
-            services.AddTransient<SettingsPage>();
+            services.AddSingleton<HomePage>();
+            services.AddSingleton<SelfControlPage>();
+            services.AddSingleton<AppManagementPage>();
+            services.AddSingleton<AccountabilityPage>();
+            services.AddSingleton<SettingsPage>();
 
             using var provider = services.BuildServiceProvider();
             var localization = provider.GetRequiredService<LocalizationService>();

@@ -38,7 +38,9 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
     private readonly SemaphoreSlim _operationLock = new(1, 1);
     private readonly object _pendingSaveSync = new();
 
+    private const long PolicyCacheValidityMilliseconds = 30_000;
     private DevicePolicyBundle? _loadedPolicy;
+    private long _lastPolicyLoadedTimestampMs = -1;
     private DevicePolicyBundle? _pendingWeakeningPolicy;
     private string? _pendingSuccessToast;
     private bool _suppressAutoSave;
@@ -395,6 +397,18 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
         }
     }
 
+    public Task LoadPolicyIfStaleAsync(CancellationToken cancellationToken = default)
+    {
+        if (_loadedPolicy is not null &&
+            _lastPolicyLoadedTimestampMs >= 0 &&
+            (Environment.TickCount64 - _lastPolicyLoadedTimestampMs) < PolicyCacheValidityMilliseconds)
+        {
+            return Task.CompletedTask;
+        }
+
+        return LoadPolicyAsync(cancellationToken);
+    }
+
     [RelayCommand]
     private async Task LoadPolicyAsync(CancellationToken cancellationToken)
     {
@@ -426,6 +440,7 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
                 ShowBrowserReloadHint = false;
                 IsGuardianPromptVisible = false;
                 ApplyPolicyToView(policy);
+                _lastPolicyLoadedTimestampMs = Environment.TickCount64;
             }
             else
             {
@@ -1271,6 +1286,7 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
+            _lastPolicyLoadedTimestampMs = -1;
             if (_loadedPolicy is not null)
             {
                 ApplyPolicyToView(_loadedPolicy);

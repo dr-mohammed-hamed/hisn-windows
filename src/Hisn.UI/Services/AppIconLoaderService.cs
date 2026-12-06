@@ -13,6 +13,7 @@ public sealed class AppIconLoaderService : IDisposable
     private readonly ConcurrentDictionary<string, Task<ImageSource?>> _inFlight = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _ipcConcurrencyGate = new(4, 4);
     private readonly CancellationTokenSource _disposeCts = new();
+    private int _disposed;
 
     public AppIconLoaderService(IIpcClient ipcClient)
     {
@@ -21,7 +22,7 @@ public sealed class AppIconLoaderService : IDisposable
 
     public bool TryGetCached(string normalizedPath, out ImageSource? icon)
     {
-        if (_memoryCache.TryGetValue(normalizedPath, out var cached))
+        if (!string.IsNullOrWhiteSpace(normalizedPath) && _memoryCache.TryGetValue(normalizedPath, out var cached))
         {
             icon = cached;
             return true;
@@ -36,7 +37,7 @@ public sealed class AppIconLoaderService : IDisposable
         string? initialIconCachePath,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(normalizedPath) || _disposeCts.IsCancellationRequested)
+        if (string.IsNullOrWhiteSpace(normalizedPath) || Volatile.Read(ref _disposed) != 0)
         {
             return null;
         }
@@ -48,9 +49,19 @@ public sealed class AppIconLoaderService : IDisposable
             return cached;
         }
 
+        CancellationToken disposeToken;
+        try
+        {
+            disposeToken = _disposeCts.Token;
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+
         var sharedTask = _inFlight.GetOrAdd(
             normalizedPath,
-            key => LoadAndCacheCoreAsync(key, initialIconCachePath, _disposeCts.Token));
+            key => LoadAndCacheCoreAsync(key, initialIconCachePath, disposeToken));
 
         return await sharedTask.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -63,8 +74,10 @@ public sealed class AppIconLoaderService : IDisposable
         try
         {
             var pngPath = initialIconCachePath;
+            var hasLocalCache = !string.IsNullOrWhiteSpace(pngPath) &&
+                await Task.Run(() => File.Exists(pngPath), cancellationToken).ConfigureAwait(false);
 
-            if (string.IsNullOrWhiteSpace(pngPath) || !File.Exists(pngPath))
+            if (!hasLocalCache)
             {
                 await _ipcConcurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
@@ -74,11 +87,24 @@ public sealed class AppIconLoaderService : IDisposable
                 }
                 finally
                 {
-                    _ipcConcurrencyGate.Release();
+                    if (Volatile.Read(ref _disposed) == 0)
+                    {
+                        try
+                        {
+                            _ipcConcurrencyGate.Release();
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            // Disposed concurrently while in-flight
+                        }
+                    }
                 }
+
+                hasLocalCache = !string.IsNullOrWhiteSpace(pngPath) &&
+                    await Task.Run(() => File.Exists(pngPath), cancellationToken).ConfigureAwait(false);
             }
 
-            if (string.IsNullOrWhiteSpace(pngPath) || !File.Exists(pngPath))
+            if (!hasLocalCache || string.IsNullOrWhiteSpace(pngPath))
             {
                 return null;
             }
@@ -95,7 +121,11 @@ public sealed class AppIconLoaderService : IDisposable
         {
             return null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException or TimeoutException)
         {
             return null;
         }
@@ -126,8 +156,15 @@ public sealed class AppIconLoaderService : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         _disposeCts.Cancel();
         _disposeCts.Dispose();
         _ipcConcurrencyGate.Dispose();
+        _inFlight.Clear();
+        _memoryCache.Clear();
     }
 }

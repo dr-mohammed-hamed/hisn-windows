@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Windows;
 
 namespace Hisn.UI.Services;
@@ -10,6 +11,8 @@ public enum SupportedLanguage
 
 public sealed class LocalizationService
 {
+    private readonly ConcurrentDictionary<string, string> _stringCache = new(StringComparer.Ordinal);
+
     public event EventHandler? LanguageChanged;
 
     public SupportedLanguage CurrentLanguage { get; private set; } = SupportedLanguage.Arabic;
@@ -18,7 +21,29 @@ public sealed class LocalizationService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         _ = CurrentLanguage;
-        return Application.Current?.TryFindResource(key) as string ?? key;
+
+        if (_stringCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var app = Application.Current;
+        if (app is null)
+        {
+            return key;
+        }
+
+        object? resource = app.Dispatcher.CheckAccess()
+            ? app.TryFindResource(key)
+            : app.Dispatcher.Invoke(() => app.TryFindResource(key));
+
+        if (resource is string resolved)
+        {
+            _stringCache[key] = resolved;
+            return resolved;
+        }
+
+        return key;
     }
 
     public void ApplyLanguage(SupportedLanguage language)
@@ -40,6 +65,7 @@ public sealed class LocalizationService
         if (app is null)
         {
             CurrentLanguage = language;
+            _stringCache.Clear();
             return;
         }
 
@@ -64,6 +90,7 @@ public sealed class LocalizationService
         }
 
         CurrentLanguage = language;
+        _stringCache.Clear();
         var dictUri = new Uri(resourcePath, UriKind.Absolute);
         var newDict = new ResourceDictionary { Source = dictUri };
 

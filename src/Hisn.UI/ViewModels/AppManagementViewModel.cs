@@ -25,6 +25,9 @@ public sealed partial class AppRowViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasAppIcon))]
     private ImageSource? _appIcon;
 
+    [ObservableProperty]
+    private bool _showTechnicalDetails;
+
     public string NormalizedPath { get; }
     public string DisplayName { get; }
     public AppTrustTier TrustTier { get; }
@@ -246,13 +249,15 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         _ipcClient = ipcClient ?? throw new ArgumentNullException(nameof(ipcClient));
         _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
         _iconLoader = iconLoader;
-        _localizationService.LanguageChanged += (_, _) =>
+        _localizationService.LanguageChanged += OnLanguageChanged;
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        foreach (var app in _allApps)
         {
-            foreach (var app in _allApps)
-            {
-                app.RefreshLocalizedText();
-            }
-        };
+            app.RefreshLocalizedText();
+        }
     }
 
     public async Task EnsureRowIconLoadedAsync(AppRowViewModel? row, CancellationToken cancellationToken = default)
@@ -304,6 +309,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         if (!value && (IsFilterBackground || IsFilterSystem || IsFilterAll))
         {
             SelectedFilter = FilterApps;
+        }
+    }
+
+    partial void OnShowTechnicalRowDetailsChanged(bool value)
+    {
+        foreach (var app in _allApps)
+        {
+            app.ShowTechnicalDetails = value;
         }
     }
 
@@ -394,10 +407,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             foreach (var dto in response.Apps)
             {
                 existingRules.TryGetValue(dto.NormalizedPath, out var existingRule);
-                _allApps.Add(new AppRowViewModel(
+                var row = new AppRowViewModel(
                     dto,
                     _localizationService,
-                    pinnedPublisher: existingRule?.PinnedPublisher));
+                    pinnedPublisher: existingRule?.PinnedPublisher)
+                {
+                    ShowTechnicalDetails = ShowTechnicalRowDetails
+                };
+                _allApps.Add(row);
             }
 
             _lastLoadedTimestampMs = Environment.TickCount64;
@@ -576,7 +593,10 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
                 response.App,
                 _localizationService,
                 pinnedPublisher: pinnedPublisher,
-                isManuallyAdded: true);
+                isManuallyAdded: true)
+            {
+                ShowTechnicalDetails = ShowTechnicalRowDetails
+            };
 
             if (existingIndex >= 0)
             {
@@ -624,13 +644,13 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
 
     private async Task<bool> PersistPolicyAsync(CancellationToken cancellationToken)
     {
-        ProtectionSnapshotDto? snapshot;
         try
         {
-            snapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
+            var snapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
             if (snapshot?.ActivePolicy is { } activePolicy)
             {
                 _loadedPolicy = activePolicy;
+                _lastLoadedTimestampMs = Environment.TickCount64;
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -722,6 +742,7 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             if (firstFailure is null && results.Count > 0)
             {
                 _loadedPolicy = updatedPolicy;
+                _lastLoadedTimestampMs = Environment.TickCount64;
                 _pendingWeakeningPolicy = null;
                 StatusMessage = _localizationService.GetString("AppsSaveSuccess");
                 return true;
@@ -933,5 +954,9 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         BlockedAppsCount = _allApps.Count(static a => !a.IsAllowed);
     }
 
-    public void Dispose() => _operationLock.Dispose();
+    public void Dispose()
+    {
+        _localizationService.LanguageChanged -= OnLanguageChanged;
+        _operationLock.Dispose();
+    }
 }

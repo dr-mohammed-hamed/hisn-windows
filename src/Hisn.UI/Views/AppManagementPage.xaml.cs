@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using Hisn.UI.Services;
@@ -9,8 +10,11 @@ namespace Hisn.UI.Views;
 
 public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposable
 {
+    private sealed record RowIconLoadRegistration(AppRowViewModel Row, CancellationTokenSource Cts);
+
     private readonly AppManagementViewModel _viewModel;
     private readonly LocalizationService _localizationService;
+    private readonly ConditionalWeakTable<FrameworkElement, RowIconLoadRegistration> _rowIconLoadTokens = [];
     private CancellationTokenSource? _lifetimeCts;
 
     public AppManagementPage(AppManagementViewModel viewModel, LocalizationService localizationService)
@@ -49,33 +53,105 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
 
     private async void OnAppRowLoaded(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: AppRowViewModel row })
+        try
         {
-            await LoadRowIconSafelyAsync(row);
+            if (sender is FrameworkElement element && element.DataContext is AppRowViewModel row)
+            {
+                await LoadRowIconSafelyAsync(element, row);
+            }
+        }
+        catch (Exception)
+        {
+            // Never crash the WPF Dispatcher from async void
         }
     }
 
     private async void OnAppRowDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (e.NewValue is AppRowViewModel row)
+        try
         {
-            await LoadRowIconSafelyAsync(row);
+            if (sender is FrameworkElement element)
+            {
+                if (e.NewValue is AppRowViewModel row)
+                {
+                    if (_rowIconLoadTokens.TryGetValue(element, out var active) && ReferenceEquals(active.Row, row))
+                    {
+                        return;
+                    }
+
+                    CancelRowIconLoad(element);
+                    await LoadRowIconSafelyAsync(element, row);
+                }
+                else
+                {
+                    CancelRowIconLoad(element);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Never crash the WPF Dispatcher from async void
         }
     }
 
-    private async Task LoadRowIconSafelyAsync(AppRowViewModel row)
+    private void CancelRowIconLoad(FrameworkElement element)
     {
+        if (_rowIconLoadTokens.TryGetValue(element, out var existing))
+        {
+            _rowIconLoadTokens.Remove(element);
+            existing.Cts.Cancel();
+            existing.Cts.Dispose();
+        }
+    }
+
+    private async Task LoadRowIconSafelyAsync(FrameworkElement container, AppRowViewModel row)
+    {
+        if (row.HasAppIcon)
+        {
+            return;
+        }
+
+        if (_rowIconLoadTokens.TryGetValue(container, out var active) && ReferenceEquals(active.Row, row))
+        {
+            return;
+        }
+
+        CancelRowIconLoad(container);
+
+        if (_lifetimeCts is not { } lifetimeCts)
+        {
+            return;
+        }
+
+        CancellationTokenSource? rowCts = null;
         try
         {
-            await _viewModel.EnsureRowIconLoadedAsync(row, _lifetimeCts?.Token ?? CancellationToken.None);
+            rowCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeCts.Token);
+            _rowIconLoadTokens.AddOrUpdate(container, new RowIconLoadRegistration(row, rowCts));
+            await _viewModel.EnsureRowIconLoadedAsync(row, rowCts.Token);
         }
         catch (OperationCanceledException)
         {
-            // Page unloaded
+            // Row recycled or page unloaded
+        }
+        catch (ObjectDisposedException)
+        {
+            // Page unloaded concurrently
         }
         catch (Exception)
         {
             // Keep fallback SymbolIcon; never crash the WPF Dispatcher from async void
+        }
+        finally
+        {
+            if (rowCts is not null &&
+                _rowIconLoadTokens.TryGetValue(container, out var current) &&
+                ReferenceEquals(current.Cts, rowCts))
+            {
+                _rowIconLoadTokens.Remove(container);
+            }
+
+            rowCts?.Dispose();
         }
     }
 
@@ -193,6 +269,8 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
 
     public void Dispose()
     {
+        Loaded -= OnPageLoaded;
+        Unloaded -= OnPageUnloaded;
         if (ReferenceEquals(_viewModel.ConfirmWarningAsync?.Target, this))
         {
             _viewModel.ConfirmWarningAsync = null;

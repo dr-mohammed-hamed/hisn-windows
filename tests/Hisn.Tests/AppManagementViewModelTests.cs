@@ -337,6 +337,36 @@ public sealed class AppManagementViewModelTests
         Assert.Equal("Google LLC", chromeRule.PinnedPublisher);
     }
 
+    [Fact]
+    public async Task ShowTechnicalRowDetails_PropagatesToExistingAndNewlyLoadedRows()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(
+                @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                "Google Chrome",
+                AppTrustTier.UserManaged,
+                IsAllowed: true,
+                IsRunning: true,
+                SignatureStatus: AppSignatureStatus.ValidSigned,
+                PublisherName: "Google LLC",
+                WarningReasonKey: null)
+        ]);
+        using var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        await viewModel.LoadAppsAsync();
+        Assert.All(viewModel.FilteredApps, row => Assert.False(row.ShowTechnicalDetails));
+
+        viewModel.ShowTechnicalRowDetails = true;
+        Assert.All(viewModel.FilteredApps, row => Assert.True(row.ShowTechnicalDetails));
+
+        await viewModel.RefreshAppsAsync();
+        Assert.All(viewModel.FilteredApps, row => Assert.True(row.ShowTechnicalDetails));
+
+        viewModel.ShowTechnicalRowDetails = false;
+        Assert.All(viewModel.FilteredApps, row => Assert.False(row.ShowTechnicalDetails));
+    }
+
     private sealed class FakeAppIpcClient(IReadOnlyList<ManagedAppItemDto> initialApps) : IIpcClient
     {
         public List<DevicePolicyBundle> UpdatedPolicies { get; } = [];

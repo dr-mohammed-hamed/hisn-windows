@@ -44,17 +44,12 @@
            AllowsTransparency="True"
            PopupAnimation="Fade">
       <Border Width="480"
-              Margin="8"
+              Margin="4"
               Padding="14"
               CornerRadius="10"
               BorderThickness="1"
               BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
               Background="{DynamicResource ApplicationBackgroundBrush}">
-        <Border.Effect>
-          <DropShadowEffect BlurRadius="18"
-                            ShadowDepth="4"
-                            Opacity="0.24" />
-        </Border.Effect>
         <StackPanel>
           <controls:SettingRowHeaderControl Icon="Shield24"
                                             Title="{DynamicResource AppsFirewallPolicyTitle}"
@@ -377,7 +372,7 @@
                                FontSize="12"
                                TextTrimming="CharacterEllipsis"
                                HorizontalAlignment="Left"
-                               Visibility="{Binding DataContext.ShowTechnicalRowDetails, RelativeSource={RelativeSource AncestorType=Page}, Converter={StaticResource BoolToVisibility}}"
+                               Visibility="{Binding ShowTechnicalDetails, Converter={StaticResource BoolToVisibility}}"
                                Margin="0,4,0,0" />
 
                     <!-- Signature & Status Badges -->
@@ -391,7 +386,7 @@
                               BorderThickness="1"
                               BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                               Background="{DynamicResource SubtleFillColorSecondaryBrush}"
-                              Visibility="{Binding DataContext.ShowTechnicalRowDetails, RelativeSource={RelativeSource AncestorType=Page}, Converter={StaticResource BoolToVisibility}}">
+                              Visibility="{Binding ShowTechnicalDetails, Converter={StaticResource BoolToVisibility}}">
                         <ui:TextBlock Text="{Binding SignatureBadgeText}"
                                       FontTypography="Caption"
                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />

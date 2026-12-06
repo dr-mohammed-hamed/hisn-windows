@@ -23,6 +23,8 @@ public sealed partial class HomeViewModel : ObservableObject
     private readonly LocalizationService _localizationService;
     private ProtectionSnapshotDto? _lastSnapshot;
     private bool _hasAttemptedLoad;
+    private const long CacheValidityMilliseconds = 15_000;
+    private long _lastLoadedTimestampMs = -1;
 
     [ObservableProperty]
     private bool _isProtected;
@@ -76,6 +78,18 @@ public sealed partial class HomeViewModel : ObservableObject
         _localizationService.LanguageChanged += (_, _) => ApplySnapshotToUi();
     }
 
+    public Task RefreshStatusIfStaleAsync(CancellationToken cancellationToken = default)
+    {
+        if (_lastSnapshot is not null &&
+            _lastLoadedTimestampMs >= 0 &&
+            (Environment.TickCount64 - _lastLoadedTimestampMs) < CacheValidityMilliseconds)
+        {
+            return Task.CompletedTask;
+        }
+
+        return RefreshStatusAsync(cancellationToken);
+    }
+
     [RelayCommand]
     private async Task RefreshStatusAsync(CancellationToken cancellationToken)
     {
@@ -84,6 +98,10 @@ public sealed partial class HomeViewModel : ObservableObject
         {
             _lastSnapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
             _hasAttemptedLoad = true;
+            if (_lastSnapshot is not null)
+            {
+                _lastLoadedTimestampMs = Environment.TickCount64;
+            }
             ApplySnapshotToUi();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
