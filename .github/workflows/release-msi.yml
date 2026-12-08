@@ -36,7 +36,7 @@ jobs:
         shell: pwsh
         run: .\installer\Hisn.Installer\Build-Msi.ps1 -PublishOnly
 
-      - name: Package unsigned executables for SignPath
+      - name: Stage unsigned executables for SignPath
         if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
         shell: pwsh
         run: |
@@ -44,48 +44,49 @@ jobs:
           Copy-Item artifacts\publish\win-x64\Hisn.Service.exe artifacts\unsigned-exes\
           Copy-Item artifacts\publish\win-x64\Hisn.Watchdog.exe artifacts\unsigned-exes\
           Copy-Item artifacts\publish\win-x64\Hisn.UI.exe artifacts\unsigned-exes\
-          Compress-Archive -Path artifacts\unsigned-exes\* -DestinationPath artifacts\Hisn-unsigned-exes.zip -Force
+
+      - name: Upload unsigned executables artifact
+        id: upload_unsigned_exes
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-exes
+          path: artifacts/unsigned-exes/
 
       - name: Submit executables signing request to SignPath.io
         if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-        uses: signpath/github-action-submit-signing-request@v1
+        uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
           signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
-          input-artifact-path: artifacts\Hisn-unsigned-exes.zip
-          output-artifact-path: artifacts\Hisn-signed-exes.zip
+          github-artifact-id: ${{ steps.upload_unsigned_exes.outputs.artifact-id }}
+          output-artifact-directory: artifacts/publish/win-x64
           wait-for-completion: true
-
-      - name: Stage signed executables into publish directory
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-        shell: pwsh
-        run: |
-          Expand-Archive -Path artifacts\Hisn-signed-exes.zip -DestinationPath artifacts\publish\win-x64 -Force
 
       - name: Build MSI installer
         shell: pwsh
         run: .\installer\Hisn.Installer\Build-Msi.ps1 -PackageOnly
 
-      - name: Package unsigned MSI for SignPath
+      - name: Upload unsigned MSI artifact
+        id: upload_unsigned_msi
         if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path artifacts\unsigned-msi | Out-Null
-          Copy-Item artifacts\installer\*.msi artifacts\unsigned-msi\
-          Compress-Archive -Path artifacts\unsigned-msi\* -DestinationPath artifacts\Hisn-unsigned-msi.zip -Force
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-msi
+          path: artifacts/installer/*.msi
 
       - name: Submit MSI signing request to SignPath.io
         if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-        uses: signpath/github-action-submit-signing-request@v1
+        uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
           signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
-          input-artifact-path: artifacts\Hisn-unsigned-msi.zip
-          output-artifact-path: artifacts\Hisn-signed-msi.zip
+          github-artifact-id: ${{ steps.upload_unsigned_msi.outputs.artifact-id }}
+          output-artifact-directory: artifacts/signed-msi
           wait-for-completion: true
 
       - name: Prepare release assets & SHA-256 checksums
@@ -95,10 +96,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path artifacts\release | Out-Null
           $hasSignPath = $env:HAS_SIGNPATH -eq 'true'
-          if (Test-Path artifacts\Hisn-signed-msi.zip) {
-            Expand-Archive -Path artifacts\Hisn-signed-msi.zip -DestinationPath artifacts\release -Force
+          if (Test-Path artifacts\signed-msi\*.msi) {
+            Copy-Item artifacts\signed-msi\*.msi artifacts\release\
           } elseif ($hasSignPath -and ($env:GITHUB_REF -like 'refs/tags/v*')) {
-            throw "Signed MSI bundle not produced for release tag '$env:GITHUB_REF'. Refusing to publish unsigned release assets while SignPath is enabled."
+            throw "Signed MSI was not produced for release tag '$env:GITHUB_REF'. Refusing to publish unsigned release assets while SignPath is enabled."
           } else {
             Write-Output "::warning::Publishing unsigned MSI because SIGNPATH_API_TOKEN is not configured."
             Copy-Item artifacts\installer\*.msi artifacts\release\
