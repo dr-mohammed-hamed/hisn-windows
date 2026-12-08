@@ -13,6 +13,8 @@ jobs:
   build-and-release:
     name: Build, Test, Sign & Release MSI
     runs-on: windows-latest
+    env:
+      SIGNPATH_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
 
     steps:
       - name: Checkout repository
@@ -37,7 +39,7 @@ jobs:
         run: .\installer\Hisn.Installer\Build-Msi.ps1 -PublishOnly
 
       - name: Stage unsigned executables for SignPath
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        if: env.SIGNPATH_ENABLED == 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts\unsigned-exes | Out-Null
@@ -47,14 +49,14 @@ jobs:
 
       - name: Upload unsigned executables artifact
         id: upload_unsigned_exes
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: unsigned-exes
           path: artifacts/unsigned-exes/
 
       - name: Submit executables signing request to SignPath.io
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -71,14 +73,14 @@ jobs:
 
       - name: Upload unsigned MSI artifact
         id: upload_unsigned_msi
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: unsigned-msi
           path: artifacts/installer/*.msi
 
       - name: Submit MSI signing request to SignPath.io
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -90,12 +92,10 @@ jobs:
           wait-for-completion: true
 
       - name: Prepare release assets & SHA-256 checksums
-        env:
-          HAS_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts\release | Out-Null
-          $hasSignPath = $env:HAS_SIGNPATH -eq 'true'
+          $hasSignPath = $env:SIGNPATH_ENABLED -eq 'true'
           if (Test-Path artifacts\signed-msi\*.msi) {
             Copy-Item artifacts\signed-msi\*.msi artifacts\release\
           } elseif ($hasSignPath -and ($env:GITHUB_REF -like 'refs/tags/v*')) {
