@@ -349,6 +349,9 @@ public sealed class UninstallDelayAndHardeningTests
 
         public Task WaitForServiceStateChangeAsync(string serviceName, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+
+        public Task<bool> StopServiceAsync(string serviceName, TimeSpan waitTimeout, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
     }
 
     [Fact]

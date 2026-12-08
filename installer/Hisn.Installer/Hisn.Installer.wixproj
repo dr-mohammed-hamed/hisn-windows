@@ -2,14 +2,13 @@
   <PropertyGroup>
     <OutputName>Hisn-win-x64</OutputName>
     <InstallerPlatform>x64</InstallerPlatform>
-    <ServicePublishDir Condition="'$(ServicePublishDir)' == ''">..\..\artifacts\publish\service</ServicePublishDir>
-    <WatchdogPublishDir Condition="'$(WatchdogPublishDir)' == ''">..\..\artifacts\publish\watchdog</WatchdogPublishDir>
-    <UiPublishDir Condition="'$(UiPublishDir)' == ''">..\..\artifacts\publish\ui</UiPublishDir>
-    <DefineConstants>ServicePublishDir=$(ServicePublishDir);WatchdogPublishDir=$(WatchdogPublishDir);UiPublishDir=$(UiPublishDir)</DefineConstants>
+    <PublishDir Condition="'$(PublishDir)' == ''">..\..\artifacts\publish\win-x64</PublishDir>
+    <RepoRoot Condition="'$(RepoRoot)' == ''">..\..</RepoRoot>
+    <DefineConstants>PublishDir=$(PublishDir);RepoRoot=$(RepoRoot)</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
-    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Util.wixext" />
+    <PackageReference Include="WixToolset.UI.wixext" />
   </ItemGroup>
 </Project>

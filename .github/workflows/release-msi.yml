@@ -23,9 +23,6 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Install WiX Toolset CLI v5
-        run: dotnet tool install --global wix --version 5.0.2
-
       - name: Restore dependencies
         run: dotnet restore Hisn.sln
 
@@ -35,40 +32,70 @@ jobs:
       - name: Run full test gate
         run: dotnet test Hisn.sln --configuration Release --no-build --verbosity normal
 
-      - name: Publish binaries & build MSI installer
+      - name: Publish binaries (win-x64 Release)
         shell: pwsh
-        run: .\installer\Hisn.Installer\Build-Msi.ps1
+        run: .\installer\Hisn.Installer\Build-Msi.ps1 -PublishOnly
 
-      - name: Package unsigned artifacts for SignPath / release
+      - name: Package unsigned executables for SignPath
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path artifacts\unsigned-bundle | Out-Null
-          Copy-Item artifacts\publish\service\Hisn.Service.exe artifacts\unsigned-bundle\
-          Copy-Item artifacts\publish\watchdog\Hisn.Watchdog.exe artifacts\unsigned-bundle\
-          Copy-Item artifacts\publish\ui\Hisn.UI.exe artifacts\unsigned-bundle\
-          Copy-Item artifacts\installer\*.msi artifacts\unsigned-bundle\
-          Compress-Archive -Path artifacts\unsigned-bundle\* -DestinationPath artifacts\Hisn-unsigned-bundle.zip -Force
+          New-Item -ItemType Directory -Force -Path artifacts\unsigned-exes | Out-Null
+          Copy-Item artifacts\publish\win-x64\Hisn.Service.exe artifacts\unsigned-exes\
+          Copy-Item artifacts\publish\win-x64\Hisn.Watchdog.exe artifacts\unsigned-exes\
+          Copy-Item artifacts\publish\win-x64\Hisn.UI.exe artifacts\unsigned-exes\
+          Compress-Archive -Path artifacts\unsigned-exes\* -DestinationPath artifacts\Hisn-unsigned-exes.zip -Force
 
-      - name: Submit signing request to SignPath.io
+      - name: Submit executables signing request to SignPath.io
         if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-        env:
-          SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
         uses: signpath/github-action-submit-signing-request@v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
           signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
-          input-artifact-path: artifacts\Hisn-unsigned-bundle.zip
-          output-artifact-path: artifacts\Hisn-signed-bundle.zip
+          input-artifact-path: artifacts\Hisn-unsigned-exes.zip
+          output-artifact-path: artifacts\Hisn-signed-exes.zip
+          wait-for-completion: true
+
+      - name: Stage signed executables into publish directory
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        shell: pwsh
+        run: |
+          Expand-Archive -Path artifacts\Hisn-signed-exes.zip -DestinationPath artifacts\publish\win-x64 -Force
+
+      - name: Build MSI installer
+        shell: pwsh
+        run: .\installer\Hisn.Installer\Build-Msi.ps1 -PackageOnly
+
+      - name: Package unsigned MSI for SignPath
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts\unsigned-msi | Out-Null
+          Copy-Item artifacts\installer\*.msi artifacts\unsigned-msi\
+          Compress-Archive -Path artifacts\unsigned-msi\* -DestinationPath artifacts\Hisn-unsigned-msi.zip -Force
+
+      - name: Submit MSI signing request to SignPath.io
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          input-artifact-path: artifacts\Hisn-unsigned-msi.zip
+          output-artifact-path: artifacts\Hisn-signed-msi.zip
           wait-for-completion: true
 
       - name: Prepare release assets & SHA-256 checksums
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts\release | Out-Null
-          if (Test-Path artifacts\Hisn-signed-bundle.zip) {
-            Expand-Archive -Path artifacts\Hisn-signed-bundle.zip -DestinationPath artifacts\release -Force
+          if (Test-Path artifacts\Hisn-signed-msi.zip) {
+            Expand-Archive -Path artifacts\Hisn-signed-msi.zip -DestinationPath artifacts\release -Force
+          } elseif ($env:GITHUB_REF -like 'refs/tags/v*') {
+            throw "Signed MSI bundle not produced for release tag '$env:GITHUB_REF'. Refusing to publish unsigned release assets."
           } else {
             Copy-Item artifacts\installer\*.msi artifacts\release\
           }

@@ -17,4 +17,13 @@ public sealed class StubServiceControlGateway : ISafeServiceControlGateway
         string serviceName,
         CancellationToken cancellationToken = default) =>
         Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
+    public Task<bool> StopServiceAsync(
+        string serviceName,
+        TimeSpan waitTimeout,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(true);
+    }
 }

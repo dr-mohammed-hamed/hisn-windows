@@ -19,4 +19,9 @@ public interface ISafeServiceControlGateway
     Task WaitForServiceStateChangeAsync(
         string serviceName,
         CancellationToken cancellationToken = default);
+
+    Task<bool> StopServiceAsync(
+        string serviceName,
+        TimeSpan waitTimeout,
+        CancellationToken cancellationToken = default);
 }

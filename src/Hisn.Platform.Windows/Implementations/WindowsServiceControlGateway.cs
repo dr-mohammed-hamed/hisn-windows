@@ -104,6 +104,52 @@ public sealed partial class WindowsServiceControlGateway : ISafeServiceControlGa
         }
     }
 
+    public Task<bool> StopServiceAsync(
+        string serviceName,
+        TimeSpan waitTimeout,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return Task.Run(() =>
+        {
+            try
+            {
+                using var sc = new ServiceController(serviceName);
+                sc.Refresh();
+
+                if (sc.Status == ServiceControllerStatus.Stopped)
+                {
+                    return true;
+                }
+
+                if (sc.Status != ServiceControllerStatus.StopPending)
+                {
+                    if (!sc.CanStop)
+                    {
+                        return false;
+                    }
+
+                    sc.Stop();
+                }
+
+                sc.WaitForStatus(ServiceControllerStatus.Stopped, waitTimeout);
+                sc.Refresh();
+                return sc.Status == ServiceControllerStatus.Stopped;
+            }
+            catch (InvalidOperationException)
+            {
+                // Service is not installed
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }, cancellationToken);
+    }
+
     public Task WaitForServiceStateChangeAsync(
         string serviceName,
         CancellationToken cancellationToken = default)

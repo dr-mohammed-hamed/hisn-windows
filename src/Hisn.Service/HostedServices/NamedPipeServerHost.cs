@@ -37,6 +37,7 @@ public sealed class NamedPipeServerHost : BackgroundService
     private readonly SelfUpdateOrchestrator? _updateOrchestrator;
     private readonly ISafeAppIconExtractorGateway? _appIconExtractor;
     private readonly ProtectionSelfHealService? _selfHealService;
+    private readonly ISafeServiceControlGateway? _serviceControlGateway;
     private readonly ILogger<NamedPipeServerHost> _logger;
     private readonly string _pipeName;
     private readonly SemaphoreSlim _clientConcurrencyGate = new(32, 32);
@@ -58,10 +59,12 @@ public sealed class NamedPipeServerHost : BackgroundService
         WatchdogPeerMonitorService? watchdogPeerMonitor = null,
         SelfUpdateOrchestrator? updateOrchestrator = null,
         ISafeAppIconExtractorGateway? appIconExtractor = null,
-        ProtectionSelfHealService? selfHealService = null)
+        ProtectionSelfHealService? selfHealService = null,
+        ISafeServiceControlGateway? serviceControlGateway = null)
         : this(protectionEngine, policyRepository, recorder, pipeFactory, logger, IpcConstants.PipeName, localDnsProxy, guardianLockService, diagnosticsExporter, appDiscoveryGateway, teardownManager, watchdogPeerMonitor, updateOrchestrator, appIconExtractor)
     {
         _selfHealService = selfHealService;
+        _serviceControlGateway = serviceControlGateway;
     }
 
     public NamedPipeServerHost(
@@ -608,6 +611,24 @@ public sealed class NamedPipeServerHost : BackgroundService
                     return JsonSerializer.Serialize(
                         IpcResponse.Ok(envelope.CorrelationId, new UnlockTokenResultDto(false, "AclTeardownFailed", errors, null, 0)),
                         JsonOptions);
+                }
+
+                // Stop HisnWatchdogService deterministically before MSI StopServices runs,
+                // preventing Watchdog from restarting HisnProtectionService during uninstall.
+                if (_serviceControlGateway is not null)
+                {
+                    var watchdogStopped = await _serviceControlGateway.StopServiceAsync(
+                        IpcConstants.WatchdogServiceName,
+                        TimeSpan.FromSeconds(15),
+                        cancellationToken).ConfigureAwait(false);
+                    if (!watchdogStopped)
+                    {
+                        return JsonSerializer.Serialize(
+                            IpcResponse.Ok(
+                                envelope.CorrelationId,
+                                new UnlockTokenResultDto(false, "WatchdogStopFailed", "Failed to stop HisnWatchdogService before uninstall.", null, 0)),
+                            JsonOptions);
+                    }
                 }
 
                 return JsonSerializer.Serialize(IpcResponse.Ok(envelope.CorrelationId, auth), JsonOptions);

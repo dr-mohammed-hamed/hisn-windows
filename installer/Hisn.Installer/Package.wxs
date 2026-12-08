@@ -1,32 +1,96 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="Hisn for Windows"
            Manufacturer="Hisn Team"
            Version="!(bind.FileVersion.HisnServiceExe)"
            UpgradeCode="7E9B4C2A-8F3D-4A1E-B6D5-1C9E4F8A2D0B"
-           Scope="perMachine">
+           Scope="perMachine"
+           Codepage="65001">
 
+    <!-- OS Requirement: Windows 10 2004 (Build 19041) or Windows 11 -->
+    <Property Id="WINDOWSBUILDNUMBER" Secure="yes">
+      <RegistrySearch Id="FindWindowsBuildNumber"
+                      Root="HKLM"
+                      Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber"
+                      Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR (VersionNT &gt;= 603 AND WINDOWSBUILDNUMBER &gt;= 19041)"
+            Message="Hisn for Windows requires Windows 10 (version 2004 / Build 19041) or Windows 11." />
+
+    <!-- Prevent MSI from overwriting an active hardened Hisn installation (EXE or older MSI) -->
+    <Property Id="HISNSERVICEEXISTS" Secure="yes">
+      <RegistrySearch Id="FindHisnProtectionService"
+                      Root="HKLM"
+                      Key="SYSTEM\CurrentControlSet\Services\HisnProtectionService"
+                      Name="ImagePath"
+                      Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR NOT HISNSERVICEEXISTS"
+            Message="حِصْن مثبت ويعمل بحماية نشطة. هذا المثبّت للتثبيت الجديد فقط؛ للتحديث استخدم التحديث الهوائي داخل التطبيق.&#13;&#10;Hisn is already installed. This MSI is for fresh installs only; please use the in-app OTA updater." />
+
+    <!-- Upgrades are handled via in-app OTA; block downgrades only -->
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
-    <MediaTemplate EmbedCab="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Add/Remove Programs Branding & Constraints -->
+    <Icon Id="HisnAppIcon.ico" SourceFile="$(var.RepoRoot)\assets\branding\hisn.ico" />
+    <Property Id="ARPPRODUCTICON" Value="HisnAppIcon.ico" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/dr-mohammed-hamed/hisn-windows" />
+
+    <!-- Minimal Wizard UI & Post-Install Launch Checkbox -->
+    <WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Hisn for Windows" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <ui:WixUI Id="WixUI_Minimal" />
+
+    <CustomAction Id="LaunchHisnUiAction"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand='[WindowsFolder]explorer.exe "[INSTALLFOLDER]Hisn.UI.exe"'
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="asyncNoWait" />
+
+    <UI>
+      <Publish Dialog="ExitDialog"
+               Control="Finish"
+               Event="DoAction"
+               Value="LaunchHisnUiAction"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
+
+    <!-- Silently terminate Hisn.UI during authorized uninstall (avoids Tray minimize-on-close prompt) -->
+    <util:CloseApplication Id="CloseHisnUi"
+                           Target="Hisn.UI.exe"
+                           CloseMessage="no"
+                           TerminateProcess="1"
+                           RebootPrompt="no" />
+
+    <!-- Target Directories & Guarded Data Cleanup Property -->
+    <Property Id="HISNDATADIR" Secure="yes" />
+    <SetProperty Id="HISNDATADIR"
+                 Value="[CommonAppDataFolder]Hisn"
+                 After="CostFinalize"
+                 Condition='Installed AND (REMOVE="ALL" OR &amp;ProductFeature=2)' />
 
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="Hisn">
-        <Directory Id="ServiceSubdir" Name="Service" />
-        <Directory Id="WatchdogSubdir" Name="Watchdog" />
-        <Directory Id="UiSubdir" Name="UI" />
-      </Directory>
+      <Directory Id="INSTALLFOLDER" Name="Hisn" />
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="ApplicationProgramsFolder" Name="Hisn for Windows" />
     </StandardDirectory>
 
-    <!-- Core Executables & Windows Services -->
+    <StandardDirectory Id="DesktopFolder" />
+
+    <!-- Core Executables, Services, Shortcuts & Shared Runtime -->
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
       <!-- Hisn Protection Service (Session 0 LocalSystem) -->
-      <Component Id="HisnServiceComponent" Directory="ServiceSubdir" Guid="A3C5D8B1-4F2E-4D9A-8C7B-2E6F1A9D3C4E">
+      <Component Id="HisnServiceComponent" Guid="A3C5D8B1-4F2E-4D9A-8C7B-2E6F1A9D3C4E">
         <File Id="HisnServiceExe"
-              Source="$(var.ServicePublishDir)\Hisn.Service.exe"
+              Source="$(var.PublishDir)\Hisn.Service.exe"
               KeyPath="yes" />
 
         <ServiceInstall Id="InstallHisnProtectionService"
@@ -50,12 +114,16 @@
                         Stop="both"
                         Remove="uninstall"
                         Wait="yes" />
+
+        <util:RemoveFolderEx Id="RemoveHisnProgramData"
+                             On="uninstall"
+                             Property="HISNDATADIR" />
       </Component>
 
       <!-- Hisn Watchdog Service (Session 0 LocalSystem) -->
-      <Component Id="HisnWatchdogComponent" Directory="WatchdogSubdir" Guid="B4D6E9C2-5A3F-4E0B-9D8C-3F7A2B0E4D5F">
+      <Component Id="HisnWatchdogComponent" Guid="B4D6E9C2-5A3F-4E0B-9D8C-3F7A2B0E4D5F">
         <File Id="HisnWatchdogExe"
-              Source="$(var.WatchdogPublishDir)\Hisn.Watchdog.exe"
+              Source="$(var.PublishDir)\Hisn.Watchdog.exe"
               KeyPath="yes" />
 
         <ServiceInstall Id="InstallHisnWatchdogService"
@@ -81,47 +149,80 @@
                         Wait="yes" />
       </Component>
 
-      <!-- Hisn UI Executable & Start Menu Shortcut -->
-      <Component Id="HisnUiComponent" Directory="UiSubdir" Guid="C5E7F0D3-6B4A-4F1C-AE9D-4A8B3C1F5E6A">
+      <!-- Hisn UI Executable & Startup Registry -->
+      <Component Id="HisnUiComponent" Guid="C5E7F0D3-6B4A-4F1C-AE9D-4A8B3C1F5E6A">
         <File Id="HisnUiExe"
-              Source="$(var.UiPublishDir)\Hisn.UI.exe"
-              KeyPath="yes">
-          <Shortcut Id="StartMenuShortcut"
-                    Directory="ApplicationProgramsFolder"
-                    Name="Hisn for Windows"
-                    Description="Open Hisn for Windows Control Center"
-                    WorkingDirectory="UiSubdir"
-                    Advertise="yes" />
-        </File>
+              Source="$(var.PublishDir)\Hisn.UI.exe"
+              KeyPath="yes" />
+
+        <RegistryValue Root="HKLM"
+                       Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+                       Name="HisnUI"
+                       Type="string"
+                       Value='"[INSTALLFOLDER]Hisn.UI.exe" --minimized' />
+      </Component>
+
+      <!-- Non-Advertised Shortcuts (separate component with HKCU KeyPath for ICE43/ICE57) -->
+      <Component Id="HisnUiShortcutsComponent" Guid="D6F8A1E4-7C5B-402D-BF0E-5B9C4D2A6F7B">
+        <RegistryValue Root="HKCU"
+                       Key="Software\Hisn"
+                       Name="InstalledShortcuts"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+        <Shortcut Id="StartMenuShortcut"
+                  Directory="ApplicationProgramsFolder"
+                  Name="Hisn for Windows"
+                  Description="Open Hisn for Windows Control Center"
+                  Target="[INSTALLFOLDER]Hisn.UI.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="HisnAppIcon.ico" />
+        <Shortcut Id="DesktopShortcut"
+                  Directory="DesktopFolder"
+                  Name="Hisn for Windows"
+                  Description="Open Hisn for Windows Control Center"
+                  Target="[INSTALLFOLDER]Hisn.UI.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="HisnAppIcon.ico" />
         <RemoveFolder Id="RemoveApplicationProgramsFolder"
                       Directory="ApplicationProgramsFolder"
                       On="uninstall" />
       </Component>
 
-      <!-- Supporting Published Runtime Files -->
-      <Files Directory="ServiceSubdir" Include="$(var.ServicePublishDir)\**">
-        <Exclude Files="$(var.ServicePublishDir)\Hisn.Service.exe" />
-      </Files>
-      <Files Directory="WatchdogSubdir" Include="$(var.WatchdogPublishDir)\**">
-        <Exclude Files="$(var.WatchdogPublishDir)\Hisn.Watchdog.exe" />
-      </Files>
-      <Files Directory="UiSubdir" Include="$(var.UiPublishDir)\**">
-        <Exclude Files="$(var.UiPublishDir)\Hisn.UI.exe" />
+      <!-- Shared Self-Contained .NET 10 Runtime & Supporting Files -->
+      <Files Include="$(var.PublishDir)\**">
+        <Exclude Files="$(var.PublishDir)\Hisn.Service.exe" />
+        <Exclude Files="$(var.PublishDir)\Hisn.Watchdog.exe" />
+        <Exclude Files="$(var.PublishDir)\Hisn.UI.exe" />
       </Files>
     </ComponentGroup>
 
-    <!-- Deterministic Teardown on Uninstall BEFORE stopping/removing services -->
+    <!-- Guarded Uninstall Sequence:
+         1. Verify 48-hour uninstall lock, unlock ACLs, & stop Watchdog BEFORE stopping ProtectionService.
+         2. Stop ProtectionService (via StopServices).
+         3. Run deterministic WFP/DNS/Browser teardown AFTER services stop.
+         4. Remove %ProgramData%\Hisn via util:RemoveFolderEx during RemoveFolders. -->
+    <CustomAction Id="HisnPrepareUninstallAction"
+                  FileRef="HisnServiceExe"
+                  ExeCommand="--prepare-uninstall"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+
     <CustomAction Id="HisnTeardownAction"
                   FileRef="HisnServiceExe"
                   ExeCommand="--teardown"
                   Execute="deferred"
                   Impersonate="no"
-                  Return="ignore" />
+                  Return="check" />
 
     <InstallExecuteSequence>
-      <Custom Action="HisnTeardownAction"
+      <Custom Action="HisnPrepareUninstallAction"
               Before="StopServices"
-              Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+              Condition='Installed AND (REMOVE="ALL" OR &amp;ProductFeature=2)' />
+      <Custom Action="HisnTeardownAction"
+              After="StopServices"
+              Condition='Installed AND (REMOVE="ALL" OR &amp;ProductFeature=2)' />
     </InstallExecuteSequence>
 
     <Feature Id="ProductFeature" Title="Hisn for Windows" Level="1">

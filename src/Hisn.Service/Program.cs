@@ -261,8 +261,20 @@ public static class Program
 
                 var aclResults = await teardown.ExecuteAclTeardownAsync().ConfigureAwait(false);
                 var aclSucceeded = aclResults.All(r => r.Success);
-                Log.Information("CLI prepare-uninstall completed locally. AllSucceeded={AllSucceeded}", aclSucceeded);
-                return aclSucceeded ? 0 : 1;
+                var watchdogStopped = true;
+                if (aclSucceeded)
+                {
+                    var serviceControl = host.Services.GetRequiredService<ISafeServiceControlGateway>();
+                    watchdogStopped = await serviceControl.StopServiceAsync(
+                        IpcConstants.WatchdogServiceName,
+                        TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                }
+
+                Log.Information(
+                    "CLI prepare-uninstall completed locally. AllSucceeded={AllSucceeded}, WatchdogStopped={WatchdogStopped}",
+                    aclSucceeded,
+                    watchdogStopped);
+                return aclSucceeded && watchdogStopped ? 0 : 1;
             }
 
             if (isTeardown)
@@ -283,10 +295,11 @@ public static class Program
                     authorized = true;
                 }
 #endif
+                GuardianLockService? guardianLock = null;
                 if (!authorized)
                 {
-                    var guardianLock = host.Services.GetRequiredService<GuardianLockService>();
-                    var auth = await guardianLock.TryClaimUninstallAuthorizationAsync().ConfigureAwait(false);
+                    guardianLock = host.Services.GetRequiredService<GuardianLockService>();
+                    var auth = await guardianLock.VerifyUninstallAuthorizationAsync().ConfigureAwait(false);
                     if (!auth.Success)
                     {
                         var hours = auth.RemainingSeconds / 3600;
@@ -301,7 +314,20 @@ public static class Program
                 var results = await teardown.ExecuteFullTeardownAsync().ConfigureAwait(false);
                 var clean = await teardown.VerifyCleanStateAsync().ConfigureAwait(false);
                 var allSucceeded = results.All(r => r.Success) && clean;
+
+                if (allSucceeded && !authorized && guardianLock is not null)
+                {
+                    var claim = await guardianLock.TryClaimUninstallAuthorizationAsync().ConfigureAwait(false);
+                    if (!claim.Success)
+                    {
+                        Log.Warning("CLI teardown succeeded but final authorization claim failed. Status={Status}", claim.Status);
+                        allSucceeded = false;
+                    }
+                }
+
                 Log.Information("CLI teardown completed. AllSucceeded={AllSucceeded}, CleanState={Clean}", results.All(r => r.Success), clean);
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                await Log.CloseAndFlushAsync().ConfigureAwait(false);
                 return allSucceeded ? 0 : 1;
             }
 
