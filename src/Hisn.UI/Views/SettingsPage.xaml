@@ -284,6 +284,32 @@
                     Visibility="{Binding DiagnosticsExportStatus, Converter={StaticResource StringNotEmptyToVisibility}}"
                     Margin="0,0,0,8" />
 
+        <ui:CardControl Style="{StaticResource HisnCardRowStyle}">
+          <ui:CardControl.Header>
+            <controls:SettingRowHeaderControl Icon="DocumentArrowDown24"
+                                              Title="{DynamicResource PolicyBackupTitle}"
+                                              Description="{DynamicResource PolicyBackupDesc}" />
+          </ui:CardControl.Header>
+          <StackPanel Orientation="Horizontal">
+            <ui:Button Command="{Binding ExportPolicyCommand}"
+                       Content="{DynamicResource PolicyExportButton}"
+                       Icon="{ui:SymbolIcon ArrowDownload24}"
+                       Appearance="Secondary"
+                       Margin="0,0,8,0" />
+            <ui:Button Command="{Binding ImportPolicyCommand}"
+                       Content="{DynamicResource PolicyImportButton}"
+                       Icon="{ui:SymbolIcon ArrowUpload24}"
+                       Appearance="Secondary" />
+          </StackPanel>
+        </ui:CardControl>
+
+        <ui:InfoBar IsOpen="True"
+                    IsClosable="False"
+                    Severity="Informational"
+                    Message="{Binding PolicyBackupStatus}"
+                    Visibility="{Binding PolicyBackupStatus, Converter={StaticResource StringNotEmptyToVisibility}}"
+                    Margin="0,0,0,8" />
+
         <ui:CardControl Style="{StaticResource HisnCardRowStyle}" Margin="0">
           <ui:CardControl.Header>
             <controls:SettingRowHeaderControl Icon="Open24"

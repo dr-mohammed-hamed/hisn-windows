@@ -15,7 +15,8 @@ public sealed record ManagedAppItemDto(
     string? PublisherName,
     string? WarningReasonKey,
     AppCategory Category = AppCategory.DesktopApp,
-    string? IconCachePath = null);
+    string? IconCachePath = null,
+    string? PackageFamilyName = null);
 
 public sealed record GetManagedAppsResponseDto
 {

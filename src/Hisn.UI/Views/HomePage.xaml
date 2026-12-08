@@ -9,12 +9,46 @@
     <controls:PageHeaderControl Title="{DynamicResource NavHome}"
                                 Subtitle="{DynamicResource HomePageSubtitle}">
       <controls:PageHeaderControl.ActionContent>
-        <ui:Button Command="{Binding RefreshStatusCommand}"
-                   Content="{DynamicResource BtnRefreshStatus}"
-                   Icon="{ui:SymbolIcon ArrowClockwise24}"
-                   Appearance="Secondary" />
+        <StackPanel Orientation="Horizontal">
+          <ui:Button Command="{Binding CheckForUpdatesCommand}"
+                     Content="{DynamicResource BtnCheckForUpdates}"
+                     Icon="{ui:SymbolIcon ArrowSync24}"
+                     Appearance="Secondary"
+                     Margin="0,0,8,0" />
+          <ui:Button Command="{Binding RefreshStatusCommand}"
+                     Content="{DynamicResource BtnRefreshStatus}"
+                     Icon="{ui:SymbolIcon ArrowClockwise24}"
+                     Appearance="Secondary" />
+        </StackPanel>
       </controls:PageHeaderControl.ActionContent>
     </controls:PageHeaderControl>
+
+    <ui:TextBlock Text="{Binding CalmUpdateFeedbackMessage}"
+                  Visibility="{Binding CalmUpdateFeedbackMessage, Converter={StaticResource StringNotEmptyToVisibility}}"
+                  Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                  FontTypography="Caption"
+                  Margin="0,0,0,10" />
+
+    <ui:InfoBar IsOpen="{Binding IsUpdateBannerOpen, Mode=TwoWay}"
+                IsClosable="{Binding CanCloseUpdateBanner}"
+                Title="{Binding UpdateBannerTitle}"
+                Message="{Binding UpdateBannerMessage}"
+                Severity="{Binding UpdateBannerTone, Converter={StaticResource ToneToInfoBarSeverity}}"
+                Margin="0,0,0,12">
+      <StackPanel>
+        <ProgressBar Minimum="0"
+                     Maximum="100"
+                     Value="{Binding UpdateDownloadProgressPercent, Mode=OneWay}"
+                     Height="4"
+                     Margin="0,4,0,8"
+                     Visibility="{Binding IsUpdateDownloadInProgress, Converter={StaticResource BoolToVisibility}}" />
+        <ui:Button Command="{Binding InstallAvailableUpdateCommand}"
+                   Content="{DynamicResource HomeUpdateNowBtn}"
+                   Icon="{ui:SymbolIcon ArrowDownload24}"
+                   Appearance="Primary"
+                   Visibility="{Binding HasAvailableUpdate, Converter={StaticResource BoolToVisibility}}" />
+      </StackPanel>
+    </ui:InfoBar>
 
     <!-- Hero Protection Banner -->
     <ui:Card Padding="20,16">

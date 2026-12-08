@@ -262,4 +262,31 @@ public sealed class AppFirewallShieldTests
 
         Assert.True(await wfpGateway.AreAppFirewallFiltersRegisteredAsync());
     }
+
+    [Fact]
+    public void ResolveEffectiveLists_PreservesMsixBlockedEntry_WithoutDropping()
+    {
+        const string msixPath = "msix://5319275a.whatsappdesktop_cv1g1gvanyjgm";
+        var wfpGateway = new StubAppFirewallWfpGateway();
+        var signatureVerifier = new StubAppSignatureVerifier();
+        var shield = new AppFirewallShield(wfpGateway, signatureVerifier);
+
+        var config = new AppFirewallConfig(
+            Enabled: true,
+            BlockNewAppsByDefault: false,
+            EnforceSignaturePinning: true,
+            RequireGuardianForWeakening: true,
+            Rules:
+            [
+                new AppNetworkRule(
+                    msixPath,
+                    "WhatsApp",
+                    IsAllowed: false,
+                    PackageFamilyName: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm")
+            ]);
+
+        var (_, _, blocked) = shield.ResolveEffectiveLists(config);
+        Assert.Contains(msixPath, blocked, StringComparer.OrdinalIgnoreCase);
+        Assert.False(shield.HasPinnedRuleSignatureTampering(config));
+    }
 }

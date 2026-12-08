@@ -30,6 +30,10 @@ public sealed class ProtectionSelfHealService : BackgroundService
     private readonly ISafeSystemAclGateway? _aclGateway;
     private readonly ISafeLockStateAnchorGateway? _anchorGateway;
     private readonly SqliteConnectionFactory? _connectionFactory;
+    private readonly ISafeCaptivePortalDetector? _captivePortalDetector;
+    private readonly TimeSpan _captivePortalMaxWindow;
+    private readonly TimeSpan _captivePortalCooldown;
+    private readonly TimeSpan _captivePortalPollInterval;
     private readonly ILogger<ProtectionSelfHealService> _logger;
 
     private readonly Channel<HealTrigger> _triggerChannel = Channel.CreateBounded<HealTrigger>(
@@ -42,6 +46,8 @@ public sealed class ProtectionSelfHealService : BackgroundService
     private int _pendingTriggers;
     private int _postTransitionScheduled;
     private long _lastProcessGuardRunTick64 = -1;
+    private int _captivePortalWindowActive;
+    private long _lastCaptivePortalEndTick64 = -1;
     private volatile bool _aclSelfHealSuspended;
     private CancellationToken _stoppingToken = CancellationToken.None;
     private CancellationTokenSource? _aclHealCts;
@@ -85,7 +91,11 @@ public sealed class ProtectionSelfHealService : BackgroundService
         AppFirewallShield? appFirewallShield = null,
         ISafeSystemAclGateway? aclGateway = null,
         ISafeLockStateAnchorGateway? anchorGateway = null,
-        SqliteConnectionFactory? connectionFactory = null)
+        SqliteConnectionFactory? connectionFactory = null,
+        ISafeCaptivePortalDetector? captivePortalDetector = null,
+        TimeSpan? captivePortalMaxWindow = null,
+        TimeSpan? captivePortalCooldown = null,
+        TimeSpan? captivePortalPollInterval = null)
     {
         _protectionEngine = protectionEngine ?? throw new ArgumentNullException(nameof(protectionEngine));
         _networkGateway = networkGateway ?? throw new ArgumentNullException(nameof(networkGateway));
@@ -100,8 +110,14 @@ public sealed class ProtectionSelfHealService : BackgroundService
         _aclGateway = aclGateway;
         _anchorGateway = anchorGateway;
         _connectionFactory = connectionFactory;
+        _captivePortalDetector = captivePortalDetector;
+        _captivePortalMaxWindow = captivePortalMaxWindow ?? TimeSpan.FromMinutes(5);
+        _captivePortalCooldown = captivePortalCooldown ?? TimeSpan.FromMinutes(10);
+        _captivePortalPollInterval = captivePortalPollInterval ?? TimeSpan.FromSeconds(15);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
+
+    public bool IsCaptivePortalRelaxationActive => Volatile.Read(ref _captivePortalWindowActive) != 0;
 
     public void SuspendAclSelfHealForAuthorizedUninstall()
     {
@@ -300,7 +316,7 @@ public sealed class ProtectionSelfHealService : BackgroundService
                 // 2. WFP Filter Tamper
                 if (trigger.HasFlag(HealTrigger.WfpFilters))
                 {
-                    if (isFamilyDnsActive && endpoint is not null)
+                    if (isFamilyDnsActive && endpoint is not null && Volatile.Read(ref _captivePortalWindowActive) == 0)
                     {
                         IReadOnlyList<string> allowedDohIps = (_localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.UseUpstreamDoh)
                             || !policy.EffectiveBrowserShield.EnforceDohDisabled
@@ -347,48 +363,59 @@ public sealed class ProtectionSelfHealService : BackgroundService
                     }
                 }
 
-                // 3. Network Adapter DNS Drift
+                // 3. Network Adapter DNS Drift & Captive Portal Detection
                 if (isFamilyDnsActive
                     && endpoint is not null
                     && trigger.HasFlag(HealTrigger.NetworkAdapters)
                     && policy.EffectiveNetworkShield.AutoHealNetworkChanges)
                 {
-                    IReadOnlyList<string> expectedAdapterIpv4 = _localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.Enabled
-                        ? ["127.0.0.1"]
-                        : endpoint.Ipv4Addresses;
-
-                    IReadOnlyList<string> expectedAdapterIpv6 = _localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.Enabled
-                        ? (_localDnsProxy.IsIpv6Bound ? ["::1"] : endpoint.Ipv6Addresses)
-                        : endpoint.Ipv6Addresses;
-
-                    var dnsLocked = await _networkGateway.IsLockedToExpectedDnsAsync(
-                        expectedAdapterIpv4,
-                        expectedAdapterIpv6,
-                        ct).ConfigureAwait(false);
-
-                    if (!dnsLocked)
+                    if (Volatile.Read(ref _captivePortalWindowActive) != 0)
                     {
-                        var netResult = await _networkGateway.SetAdapterDnsServersAsync(
+                        _logger.LogDebug("Skipping adapter DNS re-lock while bounded captive portal window is active.");
+                    }
+                    else if (await TryStartCaptivePortalRelaxationAsync(ct).ConfigureAwait(false))
+                    {
+                        // Bounded captive portal relaxation window opened; recovery monitor will restore protection.
+                    }
+                    else
+                    {
+                        IReadOnlyList<string> expectedAdapterIpv4 = _localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.Enabled
+                            ? ["127.0.0.1"]
+                            : endpoint.Ipv4Addresses;
+
+                        IReadOnlyList<string> expectedAdapterIpv6 = _localDnsProxy is { IsRunning: true } && policy.EffectiveLocalDns.Enabled
+                            ? (_localDnsProxy.IsIpv6Bound ? ["::1"] : endpoint.Ipv6Addresses)
+                            : endpoint.Ipv6Addresses;
+
+                        var dnsLocked = await _networkGateway.IsLockedToExpectedDnsAsync(
                             expectedAdapterIpv4,
                             expectedAdapterIpv6,
                             ct).ConfigureAwait(false);
 
-                        if (!netResult.Success)
+                        if (!dnsLocked)
                         {
-                            _logger.LogWarning("Failed to restore adapter DNS: {Error}", netResult.ErrorMessage);
-                            await _recorder.RecordEventAsync(
-                                DiagnosticSeverity.Warning,
-                                "ProtectionSelfHeal",
-                                $"Detected adapter DNS drift; re-apply failed: {netResult.ErrorMessage}",
-                                cancellationToken: ct).ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            await _recorder.RecordEventAsync(
-                                DiagnosticSeverity.Info,
-                                "ProtectionSelfHeal",
-                                "Re-applied Family DNS following network adapter or DNS change event.",
-                                cancellationToken: ct).ConfigureAwait(false);
+                            var netResult = await _networkGateway.SetAdapterDnsServersAsync(
+                                expectedAdapterIpv4,
+                                expectedAdapterIpv6,
+                                ct).ConfigureAwait(false);
+
+                            if (!netResult.Success)
+                            {
+                                _logger.LogWarning("Failed to restore adapter DNS: {Error}", netResult.ErrorMessage);
+                                await _recorder.RecordEventAsync(
+                                    DiagnosticSeverity.Warning,
+                                    "ProtectionSelfHeal",
+                                    $"Detected adapter DNS drift; re-apply failed: {netResult.ErrorMessage}",
+                                    cancellationToken: ct).ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                await _recorder.RecordEventAsync(
+                                    DiagnosticSeverity.Info,
+                                    "ProtectionSelfHeal",
+                                    "Re-applied Family DNS following network adapter or DNS change event.",
+                                    cancellationToken: ct).ConfigureAwait(false);
+                            }
                         }
                     }
                 }
@@ -479,5 +506,129 @@ public sealed class ProtectionSelfHealService : BackgroundService
 
             EnqueueTrigger(HealTrigger.All);
         }, CancellationToken.None);
+    }
+
+    private async Task<bool> TryStartCaptivePortalRelaxationAsync(CancellationToken cancellationToken)
+    {
+        if (_captivePortalDetector is null)
+        {
+            return false;
+        }
+
+        var lastEndTick = Volatile.Read(ref _lastCaptivePortalEndTick64);
+        if (lastEndTick >= 0)
+        {
+            var elapsedMs = Environment.TickCount64 - lastEndTick;
+            if (elapsedMs < (long)_captivePortalCooldown.TotalMilliseconds)
+            {
+                return false;
+            }
+        }
+
+        CaptivePortalState portalState;
+        try
+        {
+            portalState = await _captivePortalDetector.DetectAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Captive portal detection failed.");
+            return false;
+        }
+
+        if (!portalState.IsCaptivePortalDetected)
+        {
+            return false;
+        }
+
+        if (Interlocked.CompareExchange(ref _captivePortalWindowActive, 1, 0) != 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            await _recorder.RecordEventAsync(
+                DiagnosticSeverity.Info,
+                "ProtectionSelfHeal",
+                $"CaptivePortalDetected (Gateway={portalState.GatewayIpAddress ?? "unknown"}); opening bounded {(int)_captivePortalMaxWindow.TotalSeconds}s gateway relaxation window.",
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            await _networkGateway.ResetAdapterDnsToDhcpAsync(cancellationToken).ConfigureAwait(false);
+            await _wfpGateway.RemoveFamilyDnsFiltersAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            Volatile.Write(ref _captivePortalWindowActive, 0);
+            throw;
+        }
+
+        var startTick = Environment.TickCount64;
+        var maxWindowMs = (long)_captivePortalMaxWindow.TotalMilliseconds;
+        var monitorToken = _stoppingToken;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (!monitorToken.IsCancellationRequested)
+                {
+                    var remainingMs = maxWindowMs - (Environment.TickCount64 - startTick);
+                    if (remainingMs <= 0)
+                    {
+                        break;
+                    }
+
+                    var delay = TimeSpan.FromMilliseconds(Math.Min(remainingMs, (long)_captivePortalPollInterval.TotalMilliseconds));
+                    await Task.Delay(delay, monitorToken).ConfigureAwait(false);
+
+                    if (Environment.TickCount64 - startTick >= maxWindowMs)
+                    {
+                        break;
+                    }
+
+                    var current = await _captivePortalDetector.DetectAsync(monitorToken).ConfigureAwait(false);
+                    if (!current.IsCaptivePortalDetected)
+                    {
+                        break;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (monitorToken.IsCancellationRequested)
+            {
+                // Service stopping
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Captive portal recovery monitor encountered an error.");
+            }
+            finally
+            {
+                Volatile.Write(ref _lastCaptivePortalEndTick64, Environment.TickCount64);
+                Volatile.Write(ref _captivePortalWindowActive, 0);
+
+                if (!monitorToken.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await RunHealAsync(HealTrigger.WfpFilters | HealTrigger.NetworkAdapters, monitorToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (monitorToken.IsCancellationRequested)
+                    {
+                        // Service stopping
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Captive portal recovery heal failed.");
+                    }
+                }
+            }
+        }, CancellationToken.None);
+
+        return true;
     }
 }

@@ -55,6 +55,11 @@ public static class AppFirewallDefaults
             return string.Empty;
         }
 
+        if (trimmed.StartsWith("msix://", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed.ToLowerInvariant();
+        }
+
         var expanded = Environment.ExpandEnvironmentVariables(trimmed);
         try
         {

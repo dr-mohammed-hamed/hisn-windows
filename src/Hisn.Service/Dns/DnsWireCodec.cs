@@ -188,6 +188,136 @@ public static class DnsWireCodec
         return BuildNoDataResponse(queryPacket, question);
     }
 
+    public static byte[] BuildQueryPacketWithRewrittenQName(
+        ReadOnlySpan<byte> originalQuery,
+        DnsQuestion question,
+        string targetQName)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetQName);
+
+        var trimmedTarget = targetQName.Trim().TrimEnd('.');
+        var labels = trimmedTarget.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (labels.Length == 0)
+        {
+            throw new ArgumentException("Target QNAME must contain at least one label.", nameof(targetQName));
+        }
+
+        var encodedNameLength = 1; // terminating 0-length label
+        foreach (var label in labels)
+        {
+            if (label.Length is 0 or > 63)
+            {
+                throw new ArgumentException($"Invalid DNS label length in '{targetQName}'.", nameof(targetQName));
+            }
+
+            encodedNameLength += 1 + label.Length;
+        }
+
+        var packet = new byte[DnsHeaderLength + encodedNameLength + 4];
+        if (originalQuery.Length >= DnsHeaderLength)
+        {
+            originalQuery[..DnsHeaderLength].CopyTo(packet);
+        }
+        else
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(0, 2), question.TransactionId);
+            packet[2] = 0x01; // RD=1
+            packet[3] = 0x00;
+        }
+
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(4, 2), 1); // QDCOUNT = 1
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(6, 2), 0); // ANCOUNT = 0
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(8, 2), 0); // NSCOUNT = 0
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(10, 2), 0); // ARCOUNT = 0
+
+        var offset = DnsHeaderLength;
+        foreach (var label in labels)
+        {
+            packet[offset++] = (byte)label.Length;
+            for (var i = 0; i < label.Length; i++)
+            {
+                packet[offset++] = (byte)label[i];
+            }
+        }
+
+        packet[offset++] = 0;
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(offset, 2), question.QType);
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(offset + 2, 2), question.QClass == 0 ? (ushort)1 : question.QClass);
+        return packet;
+    }
+
+    public static byte[] RewriteResponseQuestionToOriginal(
+        ReadOnlySpan<byte> upstreamResponse,
+        ReadOnlySpan<byte> originalQuery,
+        DnsQuestion originalQuestion)
+    {
+        ArgumentNullException.ThrowIfNull(originalQuestion);
+
+        if (upstreamResponse.Length < DnsHeaderLength
+            || originalQuery.Length < originalQuestion.QuestionEndOffset
+            || originalQuestion.QuestionEndOffset <= DnsHeaderLength
+            || !TryParseQuestion(upstreamResponse, out var upstreamQuestion))
+        {
+            return upstreamResponse.ToArray();
+        }
+
+        var originalQuestionLength = originalQuestion.QuestionEndOffset - DnsHeaderLength;
+        var anCount = BinaryPrimitives.ReadUInt16BigEndian(upstreamResponse[6..8]);
+
+        using var ms = new MemoryStream(upstreamResponse.Length + originalQuestionLength);
+        Span<byte> header = stackalloc byte[DnsHeaderLength];
+        upstreamResponse[..DnsHeaderLength].CopyTo(header);
+        BinaryPrimitives.WriteUInt16BigEndian(header[0..2], originalQuestion.TransactionId);
+        BinaryPrimitives.WriteUInt16BigEndian(header[4..6], 1); // QDCOUNT = 1
+        BinaryPrimitives.WriteUInt16BigEndian(header[8..10], 0); // NSCOUNT = 0
+        BinaryPrimitives.WriteUInt16BigEndian(header[10..12], 0); // ARCOUNT = 0
+        ms.Write(header);
+
+        ms.Write(originalQuery.Slice(DnsHeaderLength, originalQuestionLength));
+
+        var offset = upstreamQuestion.QuestionEndOffset;
+        ushort writtenAnswers = 0;
+        Span<byte> rrHeader = stackalloc byte[10];
+        Span<byte> pointer = [0xC0, 0x0C];
+
+        for (var i = 0; i < anCount && offset < upstreamResponse.Length; i++)
+        {
+            if (!TrySkipName(upstreamResponse, ref offset) || offset + 10 > upstreamResponse.Length)
+            {
+                break;
+            }
+
+            var rrType = BinaryPrimitives.ReadUInt16BigEndian(upstreamResponse.Slice(offset, 2));
+            var rdLength = BinaryPrimitives.ReadUInt16BigEndian(upstreamResponse.Slice(offset + 8, 2));
+            if (offset + 10 + rdLength > upstreamResponse.Length)
+            {
+                break;
+            }
+
+            // Copy only terminal address records (A / AAAA) whose RDATA contains raw IP bytes.
+            // Records such as CNAME can embed 0xC0xx compression pointers that would break after question rewriting.
+            var isCopyableAddressRecord =
+                (rrType == TypeA && rdLength == 4) ||
+                (rrType == TypeAaaa && rdLength == 16);
+
+            if (isCopyableAddressRecord)
+            {
+                ms.Write(pointer);
+                upstreamResponse.Slice(offset, 10).CopyTo(rrHeader);
+                ms.Write(rrHeader);
+                ms.Write(upstreamResponse.Slice(offset + 10, rdLength));
+                writtenAnswers++;
+            }
+
+            offset += 10 + rdLength;
+        }
+
+        var result = ms.ToArray();
+        BinaryPrimitives.WriteUInt16BigEndian(result.AsSpan(6, 2), writtenAnswers);
+        return result;
+    }
+
     public static bool DomainMatchesRule(
         string domain,
         string rule,

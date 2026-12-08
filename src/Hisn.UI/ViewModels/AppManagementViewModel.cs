@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -11,6 +12,15 @@ using Wpf.Ui.Controls;
 
 namespace Hisn.UI.ViewModels;
 
+public enum AppRestrictionMode
+{
+    Allowed = 0,
+    BlockInternetOnly = 1,
+    BlockLaunchCompletely = 2
+}
+
+public sealed record AppRestrictionModeOption(AppRestrictionMode Mode, string Label);
+
 public sealed partial class AppRowViewModel : ObservableObject
 {
     private readonly LocalizationService _localizationService;
@@ -20,6 +30,11 @@ public sealed partial class AppRowViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(StatusBadgeText))]
     [NotifyPropertyChangedFor(nameof(StatusTone))]
     private bool _isAllowed;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusBadgeText))]
+    [NotifyPropertyChangedFor(nameof(StatusTone))]
+    private AppRestrictionMode _restrictionMode;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAppIcon))]
@@ -37,20 +52,57 @@ public sealed partial class AppRowViewModel : ObservableObject
     public AppSignatureStatus SignatureStatus { get; }
     public string? PublisherName { get; }
     public string? WarningReasonKey { get; }
+    public string? PackageFamilyName { get; }
     public string? PinnedPublisher { get; set; }
     public bool IsManuallyAdded { get; set; }
 
     public bool HasAppIcon => AppIcon is not null;
     public bool IsImmutable => TrustTier == AppTrustTier.ImmutableLifeline;
     public bool IsToggleEnabled => !IsImmutable;
+    public bool IsMsixPackage => !string.IsNullOrWhiteSpace(PackageFamilyName) || NormalizedPath.StartsWith("msix://", StringComparison.OrdinalIgnoreCase);
+    public bool CanBlockLaunch => !IsImmutable && !IsMsixPackage && !string.IsNullOrWhiteSpace(GetProcessName());
     public bool IsDefaultWarning => TrustTier == AppTrustTier.DefaultAllowedWithWarning;
     public bool HasTrustBadge => TrustTier != AppTrustTier.UserManaged;
     public bool HasCategoryBadge => Category != AppCategory.DesktopApp;
     public bool IsSigned => SignatureStatus == AppSignatureStatus.ValidSigned && !string.IsNullOrWhiteSpace(PublisherName);
 
-    public string StatusBadgeText => IsAllowed
-        ? _localizationService.GetString("AppsStatusAllowed")
-        : _localizationService.GetString("AppsStatusBlocked");
+    public string StatusBadgeText => RestrictionMode switch
+    {
+        AppRestrictionMode.Allowed => _localizationService.GetString("AppModeAllowed"),
+        AppRestrictionMode.BlockInternetOnly => _localizationService.GetString("AppModeBlockInternet"),
+        AppRestrictionMode.BlockLaunchCompletely => _localizationService.GetString("AppModeBlockLaunch"),
+        _ => _localizationService.GetString("AppsStatusBlocked")
+    };
+
+    public IReadOnlyList<AppRestrictionModeOption> AvailableRestrictionModes
+    {
+        get
+        {
+            var options = new List<AppRestrictionModeOption>(3)
+            {
+                new(AppRestrictionMode.Allowed, _localizationService.GetString("AppModeAllowed")),
+                new(AppRestrictionMode.BlockInternetOnly, _localizationService.GetString("AppModeBlockInternet"))
+            };
+
+            if (CanBlockLaunch)
+            {
+                options.Add(new(AppRestrictionMode.BlockLaunchCompletely, _localizationService.GetString("AppModeBlockLaunch")));
+            }
+
+            return options;
+        }
+    }
+
+    public string? GetProcessName()
+    {
+        if (IsMsixPackage || string.IsNullOrWhiteSpace(NormalizedPath))
+        {
+            return null;
+        }
+
+        var name = Path.GetFileNameWithoutExtension(NormalizedPath);
+        return string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+    }
 
     public SymbolRegular RowIcon => TrustTier switch
     {
@@ -64,7 +116,12 @@ public sealed partial class AppRowViewModel : ObservableObject
         }
     };
 
-    public string StatusTone => IsAllowed ? "Success" : "Error";
+    public string StatusTone => RestrictionMode switch
+    {
+        AppRestrictionMode.Allowed => "Success",
+        AppRestrictionMode.BlockInternetOnly => "Warning",
+        _ => "Error"
+    };
 
     public string TrustTone => IsImmutable ? "Info" : "Warning";
 
@@ -95,7 +152,8 @@ public sealed partial class AppRowViewModel : ObservableObject
         ManagedAppItemDto dto,
         LocalizationService localizationService,
         string? pinnedPublisher = null,
-        bool isManuallyAdded = false)
+        bool isManuallyAdded = false,
+        AppRestrictionMode? initialMode = null)
     {
         ArgumentNullException.ThrowIfNull(dto);
         _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
@@ -105,13 +163,36 @@ public sealed partial class AppRowViewModel : ObservableObject
         TrustTier = dto.TrustTier;
         Category = dto.Category;
         IconCachePath = dto.IconCachePath;
-        _isAllowed = dto.IsAllowed;
+        PackageFamilyName = dto.PackageFamilyName;
+        _restrictionMode = initialMode ?? (dto.IsAllowed ? AppRestrictionMode.Allowed : AppRestrictionMode.BlockInternetOnly);
+        _isAllowed = _restrictionMode == AppRestrictionMode.Allowed;
         IsRunning = dto.IsRunning;
         SignatureStatus = dto.SignatureStatus;
         PublisherName = dto.PublisherName;
         WarningReasonKey = dto.WarningReasonKey;
         PinnedPublisher = pinnedPublisher;
         IsManuallyAdded = isManuallyAdded;
+    }
+
+    partial void OnRestrictionModeChanged(AppRestrictionMode value)
+    {
+        var shouldBeAllowed = value == AppRestrictionMode.Allowed;
+        if (_isAllowed != shouldBeAllowed)
+        {
+            IsAllowed = shouldBeAllowed;
+        }
+    }
+
+    partial void OnIsAllowedChanged(bool value)
+    {
+        if (value && _restrictionMode != AppRestrictionMode.Allowed)
+        {
+            RestrictionMode = AppRestrictionMode.Allowed;
+        }
+        else if (!value && _restrictionMode == AppRestrictionMode.Allowed)
+        {
+            RestrictionMode = AppRestrictionMode.BlockInternetOnly;
+        }
     }
 
     public bool TryMarkIconLoadRequested() =>
@@ -123,6 +204,7 @@ public sealed partial class AppRowViewModel : ObservableObject
     public void RefreshLocalizedText()
     {
         OnPropertyChanged(nameof(StatusBadgeText));
+        OnPropertyChanged(nameof(AvailableRestrictionModes));
         OnPropertyChanged(nameof(TrustBadgeText));
         OnPropertyChanged(nameof(CategoryBadgeText));
         OnPropertyChanged(nameof(SignatureBadgeText));
@@ -405,14 +487,25 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
                 .Where(static r => !string.IsNullOrWhiteSpace(r.NormalizedPath))
                 .ToDictionary(r => r.NormalizedPath, StringComparer.OrdinalIgnoreCase);
 
+            var blockedProcessNames = (_loadedPolicy?.EffectiveProcessGuard.CustomBlockedProcessNames ?? [])
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             _allApps.Clear();
             foreach (var dto in response.Apps)
             {
                 existingRules.TryGetValue(dto.NormalizedPath, out var existingRule);
+                var isMsix = !string.IsNullOrWhiteSpace(dto.PackageFamilyName)
+                    || dto.NormalizedPath.StartsWith("msix://", StringComparison.OrdinalIgnoreCase);
+                var procName = isMsix ? null : Path.GetFileNameWithoutExtension(dto.NormalizedPath);
+                var initialMode = !string.IsNullOrWhiteSpace(procName) && blockedProcessNames.Contains(procName)
+                    ? AppRestrictionMode.BlockLaunchCompletely
+                    : (dto.IsAllowed ? AppRestrictionMode.Allowed : AppRestrictionMode.BlockInternetOnly);
+
                 var row = new AppRowViewModel(
                     dto,
                     _localizationService,
-                    pinnedPublisher: existingRule?.PinnedPublisher)
+                    pinnedPublisher: existingRule?.PinnedPublisher,
+                    initialMode: initialMode)
                 {
                     ShowTechnicalDetails = ShowTechnicalRowDetails
                 };
@@ -499,9 +592,24 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         }
     }
 
-    public async Task ToggleAppAsync(
+    public Task ToggleAppAsync(
         AppRowViewModel? app,
         bool? desiredAllowed = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (app is null || app.IsImmutable)
+        {
+            return Task.CompletedTask;
+        }
+
+        var targetAllowed = desiredAllowed ?? !app.IsAllowed;
+        var nextMode = targetAllowed ? AppRestrictionMode.Allowed : AppRestrictionMode.BlockInternetOnly;
+        return SetAppRestrictionModeAsync(app, nextMode, cancellationToken);
+    }
+
+    public async Task SetAppRestrictionModeAsync(
+        AppRowViewModel? app,
+        AppRestrictionMode nextMode,
         CancellationToken cancellationToken = default)
     {
         if (app is null || app.IsImmutable)
@@ -509,14 +617,20 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             return;
         }
 
+        if (nextMode == AppRestrictionMode.BlockLaunchCompletely && !app.CanBlockLaunch)
+        {
+            nextMode = AppRestrictionMode.BlockInternetOnly;
+        }
+
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
         var currentRow = _allApps.FirstOrDefault(a =>
             string.Equals(a.NormalizedPath, app.NormalizedPath, StringComparison.OrdinalIgnoreCase)) ?? app;
-        var targetAllowed = desiredAllowed ?? !currentRow.IsAllowed;
-        var revertAllowed = !targetAllowed;
+        var previousMode = currentRow.RestrictionMode;
         try
         {
-            if (currentRow.TrustTier == AppTrustTier.DefaultAllowedWithWarning && !targetAllowed)
+            if (currentRow.TrustTier == AppTrustTier.DefaultAllowedWithWarning
+                && nextMode != AppRestrictionMode.Allowed
+                && previousMode == AppRestrictionMode.Allowed)
             {
                 var confirmed = true;
                 if (ConfirmWarningAsync is not null)
@@ -531,14 +645,14 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
 
                 if (!confirmed)
                 {
-                    currentRow.IsAllowed = true;
+                    currentRow.RestrictionMode = previousMode;
                     return;
                 }
             }
 
-            currentRow.IsAllowed = targetAllowed;
+            currentRow.RestrictionMode = nextMode;
 
-            if (targetAllowed &&
+            if (nextMode == AppRestrictionMode.Allowed &&
                 currentRow.SignatureStatus == AppSignatureStatus.ValidSigned &&
                 !string.IsNullOrWhiteSpace(currentRow.PublisherName))
             {
@@ -548,7 +662,7 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             var saved = await PersistPolicyAsync(cancellationToken).ConfigureAwait(true);
             if (!saved)
             {
-                currentRow.IsAllowed = revertAllowed;
+                currentRow.RestrictionMode = previousMode;
             }
             else if (SelectedFilter is FilterAllowed or FilterBlocked)
             {
@@ -561,11 +675,11 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            currentRow.IsAllowed = revertAllowed;
+            currentRow.RestrictionMode = previousMode;
         }
         catch (Exception ex)
         {
-            currentRow.IsAllowed = revertAllowed;
+            currentRow.RestrictionMode = previousMode;
             StatusMessage = ex.Message;
         }
         finally
@@ -730,7 +844,30 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
                 DisplayName: app.DisplayName,
                 IsAllowed: app.IsAllowed,
                 PinnedPublisher: app.PinnedPublisher,
-                IsDefaultAllowedEntry: app.TrustTier == AppTrustTier.DefaultAllowedWithWarning);
+                IsDefaultAllowedEntry: app.TrustTier == AppTrustTier.DefaultAllowedWithWarning,
+                PackageFamilyName: app.PackageFamilyName);
+        }
+
+        var blockedProcesses = new HashSet<string>(
+            basePolicy.EffectiveProcessGuard.CustomBlockedProcessNames,
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var app in _allApps)
+        {
+            var procName = app.GetProcessName();
+            if (string.IsNullOrWhiteSpace(procName))
+            {
+                continue;
+            }
+
+            if (app.RestrictionMode == AppRestrictionMode.BlockLaunchCompletely)
+            {
+                blockedProcesses.Add(procName);
+            }
+            else
+            {
+                blockedProcesses.Remove(procName);
+            }
         }
 
         var updatedFirewall = baseFirewall with
@@ -740,11 +877,19 @@ public sealed partial class AppManagementViewModel : ObservableObject, IDisposab
             Rules = rulesByPath.Values.ToList()
         };
 
+        var updatedProcessGuard = basePolicy.EffectiveProcessGuard with
+        {
+            CustomBlockedProcessNames = blockedProcesses
+                .OrderBy(static p => p, StringComparer.OrdinalIgnoreCase)
+                .ToList()
+        };
+
         var updatedPolicy = basePolicy with
         {
             Version = basePolicy.Version + 1,
             UpdatedAtUtc = DateTimeOffset.UtcNow,
-            AppFirewall = updatedFirewall
+            AppFirewall = updatedFirewall,
+            ProcessGuard = updatedProcessGuard
         };
 
         IsLoading = true;

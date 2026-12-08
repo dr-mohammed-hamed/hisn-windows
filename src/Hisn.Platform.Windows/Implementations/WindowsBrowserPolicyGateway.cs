@@ -22,6 +22,8 @@ public sealed class WindowsBrowserPolicyGateway : ISafeBrowserPolicyGateway, IDi
     private const string FirefoxDohSubKey = "DNSOverHTTPS";
     private const string FirefoxProxySubKey = "Proxy";
     private const string FirefoxExtensionSettingsValueName = "ExtensionSettings";
+    private const string FirefoxPreferencesValueName = "Preferences";
+    private const string FirefoxHttp3DisabledPreferencesJson = """{"network.http.http3.enable":{"Value":false,"Status":"locked"}}""";
 
     private static readonly string[] AllManagedRoots =
     [
@@ -117,6 +119,7 @@ public sealed class WindowsBrowserPolicyGateway : ISafeBrowserPolicyGateway, IDi
                     "BrowserGuestModeEnabled",
                     "BrowserAddPersonEnabled",
                     "ProxyMode",
+                    "QuicAllowed",
                     HisnManagedValueName
                 ],
                 subKeyNames: [ExtensionBlocklistSubKey]);
@@ -133,6 +136,7 @@ public sealed class WindowsBrowserPolicyGateway : ISafeBrowserPolicyGateway, IDi
                     "BrowserGuestModeEnabled",
                     "BrowserAddPersonEnabled",
                     "ProxyMode",
+                    "QuicAllowed",
                     HisnManagedValueName
                 ],
                 subKeyNames: [ExtensionBlocklistSubKey]);
@@ -148,6 +152,7 @@ public sealed class WindowsBrowserPolicyGateway : ISafeBrowserPolicyGateway, IDi
                     "BrowserGuestModeEnabled",
                     "BrowserAddPersonEnabled",
                     "ProxyMode",
+                    "QuicAllowed",
                     "TorDisabled",
                     HisnManagedValueName
                 ],
@@ -159,6 +164,7 @@ public sealed class WindowsBrowserPolicyGateway : ISafeBrowserPolicyGateway, IDi
                 [
                     "DisablePrivateBrowsing",
                     FirefoxExtensionSettingsValueName,
+                    FirefoxPreferencesValueName,
                     HisnManagedValueName
                 ],
                 subKeyNames: [FirefoxDohSubKey, FirefoxProxySubKey]);
@@ -271,6 +277,7 @@ public sealed class WindowsBrowserPolicyGateway : ISafeBrowserPolicyGateway, IDi
         SetOrDeleteDword(key, "BrowserAddPersonEnabled", browserConfig.BlockGuestModeAndProfileCreation ? 0 : null);
 
         SetOrDeleteString(key, "ProxyMode", browserConfig.ForceDirectProxy ? "direct" : null);
+        SetOrDeleteDword(key, "QuicAllowed", browserConfig.BlockQuicProtocol ? 0 : null);
 
         if (isBrave)
         {
@@ -308,6 +315,10 @@ public sealed class WindowsBrowserPolicyGateway : ISafeBrowserPolicyGateway, IDi
 
         SetOrDeleteDword(key, "DisablePrivateBrowsing", blockIncognito ? 1 : null);
         SetOrDeleteString(key, FirefoxExtensionSettingsValueName, blockedFirefoxJson);
+        SetOrDeleteString(
+            key,
+            FirefoxPreferencesValueName,
+            browserConfig.BlockQuicProtocol ? FirefoxHttp3DisabledPreferencesJson : null);
 
         if (browserConfig.EnforceDohDisabled)
         {
@@ -400,6 +411,12 @@ public sealed class WindowsBrowserPolicyGateway : ISafeBrowserPolicyGateway, IDi
             return false;
         }
 
+        if (browserConfig.BlockQuicProtocol &&
+            !EqualsDword(key.GetValue("QuicAllowed"), 0))
+        {
+            return false;
+        }
+
         if (isBrave && browserConfig.BlockBraveTor &&
             !EqualsDword(key.GetValue("TorDisabled"), 1))
         {
@@ -452,6 +469,12 @@ public sealed class WindowsBrowserPolicyGateway : ISafeBrowserPolicyGateway, IDi
 
         if (blockedFirefoxJson is not null &&
             !EqualsString(key.GetValue(FirefoxExtensionSettingsValueName), blockedFirefoxJson))
+        {
+            return false;
+        }
+
+        if (browserConfig.BlockQuicProtocol &&
+            !EqualsString(key.GetValue(FirefoxPreferencesValueName), FirefoxHttp3DisabledPreferencesJson))
         {
             return false;
         }

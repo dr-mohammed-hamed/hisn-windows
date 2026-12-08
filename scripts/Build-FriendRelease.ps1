@@ -84,15 +84,23 @@ $InstallPs1 = @'
 # ==============================================================================
 # Hisn for Windows — One-Click Installer (Auto-Elevates via UAC)
 # ==============================================================================
+param(
+    [switch]$Unattended = $false
+)
+
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $currentPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Host "جاري طلب صلاحيات المسؤول (UAC)..." -ForegroundColor Yellow
+    $elevatedArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+    if ($Unattended) {
+        $elevatedArgs += " -Unattended"
+    }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = "powershell.exe"
-    $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+    $psi.Arguments = $elevatedArgs
     $psi.Verb = "RunAs"
     $psi.UseShellExecute = $true
     [System.Diagnostics.Process]::Start($psi) | Out-Null
@@ -167,12 +175,12 @@ try {
                 } catch {
                     Write-Host "    [!] يرجى فتح حِصْن من اختصار سطح المكتب." -ForegroundColor Yellow
                 }
-                Read-Host "اضغط Enter للإغلاق"
+                if (-not $Unattended) { Read-Host "اضغط Enter للإغلاق" }
                 exit 0
             } else {
                 Write-Host "`n[X] فشل تطبيق التحديث الموقّع (رمز الخروج: $updateExit). قد يكون التوقيع غير صالح أو الإصدار أقدم/مساوٍ للنسخة المثبتة." -ForegroundColor Red
                 Write-Host "[X] Signed update failed (exit code: $updateExit). The signature may be invalid or the version is older/equal to the installed version." -ForegroundColor Red
-                Read-Host "اضغط Enter للإغلاق"
+                if (-not $Unattended) { Read-Host "اضغط Enter للإغلاق" }
                 exit 1
             }
         }
@@ -185,7 +193,7 @@ try {
                 Write-Host "    يرجى تنفيذ الإزالة المصرح بها أولاً (الإعدادات -> طلب إزالة الحصن -> مهلة 48 ساعة ثم تشغيل Uninstall-Hisn.cmd)، أو التحديث عبر حزمة .hisnup الموقّعة." -ForegroundColor Yellow
                 Write-Host "[X] An active hardened Hisn installation is protected against direct overwrite." -ForegroundColor Red
                 Write-Host "    Complete authorized uninstall first (Settings -> Request Uninstall -> 48h delay, then run Uninstall-Hisn.cmd) or provide a signed .hisnup package." -ForegroundColor Yellow
-                Read-Host "اضغط Enter للإغلاق"
+                if (-not $Unattended) { Read-Host "اضغط Enter للإغلاق" }
                 exit 1
             }
         }
@@ -194,7 +202,7 @@ try {
             Write-Host "`n[X] مجلد التثبيت ($InstallDir) محمي بصلاحيات النظام (Read-Only for Admins)." -ForegroundColor Red
             Write-Host "    يرجى إزالة النسخة الحالية عبر Uninstall-Hisn.cmd بعد إتمام مهلة الـ 48 ساعة ثم إعادة التثبيت، أو توفير حزمة تحديث موقّعة (.hisnup)." -ForegroundColor Yellow
             Write-Host "[X] Install directory ($InstallDir) is ACL-protected. Run authorized Uninstall-Hisn.cmd before reinstalling or provide a signed .hisnup package." -ForegroundColor Red
-            Read-Host "اضغط Enter للإغلاق"
+            if (-not $Unattended) { Read-Host "اضغط Enter للإغلاق" }
             exit 1
         }
     }
@@ -353,11 +361,12 @@ try {
 
     Write-Host "`n[✓] تم تثبيت حِصْن وتفعيل الحماية بنجاح!" -ForegroundColor Green
     Write-Host "    يمكنك إزالة البرنامج بأمان في أي وقت عبر Uninstall-Hisn.cmd أو إعدادات ويندوز.`n" -ForegroundColor Gray
-    Read-Host "اضغط Enter للإغلاق"
+    if (-not $Unattended) { Read-Host "اضغط Enter للإغلاق" }
+    exit 0
 } catch {
     Write-Host "`n[خطأ أثناء التثبيت] $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "يرجى إرسال لقطة شاشة لهذه الرسالة أو مراجعة: $env:ProgramData\Hisn\logs" -ForegroundColor Yellow
-    Read-Host "اضغط Enter للإغلاق"
+    if (-not $Unattended) { Read-Host "اضغط Enter للإغلاق" }
     exit 1
 }
 '@
@@ -525,4 +534,33 @@ $InstallPs1Resolved = $InstallPs1.Replace("__HISN_VERSION__", $Version)
 [System.IO.File]::WriteAllText((Join-Path $DistRoot "README-FRIENDS.txt"), $ReadmeTxt, [System.Text.UTF8Encoding]::new($true))
 
 Write-Host "    [✓] تم إنشاء الحزمة الجاهزة في: $DistRoot" -ForegroundColor Green
-Write-Host "`n[4/4] اكتمل البناء بنجاح!" -ForegroundColor Green
+
+Write-Host "`n[4/4] بناء ملف التثبيت التنفيذي الواحد (Inno Setup 6 EXE)..." -ForegroundColor Cyan
+$IsccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if (-not (Test-Path $IsccPath -PathType Leaf)) {
+    $isccCmd = Get-Command "iscc" -ErrorAction SilentlyContinue
+    if ($isccCmd) {
+        $IsccPath = $isccCmd.Source
+    } else {
+        $IsccPath = $null
+    }
+}
+
+$IssPath = Join-Path $PSScriptRoot "HisnSetup.iss"
+$SetupOutDir = Join-Path $RepoRoot "dist"
+$SetupExePath = Join-Path $SetupOutDir "Hisn-Setup-v$Version.exe"
+
+if ($IsccPath -and (Test-Path $IssPath -PathType Leaf)) {
+    & $IsccPath "/DMyAppVersion=$Version" "/DDistDir=$DistRoot" "/DOutputDir=$SetupOutDir" $IssPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "فشل بناء ملف التثبيت عبر Inno Setup (رمز الخروج: $LASTEXITCODE)."
+    }
+    if (-not (Test-Path $SetupExePath -PathType Leaf)) {
+        throw "لم يتم العثور على ملف التثبيت الناتج: $SetupExePath"
+    }
+    Write-Host "    [✓] تم إنشاء ملف التثبيت بنجاح: $SetupExePath" -ForegroundColor Green
+} else {
+    Write-Host "    [!] تحذير: لم يتم العثور على Inno Setup 6 (ISCC.exe) أو scripts\HisnSetup.iss؛ تم تخطي بناء ملف .exe." -ForegroundColor Yellow
+}
+
+Write-Host "`nاكتمل البناء بنجاح!" -ForegroundColor Green

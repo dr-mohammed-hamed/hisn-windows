@@ -374,14 +374,18 @@
                     </StackPanel>
                   </StackPanel>
 
-                  <ui:ToggleSwitch Grid.Column="2"
-                                   VerticalAlignment="Center"
-                                   Margin="12,0,0,0"
-                                   AutomationProperties.Name="{Binding DisplayName}"
-                                   IsChecked="{Binding IsAllowed, Mode=TwoWay}"
-                                   IsEnabled="{Binding IsToggleEnabled}"
-                                   Click="OnAppToggleClick"
-                                   Tag="{Binding}" />
+                  <ComboBox Grid.Column="2"
+                            MinWidth="156"
+                            VerticalAlignment="Center"
+                            Margin="12,0,0,0"
+                            AutomationProperties.Name="{Binding DisplayName}"
+                            ItemsSource="{Binding AvailableRestrictionModes}"
+                            DisplayMemberPath="Label"
+                            SelectedValuePath="Mode"
+                            SelectedValue="{Binding RestrictionMode, Mode=OneWay}"
+                            IsEnabled="{Binding IsToggleEnabled}"
+                            SelectionChanged="OnRestrictionModeSelectionChanged"
+                            Tag="{Binding}" />
                 </Grid>
               </Border>
             </DataTemplate>

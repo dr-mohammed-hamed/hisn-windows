@@ -1,0 +1,86 @@
+name: Release MSI & SignPath
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build, Test, Sign & Release MSI
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install WiX Toolset CLI v5
+        run: dotnet tool install --global wix --version 5.0.2
+
+      - name: Restore dependencies
+        run: dotnet restore Hisn.sln
+
+      - name: Build solution (Release)
+        run: dotnet build Hisn.sln --configuration Release --no-restore
+
+      - name: Run full test gate
+        run: dotnet test Hisn.sln --configuration Release --no-build --verbosity normal
+
+      - name: Publish binaries & build MSI installer
+        shell: pwsh
+        run: .\installer\Hisn.Installer\Build-Msi.ps1
+
+      - name: Package unsigned artifacts for SignPath / release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts\unsigned-bundle | Out-Null
+          Copy-Item artifacts\publish\service\Hisn.Service.exe artifacts\unsigned-bundle\
+          Copy-Item artifacts\publish\watchdog\Hisn.Watchdog.exe artifacts\unsigned-bundle\
+          Copy-Item artifacts\publish\ui\Hisn.UI.exe artifacts\unsigned-bundle\
+          Copy-Item artifacts\installer\*.msi artifacts\unsigned-bundle\
+          Compress-Archive -Path artifacts\unsigned-bundle\* -DestinationPath artifacts\Hisn-unsigned-bundle.zip -Force
+
+      - name: Submit signing request to SignPath.io
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        env:
+          SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          input-artifact-path: artifacts\Hisn-unsigned-bundle.zip
+          output-artifact-path: artifacts\Hisn-signed-bundle.zip
+          wait-for-completion: true
+
+      - name: Prepare release assets & SHA-256 checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts\release | Out-Null
+          if (Test-Path artifacts\Hisn-signed-bundle.zip) {
+            Expand-Archive -Path artifacts\Hisn-signed-bundle.zip -DestinationPath artifacts\release -Force
+          } else {
+            Copy-Item artifacts\installer\*.msi artifacts\release\
+          }
+          Get-FileHash artifacts\release\*.msi -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path -Leaf $_.Path)" } |
+            Set-Content -Path artifacts\release\SHA256SUMS.txt -Encoding UTF8
+
+      - name: Upload GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/release/*.msi
+            artifacts/release/SHA256SUMS.txt
+          generate_release_notes: true

@@ -39,6 +39,7 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
     private Task? _v6TcpLoopTask;
     private int _isRunning;
     private int _isIpv6Bound;
+    private int _isCurfewActive;
     private int _boundPort;
     private int _disposed;
     private long _totalQueries;
@@ -67,6 +68,10 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
     public bool IsRunning => Volatile.Read(ref _isRunning) == 1;
 
     public bool IsIpv6Bound => Volatile.Read(ref _isIpv6Bound) == 1;
+
+    public bool IsCurfewActive => Volatile.Read(ref _isCurfewActive) == 1;
+
+    public void SetCurfewActive(bool active) => Volatile.Write(ref _isCurfewActive, active ? 1 : 0);
 
     public int BoundPort => Volatile.Read(ref _boundPort);
 
@@ -190,6 +195,7 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
+        SetCurfewActive(false);
         if (Volatile.Read(ref _disposed) == 1)
         {
             return;
@@ -513,6 +519,12 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
                 policy.EffectiveLocalDns.UseUpstreamDoh,
                 cancellationToken).ConfigureAwait(false);
         }
+        // 1b. Active Curfew Check: sinkhole all non-lifeline queries while Curfew is active.
+        else if (Volatile.Read(ref _isCurfewActive) == 1)
+        {
+            Interlocked.Increment(ref _blockedQueries);
+            responseBytes = DnsWireCodec.BuildSinkholeResponse(packet, question);
+        }
         // 2. Allowlist Check: skips blocklists & SafeSearch and forwards directly upstream (exact rule scope, no apex widening).
         else if (policy.CustomAllowlist.Any(rule =>
             DnsWireCodec.DomainMatchesRule(question.QName, rule, stripRuleCommonSubdomains: false)))
@@ -538,6 +550,28 @@ public sealed class LocalDnsProxyServer : IDisposable, IAsyncDisposable
             && SafeSearchVipCatalog.TryGetVip(question.QName, question.QType, policy.YouTubeRestrictedLevel, out var vip))
         {
             responseBytes = DnsWireCodec.BuildStaticIpResponse(packet, question, vip);
+        }
+        // 4b. SafeSearch QName Rewrite (DuckDuckGo & Brave Search)
+        else if (policy.SafeSearchEnforced
+            && policy.EffectiveLocalDns.EnforceUniversalSafeSearchDns
+            && SafeSearchVipCatalog.TryGetSafeSearchRewriteTarget(question.QName, out var safeTarget))
+        {
+            var rewrittenQuery = DnsWireCodec.BuildQueryPacketWithRewrittenQName(packet, question, safeTarget);
+            if (!DnsWireCodec.TryParseQuestion(rewrittenQuery, out var rewrittenQuestion))
+            {
+                rewrittenQuestion = question with { QName = safeTarget };
+            }
+
+            var upstreamResp = await ForwardUpstreamAsync(
+                rewrittenQuery,
+                rewrittenQuestion,
+                endpoint,
+                policy.EffectiveLocalDns.UseUpstreamDoh,
+                cancellationToken).ConfigureAwait(false);
+
+            responseBytes = upstreamResp is not null
+                ? DnsWireCodec.RewriteResponseQuestionToOriginal(upstreamResp, packet, question)
+                : null;
         }
         // 5. Upstream Forward (DoH -> UDP fallback)
         else

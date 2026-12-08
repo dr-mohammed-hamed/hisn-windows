@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.NetworkManagement.WindowsFilteringPlatform;
+using Windows.Win32.Security;
 
 namespace Hisn.Platform.Windows.Implementations;
 
@@ -32,6 +33,7 @@ public sealed class WindowsAppFirewallWfpGateway : ISafeAppFirewallWfpGateway, I
     internal const ulong AllowedPermitWeight = 700;
     internal const ulong DefaultBlockWeight = 100;
 
+    internal const string MsixPrefix = "msix://";
     internal const string DefaultBlockV4OutName = "Hisn AppFW Default Block New Apps V4 Out";
     internal const string DefaultBlockV6OutName = "Hisn AppFW Default Block New Apps V6 Out";
     internal const string DefaultBlockV4InName = "Hisn AppFW Default Block New Apps V4 In";
@@ -405,9 +407,54 @@ public sealed class WindowsAppFirewallWfpGateway : ISafeAppFirewallWfpGateway, I
         return activeNames.SetEquals(expectedNames.ToHashSet(StringComparer.Ordinal));
     }
 
+    internal static bool TryParseMsixPackageFamilyName(string? path, out string packageFamilyName)
+    {
+        packageFamilyName = string.Empty;
+        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith(MsixPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var candidate = path[MsixPrefix.Length..].Trim();
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        packageFamilyName = candidate;
+        return true;
+    }
+
     private static unsafe bool CanResolveWfpAppId(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        if (TryParseMsixPackageFamilyName(path, out var packageFamilyName))
+        {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(8))
+            {
+                return false;
+            }
+
+            PSID pSid = default;
+            try
+            {
+                var hr = PInvoke.DeriveAppContainerSidFromAppContainerName(packageFamilyName, out pSid);
+                return hr.Succeeded && !pSid.IsNull;
+            }
+            finally
+            {
+                if (!pSid.IsNull)
+                {
+                    _ = PInvoke.FreeSid(pSid);
+                }
+            }
+        }
+
+        if (!File.Exists(path))
         {
             return false;
         }
@@ -696,7 +743,54 @@ public sealed class WindowsAppFirewallWfpGateway : ISafeAppFirewallWfpGateway, I
         ulong weight,
         string namePrefix)
     {
-        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        if (TryParseMsixPackageFamilyName(filePath, out var packageFamilyName))
+        {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(8))
+            {
+                return;
+            }
+
+            PSID pSid = default;
+            try
+            {
+                var hr = PInvoke.DeriveAppContainerSidFromAppContainerName(packageFamilyName, out pSid);
+                if (hr.Failed || pSid.IsNull)
+                {
+                    _logger.LogWarning("DeriveAppContainerSidFromAppContainerName failed for {PackageFamilyName} with 0x{HResult:X8}; skipping.", packageFamilyName, hr.Value);
+                    return;
+                }
+
+                var conditions = stackalloc FWPM_FILTER_CONDITION0[1];
+                conditions[0] = new FWPM_FILTER_CONDITION0
+                {
+                    fieldKey = PInvoke.FWPM_CONDITION_ALE_PACKAGE_ID,
+                    matchType = FWP_MATCH_TYPE.FWP_MATCH_EQUAL
+                };
+                conditions[0].conditionValue.type = FWP_DATA_TYPE.FWP_SID;
+                conditions[0].conditionValue.sid = (SID*)pSid.Value;
+
+                AddFilterCore(engineHandle, PInvoke.FWPM_LAYER_ALE_AUTH_CONNECT_V4, actionType, weight, conditions, 1, $"{namePrefix} {filePath} (V4 Out)");
+                AddFilterCore(engineHandle, PInvoke.FWPM_LAYER_ALE_AUTH_CONNECT_V6, actionType, weight, conditions, 1, $"{namePrefix} {filePath} (V6 Out)");
+                AddFilterCore(engineHandle, PInvoke.FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, actionType, weight, conditions, 1, $"{namePrefix} {filePath} (V4 In)");
+                AddFilterCore(engineHandle, PInvoke.FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, actionType, weight, conditions, 1, $"{namePrefix} {filePath} (V6 In)");
+            }
+            finally
+            {
+                if (!pSid.IsNull)
+                {
+                    _ = PInvoke.FreeSid(pSid);
+                }
+            }
+
+            return;
+        }
+
+        if (!File.Exists(filePath))
         {
             _logger.LogWarning("Skipping WFP AppFirewall rule for missing path: {FilePath}", filePath);
             return;

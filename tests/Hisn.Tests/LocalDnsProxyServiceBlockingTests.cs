@@ -318,4 +318,97 @@ public sealed class LocalDnsProxyServiceBlockingTests
         BinaryPrimitives.WriteUInt16BigEndian(sinkhole.AsSpan(4, 2), 2);
         Assert.False(DnsWireCodec.IsSinkholeResponse(sinkhole));
     }
+
+    [Fact]
+    public async Task SafeSearch_DuckDuckGo_RewritesUpstreamQueryToSafeDuckDuckGoAndRestoresResponseQName()
+    {
+        var forwardedDomains = new List<string>();
+        using var forwarder = new UpstreamDnsForwarder(NullLogger<UpstreamDnsForwarder>.Instance);
+        await using var proxy = new LocalDnsProxyServer(
+            forwarder,
+            (pkt, q, ep, doh, ct) => FakeUpstreamResponder(forwardedDomains, pkt, q, ep, doh, ct),
+            NullLogger<LocalDnsProxyServer>.Instance,
+            listenPort: 0);
+
+        proxy.UpdateRuntimePolicy(DevicePolicyBundle.Default);
+
+        Assert.True(await proxy.TryStartAsync());
+        try
+        {
+            var resp = await QueryUdpAsync(proxy.BoundPort, "duckduckgo.com", txId: 0x4101);
+
+            Assert.Equal(["safe.duckduckgo.com"], forwardedDomains);
+            Assert.True(DnsWireCodec.TryParseQuestion(resp, out var respQuestion));
+            Assert.Equal("duckduckgo.com", respQuestion!.QName);
+            Assert.Equal(0x4101, respQuestion.TransactionId);
+            Assert.Equal(UpstreamSentinelIpv4.GetAddressBytes(), resp[^4..]);
+        }
+        finally
+        {
+            await proxy.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task SafeSearch_BraveSearch_RewritesUpstreamQueryToForceSafeBrave()
+    {
+        var forwardedDomains = new List<string>();
+        using var forwarder = new UpstreamDnsForwarder(NullLogger<UpstreamDnsForwarder>.Instance);
+        await using var proxy = new LocalDnsProxyServer(
+            forwarder,
+            (pkt, q, ep, doh, ct) => FakeUpstreamResponder(forwardedDomains, pkt, q, ep, doh, ct),
+            NullLogger<LocalDnsProxyServer>.Instance,
+            listenPort: 0);
+
+        proxy.UpdateRuntimePolicy(DevicePolicyBundle.Default);
+
+        Assert.True(await proxy.TryStartAsync());
+        try
+        {
+            var resp = await QueryUdpAsync(proxy.BoundPort, "search.brave.com", txId: 0x4102);
+
+            Assert.Equal(["forcesafe.search.brave.com"], forwardedDomains);
+            Assert.True(DnsWireCodec.TryParseQuestion(resp, out var respQuestion));
+            Assert.Equal("search.brave.com", respQuestion!.QName);
+            Assert.Equal(0x4102, respQuestion.TransactionId);
+            Assert.Equal(UpstreamSentinelIpv4.GetAddressBytes(), resp[^4..]);
+        }
+        finally
+        {
+            await proxy.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task SafeSearch_Disabled_ForwardsDuckDuckGoUnmodified()
+    {
+        var forwardedDomains = new List<string>();
+        using var forwarder = new UpstreamDnsForwarder(NullLogger<UpstreamDnsForwarder>.Instance);
+        await using var proxy = new LocalDnsProxyServer(
+            forwarder,
+            (pkt, q, ep, doh, ct) => FakeUpstreamResponder(forwardedDomains, pkt, q, ep, doh, ct),
+            NullLogger<LocalDnsProxyServer>.Instance,
+            listenPort: 0);
+
+        var policy = DevicePolicyBundle.Default with
+        {
+            SafeSearchEnforced = false
+        };
+        proxy.UpdateRuntimePolicy(policy);
+
+        Assert.True(await proxy.TryStartAsync());
+        try
+        {
+            var resp = await QueryUdpAsync(proxy.BoundPort, "duckduckgo.com", txId: 0x4103);
+
+            Assert.Equal(["duckduckgo.com"], forwardedDomains);
+            Assert.True(DnsWireCodec.TryParseQuestion(resp, out var respQuestion));
+            Assert.Equal("duckduckgo.com", respQuestion!.QName);
+            Assert.Equal(UpstreamSentinelIpv4.GetAddressBytes(), resp[^4..]);
+        }
+        finally
+        {
+            await proxy.StopAsync();
+        }
+    }
 }

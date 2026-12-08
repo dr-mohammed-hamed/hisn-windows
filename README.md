@@ -2,18 +2,18 @@
 
 # Hisn for Windows («حِصْن»)
 
-[![Status: Public Beta](https://img.shields.io/badge/Status-Public%20Beta-orange.svg)](#current-status-public-beta)
+[![Status: v1.1.0 Stable](https://img.shields.io/badge/Status-v1.1.0%20Stable-brightgreen.svg)](#current-status-v110-stable)
 [![Build and Test](https://github.com/dr-mohammed-hamed/hisn-windows/actions/workflows/ci.yml/badge.svg)](https://github.com/dr-mohammed-hamed/hisn-windows/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 **Hisn for Windows** is an open-source, tamper-resistant **family safety**, **un-bypassable DNS filtering**, **forensic auditing**, and **behavioral self-control** system for Windows 10 and Windows 11. Engineered with the defensive rigor of *Hisn Android* and tailored specifically for the Windows NT security model, it is built on **.NET 10 LTS** and **WPF-UI**.
 
 > [!NOTE]
-> ### Current Status: Public Beta
-> **Hisn for Windows is currently in active Public Beta.**
-> - **Implemented (Phases 0–2):** Clean Architecture foundation, Session 0 Service & Watchdog, Named Pipe IPC, System Adapter DNS locking, WFP Port 53/DoH/DoT restrictions, Browser Enterprise Policies, Local DNS Proxy, Guardian Lock, SNTP Trusted Time, SQLite WAL persistence, and deterministic Teardown.
-> - **In Progress / Roadmap (Phases 3–5):** Curfew & Waqfa 2.0 screen-pause overlays, cross-platform Cloud Sync & silent OTA updates, and On-Device AI Vision Guard.
-> - Please test exclusively in **Windows Sandbox** or a VM and report issues via [GitHub Issues](https://github.com/dr-mohammed-hamed/hisn-windows/issues).
+> ### Current Status: v1.1.0 Stable
+> **Hisn for Windows v1.1.0 is now Stable (exited Public Beta).**
+> - **Implemented:** Clean Architecture foundation, Session 0 Service & Watchdog, Named Pipe IPC, System Adapter DNS locking, WFP Port 53/DoH/DoT restrictions, QUIC/HTTP3 browser policy blocking, Universal SafeSearch (Google, Bing, YouTube, DuckDuckGo, Brave Search), UWP/MSIX & Win32 App Firewall with unified Launch Blocking, automatic Captive Portal detection & bounded gateway relaxation, Night Curfew schedules, Guardian Lock (`.hisnkey` + Cooldowns), SNTP Trusted Time, Policy JSON Backup/Restore, SQLite WAL persistence, WiX v5 MSI installer, and deterministic Teardown.
+> - **Installation:** Download `Hisn-v1.1.0-win-x64.msi` from [GitHub Releases](https://github.com/dr-mohammed-hamed/hisn-windows/releases) and run the installer as Administrator, or build locally via `.\installer\Hisn.Installer\Build-Msi.ps1`.
+> - Report issues via [GitHub Issues](https://github.com/dr-mohammed-hamed/hisn-windows/issues).
 
 ---
 

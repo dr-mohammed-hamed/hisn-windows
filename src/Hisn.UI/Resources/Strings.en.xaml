@@ -169,6 +169,15 @@
   <sys:String x:Key="UpdateStageVerifying">Verifying digital signature...</sys:String>
   <sys:String x:Key="UpdateStageApplying">Applying update and restarting service...</sys:String>
   <sys:String x:Key="UpdateCloudReady">Cloud OTA is configured and ready.</sys:String>
+  <sys:String x:Key="HomeUpdateAvailableTitle">Update Available</sys:String>
+  <sys:String x:Key="HomeUpdateAvailableFormat">Version {0} is ready to install.</sys:String>
+  <sys:String x:Key="HomeUpdateNowBtn">Update Now</sys:String>
+  <sys:String x:Key="HomeUpdateUpToDateFormat">Your app is up to date (v{0}).</sys:String>
+  <sys:String x:Key="HomeUpdateCheckingText">Checking for updates...</sys:String>
+  <sys:String x:Key="HomeUpdateInstallingText">Installing update and restarting service...</sys:String>
+  <sys:String x:Key="HomeUpdateCloudDisabledText">Cloud updates are not configured.</sys:String>
+  <sys:String x:Key="HomeUpdateErrorTitle">Update Error</sys:String>
+  <sys:String x:Key="HomeUpdateInProgressTitle">Updating Hisn</sys:String>
 
   <!-- System Tray -->
   <sys:String x:Key="TrayOpen">Open Hisn</sys:String>
@@ -328,4 +337,18 @@
   <sys:String x:Key="BtnRequestUninstallNoKey48h">Request Uninstall (48-Hour Wait)</sys:String>
   <sys:String x:Key="UninstallTier24hRemainingFormat">24-hour key-verified uninstall timer active — {0}h {1}m remaining.</sys:String>
   <sys:String x:Key="UninstallTier48hRemainingFormat">48-hour keyless uninstall timer active — {0}h {1}m remaining.</sys:String>
+  <sys:String x:Key="AppModeAllowed">Allowed</sys:String>
+  <sys:String x:Key="AppModeBlockInternet">Block Internet</sys:String>
+  <sys:String x:Key="AppModeBlockLaunch">Block Launch</sys:String>
+  <sys:String x:Key="CurfewTitle">Night Curfew Schedule</sys:String>
+  <sys:String x:Key="CurfewDescription">Automatically pause non-essential internet access during your chosen daily quiet hours (HH:mm).</sys:String>
+  <sys:String x:Key="CurfewStartLabel">Start Time (24h HH:mm)</sys:String>
+  <sys:String x:Key="CurfewEndLabel">End Time (24h HH:mm)</sys:String>
+  <sys:String x:Key="PolicyBackupTitle">Policy Backup &amp; Restore</sys:String>
+  <sys:String x:Key="PolicyBackupDesc">Export your blocklists, allowlists, and app firewall rules to JSON, or restore from a backup.</sys:String>
+  <sys:String x:Key="PolicyExportButton">Export JSON</sys:String>
+  <sys:String x:Key="PolicyImportButton">Import JSON</sys:String>
+  <sys:String x:Key="PolicyExportSuccess">Policy backup exported successfully.</sys:String>
+  <sys:String x:Key="PolicyImportSuccess">Policy backup imported and applied.</sys:String>
+  <sys:String x:Key="PolicyImportInvalid">The selected policy backup file is invalid or corrupted.</sys:String>
 </ResourceDictionary>

@@ -8,6 +8,7 @@ namespace Hisn.Service.HostedServices;
 public sealed class OtaUpdateBackgroundService : BackgroundService
 {
     private const long CooldownMs = 15 * 60 * 1000L;
+    private const long PeriodicCheckIntervalMs = 6L * 60 * 60 * 1000;
     private const int InitialSettleDelayMs = 10_000;
     private const int DebounceDelayMs = 5_000;
 
@@ -16,6 +17,7 @@ public sealed class OtaUpdateBackgroundService : BackgroundService
     private readonly object _timerLock = new();
 
     private Timer? _debounceTimer;
+    private Timer? _periodicTimer;
     private CancellationToken _stoppingToken;
     private long _lastCheckTickMs;
     private int _checkInProgress;
@@ -56,6 +58,7 @@ public sealed class OtaUpdateBackgroundService : BackgroundService
             if (!stoppingToken.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
             {
                 _debounceTimer = new Timer(OnDebounceTimerElapsed, null, Timeout.Infinite, Timeout.Infinite);
+                _periodicTimer = new Timer(OnPeriodicTimerElapsed, null, PeriodicCheckIntervalMs, PeriodicCheckIntervalMs);
                 NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
             }
         }
@@ -124,6 +127,26 @@ public sealed class OtaUpdateBackgroundService : BackgroundService
         }, CancellationToken.None);
     }
 
+    private void OnPeriodicTimerElapsed(object? state)
+    {
+        if (_stoppingToken.IsCancellationRequested || Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await TryRunUpdateCheckAsync(_stoppingToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Unhandled error in periodic OTA update check.");
+            }
+        }, CancellationToken.None);
+    }
+
     private async Task TryRunUpdateCheckAsync(CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
@@ -163,6 +186,9 @@ public sealed class OtaUpdateBackgroundService : BackgroundService
         {
             _debounceTimer?.Dispose();
             _debounceTimer = null;
+
+            _periodicTimer?.Dispose();
+            _periodicTimer = null;
         }
     }
 

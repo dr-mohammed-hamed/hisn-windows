@@ -10,7 +10,8 @@ public sealed record DiscoveredAppInfo(
     AppSignatureInfo Signature,
     string? WarningReasonKey,
     AppCategory Category = AppCategory.DesktopApp,
-    string? IconCachePath = null);
+    string? IconCachePath = null,
+    string? PackageFamilyName = null);
 
 public interface ISafeInstalledAppsDiscoveryGateway
 {

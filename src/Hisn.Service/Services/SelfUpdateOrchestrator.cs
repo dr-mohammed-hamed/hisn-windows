@@ -32,6 +32,7 @@ public sealed class SelfUpdateOrchestrator
     private int _downloadProgressPercent;
     private bool _isMandatoryUpdate;
     private OtaManifestDto? _latestManifest;
+    private long _lastSuccessfulCheckTickMs;
 
     [ActivatorUtilitiesConstructor]
     public SelfUpdateOrchestrator(
@@ -128,6 +129,7 @@ public sealed class SelfUpdateOrchestrator
             }
 
             Volatile.Write(ref _lastError, null);
+            Interlocked.Exchange(ref _lastSuccessfulCheckTickMs, Environment.TickCount64);
             if (Volatile.Read(ref _updateInProgress) == 0)
             {
                 Volatile.Write(ref _stage, "Idle");
@@ -152,6 +154,19 @@ public sealed class SelfUpdateOrchestrator
         }
 
         return BuildStatusSnapshot();
+    }
+
+    public Task<UpdateStatusDto> CheckForUpdatesIfStaleAsync(
+        TimeSpan minInterval,
+        CancellationToken cancellationToken = default)
+    {
+        long lastCheck = Interlocked.Read(ref _lastSuccessfulCheckTickMs);
+        if (lastCheck != 0 && (Environment.TickCount64 - lastCheck) < (long)minInterval.TotalMilliseconds)
+        {
+            return GetStatusAsync(cancellationToken);
+        }
+
+        return CheckForUpdatesAsync(cancellationToken);
     }
 
     public UpdateActionResultDto StartCloudUpdateInBackground(CancellationToken shutdownToken = default)
@@ -189,6 +204,7 @@ public sealed class SelfUpdateOrchestrator
         await CheckForUpdatesAsync(cancellationToken).ConfigureAwait(false);
 
         if (Volatile.Read(ref _availableVersion) is not null &&
+            Volatile.Read(ref _isMandatoryUpdate) &&
             Volatile.Read(ref _updateInProgress) == 0)
         {
             await DownloadAndApplyCloudUpdateAsync(cancellationToken).ConfigureAwait(false);

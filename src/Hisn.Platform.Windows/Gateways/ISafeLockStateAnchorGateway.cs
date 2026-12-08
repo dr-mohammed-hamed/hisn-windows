@@ -11,7 +11,9 @@ public sealed record LockStateAnchorSnapshot(
     bool HasPendingEmergencyReset,
     DateTimeOffset? EmergencyResetUnlockAtUtc,
     DateTimeOffset? LastTrustedUtcWatermark,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    int CooldownMinutes = 0,
+    DateTimeOffset? PendingUnlockAtUtc = null);
 
 public interface ISafeLockStateAnchorGateway
 {

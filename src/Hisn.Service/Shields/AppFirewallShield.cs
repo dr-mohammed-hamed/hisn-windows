@@ -70,7 +70,8 @@ public sealed class AppFirewallShield : IProtectionShield
             }
 
             var normalizedPath = AppFirewallDefaults.ExpandAndNormalizePath(rule.NormalizedPath);
-            if (string.IsNullOrEmpty(normalizedPath))
+            if (string.IsNullOrEmpty(normalizedPath) ||
+                normalizedPath.StartsWith("msix://", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -266,7 +267,9 @@ public sealed class AppFirewallShield : IProtectionShield
                 continue;
             }
 
-            if (config.EnforceSignaturePinning && !string.IsNullOrWhiteSpace(rule.PinnedPublisher))
+            if (config.EnforceSignaturePinning &&
+                !string.IsNullOrWhiteSpace(rule.PinnedPublisher) &&
+                !normalizedPath.StartsWith("msix://", StringComparison.OrdinalIgnoreCase))
             {
                 var sig = _signatureVerifier.VerifyExecutable(normalizedPath);
                 if (sig.Status == AppSignatureStatus.InvalidOrTampered ||

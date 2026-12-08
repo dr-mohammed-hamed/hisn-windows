@@ -83,6 +83,7 @@ public static class Program
                         services.AddSingleton<ISafeAppIconExtractorGateway, StubAppIconExtractorGateway>();
                         services.AddSingleton<ISafeUpdateApplierGateway, StubUpdateApplierGateway>();
                         services.AddSingleton<ISafeLockStateAnchorGateway, StubLockStateAnchorGateway>();
+                        services.AddSingleton<ISafeCaptivePortalDetector, StubCaptivePortalDetector>();
                     }
                     else
 #endif
@@ -101,6 +102,7 @@ public static class Program
                         services.AddSingleton<ISafeAppIconExtractorGateway, WindowsAppIconExtractorGateway>();
                         services.AddSingleton<ISafeUpdateApplierGateway, WindowsUpdateApplierGateway>();
                         services.AddSingleton<ISafeLockStateAnchorGateway, WindowsLockStateAnchorGateway>();
+                        services.AddSingleton<ISafeCaptivePortalDetector, WindowsCaptivePortalDetector>();
                     }
 
                     services.AddSingleton<IWindowsTeardownManager>(sp => new SafeWindowsTeardownManager(
@@ -156,7 +158,8 @@ public static class Program
                         services.AddHostedService(sp => sp.GetRequiredService<ProtectionSelfHealService>());
                         services.AddHostedService<NamedPipeServerHost>();
                         services.AddSingleton<WatchdogPeerMonitorService>();
-                        services.AddHostedService(sp => sp.GetRequiredService<WatchdogPeerMonitorService>());
+                        services.AddHostedService<WatchdogPeerMonitorService>(sp => sp.GetRequiredService<WatchdogPeerMonitorService>());
+                        services.AddHostedService<CurfewScheduleHostedService>();
                         services.AddHostedService<OtaUpdateBackgroundService>();
                     }
                 })

@@ -92,7 +92,7 @@ public sealed class GuardianLockService : IDisposable
                         HasPin = anchor.LockMode == SelfControlLockMode.KeyFile,
                         PinHashBase64 = anchor.KeyHashBase64,
                         PinSaltBase64 = anchor.KeySaltBase64,
-                        CooldownMinutes = 0,
+                        CooldownMinutes = Math.Clamp(anchor.CooldownMinutes, 0, 1440),
                         UpdatedAtUtc = DateTimeOffset.UtcNow,
                         LockMode = (int)anchor.LockMode,
                         KeyId = anchor.KeyId,
@@ -102,6 +102,25 @@ public sealed class GuardianLockService : IDisposable
                     };
 
                     await _authRepository.SaveLockSettingsAsync(restored, ct).ConfigureAwait(false);
+
+                    if (anchor.PendingUnlockAtUtc is { } pendingUnlockAtUtc)
+                    {
+                        var existingUnlock = await _authRepository.GetActiveUnlockRequestAsync(ct).ConfigureAwait(false);
+                        if (existingUnlock is null)
+                        {
+                            var cooldownWaitMs = Math.Max(0L, restored.CooldownMinutes * 60_000L);
+                            var recreatedUnlock = new PendingUnlockRequest(
+                                Id: Guid.NewGuid().ToString("N"),
+                                RequestedAtUtc: pendingUnlockAtUtc.AddMinutes(-restored.CooldownMinutes),
+                                UnlockAtUtc: pendingUnlockAtUtc,
+                                RequestedUptimeMs: Environment.TickCount64,
+                                RequiredWaitMs: cooldownWaitMs,
+                                Reason: "Restored cooldown from protected lock state anchor",
+                                Status: "Pending",
+                                RequestedWithNetworkTime: true);
+                            await _authRepository.SaveUnlockRequestAsync(recreatedUnlock, ct).ConfigureAwait(false);
+                        }
+                    }
 
                     if (anchor.HasPendingEmergencyReset && anchor.EmergencyResetUnlockAtUtc is { } unlockAtUtc)
                     {
@@ -144,11 +163,23 @@ public sealed class GuardianLockService : IDisposable
         }
     }
 
+    public Task<SetGuardianLockResultDto> EnableSelfControlLockAsync(
+        SelfControlLockMode mode,
+        string? keyFileContent,
+        CancellationToken ct = default) =>
+        EnableSelfControlLockAsync(mode, keyFileContent, cooldownMinutes: 0, ct);
+
     public async Task<SetGuardianLockResultDto> EnableSelfControlLockAsync(
         SelfControlLockMode mode,
         string? keyFileContent,
+        int cooldownMinutes,
         CancellationToken ct = default)
     {
+        if (cooldownMinutes is < 0 or > 1440)
+        {
+            return new SetGuardianLockResultDto(false, "InvalidCooldown", "Cooldown must be between 0 and 1440 minutes.");
+        }
+
         await _stateLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -203,7 +234,7 @@ public sealed class GuardianLockService : IDisposable
                 HasPin: mode == SelfControlLockMode.KeyFile,
                 PinHashBase64: keyHashB64,
                 PinSaltBase64: keySaltB64,
-                CooldownMinutes: 0,
+                CooldownMinutes: cooldownMinutes,
                 UpdatedAtUtc: nowUtc,
                 FailedPinAttempts: 0,
                 PinLockoutUntilUtc: null,
@@ -315,7 +346,7 @@ public sealed class GuardianLockService : IDisposable
                 HasPin: nextMode == SelfControlLockMode.KeyFile,
                 PinHashBase64: nextHashB64,
                 PinSaltBase64: nextSaltB64,
-                CooldownMinutes: 0,
+                CooldownMinutes: nextMode == SelfControlLockMode.Off ? 0 : existing.CooldownMinutes,
                 UpdatedAtUtc: nowUtc,
                 FailedPinAttempts: 0,
                 PinLockoutUntilUtc: null,
@@ -509,7 +540,7 @@ public sealed class GuardianLockService : IDisposable
                 HasPin: nextMode == SelfControlLockMode.KeyFile,
                 PinHashBase64: nextHashB64,
                 PinSaltBase64: nextSaltB64,
-                CooldownMinutes: 0,
+                CooldownMinutes: nextMode == SelfControlLockMode.Off ? 0 : settings.CooldownMinutes,
                 UpdatedAtUtc: nowUtc,
                 FailedPinAttempts: 0,
                 PinLockoutUntilUtc: null,
@@ -550,7 +581,7 @@ public sealed class GuardianLockService : IDisposable
             return await DisableOrRotateSelfControlLockAsync(currentPin, SelfControlLockMode.Off, null, ct).ConfigureAwait(false);
         }
 
-        return await EnableSelfControlLockAsync(SelfControlLockMode.KeyFile, newPin, ct).ConfigureAwait(false);
+        return await EnableSelfControlLockAsync(SelfControlLockMode.KeyFile, newPin, cooldownMinutes, ct).ConfigureAwait(false);
     }
 
     public async Task<(SelfControlLockMode Mode, string? KeyId, PendingUnlockRequest? EmergencyReset, long EmergencyRemainingMs, bool ClockOk, bool HasNetworkTime)> GetSelfControlStateSnapshotAsync(
@@ -620,7 +651,7 @@ public sealed class GuardianLockService : IDisposable
             {
                 return new GuardianStatusDto(
                     HasPin: mode == SelfControlLockMode.KeyFile,
-                    CooldownMinutes: 0,
+                    CooldownMinutes: settings.CooldownMinutes,
                     HasPendingUnlock: false,
                     UnlockAtUtc: null,
                     RemainingSeconds: 0,
@@ -641,7 +672,7 @@ public sealed class GuardianLockService : IDisposable
 
             return new GuardianStatusDto(
                 HasPin: mode == SelfControlLockMode.KeyFile,
-                CooldownMinutes: 0,
+                CooldownMinutes: settings.CooldownMinutes,
                 HasPendingUnlock: true,
                 UnlockAtUtc: pending.UnlockAtUtc,
                 RemainingSeconds: remainingSeconds,
@@ -720,6 +751,50 @@ public sealed class GuardianLockService : IDisposable
                         UpdatedAtUtc = nowUtc
                     };
                     await _authRepository.SaveLockSettingsAsync(resetAttempts, ct).ConfigureAwait(false);
+                }
+
+                if (settings.CooldownMinutes > 0)
+                {
+                    var pending = await _authRepository.GetActiveUnlockRequestAsync(ct).ConfigureAwait(false);
+                    var hasNetworkTime = _trustedTimeProvider.HasVerifiedNetworkTime;
+                    if (pending is null)
+                    {
+                        var waitMs = settings.CooldownMinutes * 60_000L;
+                        pending = new PendingUnlockRequest(
+                            Id: Guid.NewGuid().ToString("N"),
+                            RequestedAtUtc: nowUtc,
+                            UnlockAtUtc: nowUtc.AddMinutes(settings.CooldownMinutes),
+                            RequestedUptimeMs: nowUptimeMs,
+                            RequiredWaitMs: waitMs,
+                            Reason: safeReason,
+                            Status: "Pending",
+                            RequestedWithNetworkTime: hasNetworkTime);
+                        await _authRepository.SaveUnlockRequestAsync(pending, ct).ConfigureAwait(false);
+                        await SyncAnchorAsync(settings, ct).ConfigureAwait(false);
+
+                        return new UnlockTokenResultDto(
+                            false,
+                            "CooldownPending",
+                            $"Cooldown active. Unlock available in {settings.CooldownMinutes} minute(s).",
+                            null,
+                            settings.CooldownMinutes * 60L);
+                    }
+
+                    pending = await MarkRebootObservedIfNeededAsync(pending, nowUptimeMs, _authRepository.SaveUnlockRequestAsync, ct).ConfigureAwait(false);
+                    var remainingMs = ComputeRemainingMilliseconds(pending, nowUtc, nowUptimeMs, hasNetworkTime);
+                    if (remainingMs > 0)
+                    {
+                        var remainingSeconds = (long)Math.Ceiling(remainingMs / 1000.0);
+                        return new UnlockTokenResultDto(
+                            false,
+                            "CooldownPending",
+                            $"Cooldown active. Try again in {remainingSeconds}s.",
+                            null,
+                            remainingSeconds);
+                    }
+
+                    await _authRepository.UpdateUnlockRequestStatusAsync(pending.Id, "Completed", ct).ConfigureAwait(false);
+                    await SyncAnchorAsync(settings, ct).ConfigureAwait(false);
                 }
 
                 var token = _transitionGuard.IssueSignedToken("SelfControlKey", safeReason, TimeSpan.FromMinutes(10));
@@ -1125,6 +1200,7 @@ public sealed class GuardianLockService : IDisposable
         var pendingReset = clearReset
             ? null
             : explicitResetOverride ?? await _authRepository.GetActiveEmergencyResetRequestAsync(ct).ConfigureAwait(false);
+        var pendingUnlock = await _authRepository.GetActiveUnlockRequestAsync(ct).ConfigureAwait(false);
 
         var snapshot = new LockStateAnchorSnapshot(
             LockMode: NormalizeLockMode(settings),
@@ -1135,7 +1211,9 @@ public sealed class GuardianLockService : IDisposable
             HasPendingEmergencyReset: pendingReset is not null,
             EmergencyResetUnlockAtUtc: pendingReset?.UnlockAtUtc,
             LastTrustedUtcWatermark: settings.LastTrustedUtcWatermark,
-            UpdatedAtUtc: settings.UpdatedAtUtc);
+            UpdatedAtUtc: settings.UpdatedAtUtc,
+            CooldownMinutes: settings.CooldownMinutes,
+            PendingUnlockAtUtc: pendingUnlock?.UnlockAtUtc);
 
         var anchorResult = await _anchorGateway.WriteAnchorAsync(snapshot, ct).ConfigureAwait(false);
         if (!anchorResult.Success)

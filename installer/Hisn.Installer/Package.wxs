@@ -1,0 +1,131 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="Hisn for Windows"
+           Manufacturer="Hisn Team"
+           Version="!(bind.FileVersion.HisnServiceExe)"
+           UpgradeCode="7E9B4C2A-8F3D-4A1E-B6D5-1C9E4F8A2D0B"
+           Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Hisn">
+        <Directory Id="ServiceSubdir" Name="Service" />
+        <Directory Id="WatchdogSubdir" Name="Watchdog" />
+        <Directory Id="UiSubdir" Name="UI" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Hisn for Windows" />
+    </StandardDirectory>
+
+    <!-- Core Executables & Windows Services -->
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <!-- Hisn Protection Service (Session 0 LocalSystem) -->
+      <Component Id="HisnServiceComponent" Directory="ServiceSubdir" Guid="A3C5D8B1-4F2E-4D9A-8C7B-2E6F1A9D3C4E">
+        <File Id="HisnServiceExe"
+              Source="$(var.ServicePublishDir)\Hisn.Service.exe"
+              KeyPath="yes" />
+
+        <ServiceInstall Id="InstallHisnProtectionService"
+                        Name="HisnProtectionService"
+                        DisplayName="Hisn Protection Service"
+                        Description="Session 0 family safety, DNS filtering, WFP enforcement, and self-control authority."
+                        Type="ownProcess"
+                        Start="auto"
+                        ErrorControl="normal"
+                        Account="LocalSystem">
+          <util:ServiceConfig FirstFailureActionType="restart"
+                              SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="5"
+                              ResetPeriodInDays="1" />
+        </ServiceInstall>
+
+        <ServiceControl Id="ControlHisnProtectionService"
+                        Name="HisnProtectionService"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+
+      <!-- Hisn Watchdog Service (Session 0 LocalSystem) -->
+      <Component Id="HisnWatchdogComponent" Directory="WatchdogSubdir" Guid="B4D6E9C2-5A3F-4E0B-9D8C-3F7A2B0E4D5F">
+        <File Id="HisnWatchdogExe"
+              Source="$(var.WatchdogPublishDir)\Hisn.Watchdog.exe"
+              KeyPath="yes" />
+
+        <ServiceInstall Id="InstallHisnWatchdogService"
+                        Name="HisnWatchdogService"
+                        DisplayName="Hisn Watchdog Service"
+                        Description="Mutual heartbeat monitor and tamper-resilience watchdog for Hisn Protection Service."
+                        Type="ownProcess"
+                        Start="auto"
+                        ErrorControl="normal"
+                        Account="LocalSystem">
+          <util:ServiceConfig FirstFailureActionType="restart"
+                              SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="5"
+                              ResetPeriodInDays="1" />
+        </ServiceInstall>
+
+        <ServiceControl Id="ControlHisnWatchdogService"
+                        Name="HisnWatchdogService"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+
+      <!-- Hisn UI Executable & Start Menu Shortcut -->
+      <Component Id="HisnUiComponent" Directory="UiSubdir" Guid="C5E7F0D3-6B4A-4F1C-AE9D-4A8B3C1F5E6A">
+        <File Id="HisnUiExe"
+              Source="$(var.UiPublishDir)\Hisn.UI.exe"
+              KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut"
+                    Directory="ApplicationProgramsFolder"
+                    Name="Hisn for Windows"
+                    Description="Open Hisn for Windows Control Center"
+                    WorkingDirectory="UiSubdir"
+                    Advertise="yes" />
+        </File>
+        <RemoveFolder Id="RemoveApplicationProgramsFolder"
+                      Directory="ApplicationProgramsFolder"
+                      On="uninstall" />
+      </Component>
+
+      <!-- Supporting Published Runtime Files -->
+      <Files Directory="ServiceSubdir" Include="$(var.ServicePublishDir)\**">
+        <Exclude Files="$(var.ServicePublishDir)\Hisn.Service.exe" />
+      </Files>
+      <Files Directory="WatchdogSubdir" Include="$(var.WatchdogPublishDir)\**">
+        <Exclude Files="$(var.WatchdogPublishDir)\Hisn.Watchdog.exe" />
+      </Files>
+      <Files Directory="UiSubdir" Include="$(var.UiPublishDir)\**">
+        <Exclude Files="$(var.UiPublishDir)\Hisn.UI.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <!-- Deterministic Teardown on Uninstall BEFORE stopping/removing services -->
+    <CustomAction Id="HisnTeardownAction"
+                  FileRef="HisnServiceExe"
+                  ExeCommand="--teardown"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="HisnTeardownAction"
+              Before="StopServices"
+              Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+    </InstallExecuteSequence>
+
+    <Feature Id="ProductFeature" Title="Hisn for Windows" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+  </Package>
+</Wix>

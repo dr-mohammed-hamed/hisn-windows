@@ -1,0 +1,15 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <OutputName>Hisn-win-x64</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <ServicePublishDir Condition="'$(ServicePublishDir)' == ''">..\..\artifacts\publish\service</ServicePublishDir>
+    <WatchdogPublishDir Condition="'$(WatchdogPublishDir)' == ''">..\..\artifacts\publish\watchdog</WatchdogPublishDir>
+    <UiPublishDir Condition="'$(UiPublishDir)' == ''">..\..\artifacts\publish\ui</UiPublishDir>
+    <DefineConstants>ServicePublishDir=$(ServicePublishDir);WatchdogPublishDir=$(WatchdogPublishDir);UiPublishDir=$(UiPublishDir)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+  </ItemGroup>
+</Project>

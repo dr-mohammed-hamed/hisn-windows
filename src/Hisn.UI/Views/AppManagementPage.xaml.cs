@@ -240,21 +240,28 @@ public partial class AppManagementPage : Page, IVirtualizedScrollPage, IDisposab
         _lifetimeCts = null;
     }
 
-    private async void OnAppToggleClick(object sender, RoutedEventArgs e)
+    private async void OnRestrictionModeSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         try
         {
-            if (sender is FrameworkElement { Tag: AppRowViewModel row })
+            if (sender is ComboBox combo &&
+                (combo.IsDropDownOpen || combo.IsKeyboardFocusWithin) &&
+                combo.Tag is AppRowViewModel row &&
+                combo.SelectedValue is AppRestrictionMode nextMode)
             {
-                await _viewModel.ToggleAppAsync(
+                await _viewModel.SetAppRestrictionModeAsync(
                     row,
-                    desiredAllowed: row.IsAllowed,
-                    cancellationToken: _lifetimeCts?.Token ?? CancellationToken.None);
+                    nextMode,
+                    _lifetimeCts?.Token ?? CancellationToken.None);
+                if (combo.SelectedValue is AppRestrictionMode currentSelected && currentSelected != row.RestrictionMode)
+                {
+                    combo.SelectedValue = row.RestrictionMode;
+                }
             }
         }
         catch (OperationCanceledException)
         {
-            // View unloaded during toggle
+            // View unloaded during restriction mode change
         }
         catch (Exception ex)
         {

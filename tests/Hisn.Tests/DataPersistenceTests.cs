@@ -49,7 +49,6 @@ public sealed class DataPersistenceTests : IDisposable
         var updated = initial with
         {
             FamilyDnsProvider = FamilyDnsProvider.CleanBrowsingFamily,
-            LockNewInstalls = true,
             CurfewConfig = new CurfewConfig(true, new TimeSpan(23, 0, 0), new TimeSpan(5, 30, 0), 10),
             WaqfaConfig = new WaqfaConfig(true, 30, 5, true),
             Version = 2,
@@ -60,7 +59,6 @@ public sealed class DataPersistenceTests : IDisposable
         var reloaded = await repo.GetActivePolicyAsync();
 
         Assert.Equal(FamilyDnsProvider.CleanBrowsingFamily, reloaded.FamilyDnsProvider);
-        Assert.True(reloaded.LockNewInstalls);
         Assert.True(reloaded.CurfewConfig.Enabled);
         Assert.True(reloaded.WaqfaConfig.Enabled);
         Assert.Equal(2, reloaded.Version);

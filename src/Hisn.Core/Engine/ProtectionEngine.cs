@@ -29,6 +29,8 @@ public sealed class ProtectionEngine : IDisposable
 
     public DevicePolicyBundle CurrentPolicy => Volatile.Read(ref _currentPolicy);
 
+    public event EventHandler<DevicePolicyBundle>? PolicyChanged;
+
     public static bool IsWeakeningTransition(DevicePolicyBundle current, DevicePolicyBundle next)
     {
         ArgumentNullException.ThrowIfNull(current);
@@ -56,7 +58,6 @@ public sealed class ProtectionEngine : IDisposable
             || (current.SafeSearchEnforced && !next.SafeSearchEnforced)
             || next.YouTubeRestrictedLevel < current.YouTubeRestrictedLevel
             || next.TamperProtectionLevel < current.TamperProtectionLevel
-            || (current.LockNewInstalls && !next.LockNewInstalls)
             || (currentCurfew.Enabled && !nextCurfew.Enabled)
             || (currentCurfew.Enabled && nextCurfew.Enabled &&
                 (nextCurfew.GraceMinutes > currentCurfew.GraceMinutes
@@ -79,6 +80,7 @@ public sealed class ProtectionEngine : IDisposable
             || (currentBrowser.BlockKnownVpnExtensions && !nextBrowser.BlockKnownVpnExtensions)
             || (currentBrowser.BlockBraveTor && !nextBrowser.BlockBraveTor)
             || (currentBrowser.AutoHealRegistryTampering && !nextBrowser.AutoHealRegistryTampering)
+            || (currentBrowser.BlockQuicProtocol && !nextBrowser.BlockQuicProtocol)
             || (currentLocalDns.Enabled && !nextLocalDns.Enabled)
             || (currentLocalDns.UseUpstreamDoh && !nextLocalDns.UseUpstreamDoh)
             || (currentLocalDns.EnforceUniversalSafeSearchDns && !nextLocalDns.EnforceUniversalSafeSearchDns)
@@ -176,16 +178,22 @@ public sealed class ProtectionEngine : IDisposable
             throw new InvalidOperationException("ProtectionEngine.BootstrapPolicyAsync may only be invoked once during startup.");
         }
 
+        DevicePolicyBundle? updatedPolicy = null;
         await _policyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             Volatile.Write(ref _currentPolicy, persistedPolicy);
+            updatedPolicy = persistedPolicy;
             using var transition = _transitionGuard.BeginTransition("BootstrapPolicy");
             return await ApplyShieldsCoreAsync(persistedPolicy, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _policyLock.Release();
+            if (updatedPolicy is not null)
+            {
+                PolicyChanged?.Invoke(this, updatedPolicy);
+            }
         }
     }
 
@@ -196,6 +204,7 @@ public sealed class ProtectionEngine : IDisposable
     {
         ArgumentNullException.ThrowIfNull(newPolicy);
 
+        DevicePolicyBundle? updatedPolicy = null;
         await _policyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -216,6 +225,7 @@ public sealed class ProtectionEngine : IDisposable
             if (results.All(r => r.Success))
             {
                 Volatile.Write(ref _currentPolicy, newPolicy);
+                updatedPolicy = newPolicy;
             }
 
             return results;
@@ -223,6 +233,10 @@ public sealed class ProtectionEngine : IDisposable
         finally
         {
             _policyLock.Release();
+            if (updatedPolicy is not null)
+            {
+                PolicyChanged?.Invoke(this, updatedPolicy);
+            }
         }
     }
 
@@ -339,15 +353,17 @@ public sealed class ProtectionEngine : IDisposable
                 }
             }
 
+            DevicePolicyBundle? updatedPolicy = null;
             if (results.All(r => r.Success))
             {
-                Volatile.Write(ref _currentPolicy, _currentPolicy with
+                updatedPolicy = _currentPolicy with
                 {
                     DnsProtectionMode = DnsProtectionMode.Off,
                     AppFirewall = _currentPolicy.EffectiveAppFirewall with { Enabled = false },
                     Version = _currentPolicy.Version + 1,
                     UpdatedAtUtc = DateTimeOffset.UtcNow
-                });
+                };
+                Volatile.Write(ref _currentPolicy, updatedPolicy);
             }
 
             return results;
@@ -355,6 +371,10 @@ public sealed class ProtectionEngine : IDisposable
         finally
         {
             _policyLock.Release();
+            if (_currentPolicy is { DnsProtectionMode: DnsProtectionMode.Off } rolledBackPolicy)
+            {
+                PolicyChanged?.Invoke(this, rolledBackPolicy);
+            }
         }
     }
 

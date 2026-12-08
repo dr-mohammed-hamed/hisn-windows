@@ -120,6 +120,7 @@ public sealed class Phase1ShieldTests
         Assert.True(ProtectionEngine.IsWeakeningTransition(baseline, baseline with { BrowserShield = baseline.EffectiveBrowserShield with { BlockKnownVpnExtensions = false } }));
         Assert.True(ProtectionEngine.IsWeakeningTransition(baseline, baseline with { BrowserShield = baseline.EffectiveBrowserShield with { BlockBraveTor = false } }));
         Assert.True(ProtectionEngine.IsWeakeningTransition(baseline, baseline with { BrowserShield = baseline.EffectiveBrowserShield with { AutoHealRegistryTampering = false } }));
+        Assert.True(ProtectionEngine.IsWeakeningTransition(baseline, baseline with { BrowserShield = baseline.EffectiveBrowserShield with { BlockQuicProtocol = false } }));
         Assert.True(ProtectionEngine.IsWeakeningTransition(baseline, baseline with { BrowserShield = baseline.EffectiveBrowserShield with { CustomBlockedExtensionIds = [] } }));
 
         Assert.True(ProtectionEngine.IsWeakeningTransition(baseline, baseline with { CustomBlocklist = [] }));

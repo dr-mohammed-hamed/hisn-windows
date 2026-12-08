@@ -205,4 +205,32 @@ public sealed class AppFirewallWfpGatewayTests
         };
         Assert.False(WindowsAppFirewallWfpGateway.DoFilterSetsMatch(missingOne, expected));
     }
+
+    [Fact]
+    public void MsixPath_ParsesPackageFamilyName_AndGeneratesExpectedFilterNames()
+    {
+        const string msixPath = "msix://5319275a.whatsappdesktop_cv1g1gvanyjgm";
+
+        Assert.True(WindowsAppFirewallWfpGateway.TryParseMsixPackageFamilyName(msixPath, out var pfn));
+        Assert.Equal("5319275a.whatsappdesktop_cv1g1gvanyjgm", pfn);
+        Assert.False(WindowsAppFirewallWfpGateway.TryParseMsixPackageFamilyName(@"C:\Windows\notepad.exe", out _));
+
+        Assert.True(WindowsInstalledAppsDiscoveryGateway.TryExtractPackageFamilyName(
+            "5319275A.WhatsAppDesktop_2.2400.1.0_x64__cv1g1gvanyjgm",
+            out var extractedPfn,
+            out var pkgName));
+        Assert.Equal("5319275A.WhatsAppDesktop_cv1g1gvanyjgm", extractedPfn);
+        Assert.Equal("5319275A.WhatsAppDesktop", pkgName);
+
+        var names = WindowsAppFirewallWfpGateway.BuildExpectedFilterNames(
+            immutableAllowPaths: [],
+            allowedPaths: [],
+            blockedPaths: [msixPath],
+            blockNewAppsByDefault: false);
+
+        Assert.Contains($"Hisn AppFW Block {msixPath} (V4 Out)", names);
+        Assert.Contains($"Hisn AppFW Block {msixPath} (V6 Out)", names);
+        Assert.Contains($"Hisn AppFW Block {msixPath} (V4 In)", names);
+        Assert.Contains($"Hisn AppFW Block {msixPath} (V6 In)", names);
+    }
 }

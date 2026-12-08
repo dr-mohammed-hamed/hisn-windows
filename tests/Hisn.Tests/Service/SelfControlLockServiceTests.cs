@@ -181,6 +181,41 @@ public class SelfControlLockServiceTests
         Assert.Equal(keyId, restored.KeyId);
     }
 
+    [Fact]
+    public async Task SetGuardianLock_WithPositiveCooldownMinutes_PersistsAndEnforcesDelay()
+    {
+        var repo = new InMemoryAuthRepo();
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 4, 1, 12, 0, 0, TimeSpan.Zero));
+        var anchor = new StubLockStateAnchorGateway();
+        var service = CreateService(repo, time, anchor);
+        var (_, keyContent) = SelfControlKeyFormat.CreateNewKeyFile();
+
+        var setResult = await service.SetGuardianLockAsync(keyContent, cooldownMinutes: 15, currentPin: null);
+        Assert.True(setResult.Success);
+
+        var statusBefore = await service.GetUnlockStatusAsync();
+        Assert.Equal(15, statusBefore.CooldownMinutes);
+
+        // First unlock request starts the 15-minute cooldown
+        var firstRequest = await service.RequestOrClaimUnlockAsync(keyContent, "Cooldown test");
+        Assert.False(firstRequest.Success);
+        Assert.Equal("CooldownPending", firstRequest.Status);
+        Assert.True(firstRequest.RemainingSeconds > 0);
+
+        // 5 minutes later -> still pending
+        time.Advance(TimeSpan.FromMinutes(5));
+        var midRequest = await service.RequestOrClaimUnlockAsync(keyContent, "Cooldown test");
+        Assert.False(midRequest.Success);
+        Assert.Equal("CooldownPending", midRequest.Status);
+
+        // 11 more minutes (16 total) -> cooldown elapsed, token granted
+        time.Advance(TimeSpan.FromMinutes(11));
+        var finalRequest = await service.RequestOrClaimUnlockAsync(keyContent, "Cooldown test");
+        Assert.True(finalRequest.Success);
+        Assert.Equal("Granted", finalRequest.Status);
+        Assert.NotNull(finalRequest.Token);
+    }
+
     private static GuardianLockService CreateService(
         InMemoryAuthRepo repo,
         FakeTimeProvider time,

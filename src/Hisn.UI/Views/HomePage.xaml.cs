@@ -25,7 +25,9 @@ public partial class HomePage : Page, IDisposable
             _lifetimeCts?.Cancel();
             _lifetimeCts?.Dispose();
             _lifetimeCts = new CancellationTokenSource();
-            await _viewModel.RefreshStatusIfStaleAsync(_lifetimeCts.Token);
+            var token = _lifetimeCts.Token;
+            await _viewModel.RefreshStatusIfStaleAsync(token);
+            await _viewModel.CheckForUpdatesOnAppOpenIfStaleAsync(token);
         }
         catch (OperationCanceledException)
         {
@@ -42,6 +44,7 @@ public partial class HomePage : Page, IDisposable
         _lifetimeCts?.Cancel();
         _lifetimeCts?.Dispose();
         _lifetimeCts = null;
+        _viewModel.StopUpdateTimers();
     }
 
     public void Dispose()
@@ -51,6 +54,7 @@ public partial class HomePage : Page, IDisposable
         _lifetimeCts?.Cancel();
         _lifetimeCts?.Dispose();
         _lifetimeCts = null;
+        _viewModel.StopUpdateTimers();
         GC.SuppressFinalize(this);
     }
 }

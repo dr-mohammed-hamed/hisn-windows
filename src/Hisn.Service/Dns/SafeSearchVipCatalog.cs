@@ -28,6 +28,25 @@ public static class SafeSearchVipCatalog
         "bing.com"
     };
 
+    private static readonly Dictionary<string, string> SafeSearchRewriteTargets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["duckduckgo.com"] = "safe.duckduckgo.com",
+        ["www.duckduckgo.com"] = "safe.duckduckgo.com",
+        ["search.brave.com"] = "forcesafe.search.brave.com"
+    };
+
+    public static bool TryGetSafeSearchRewriteTarget(string qName, out string targetHost)
+    {
+        targetHost = string.Empty;
+        if (string.IsNullOrWhiteSpace(qName))
+        {
+            return false;
+        }
+
+        var normalized = qName.Trim().TrimEnd('.').ToLowerInvariant();
+        return SafeSearchRewriteTargets.TryGetValue(normalized, out targetHost!);
+    }
+
     public static bool TryGetVip(
         string qName,
         ushort qType,

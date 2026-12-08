@@ -169,6 +169,15 @@
   <sys:String x:Key="UpdateStageVerifying">جاري التحقق من التوقيع الرقمي...</sys:String>
   <sys:String x:Key="UpdateStageApplying">جاري تطبيق التحديث وإعادة تشغيل الخدمة...</sys:String>
   <sys:String x:Key="UpdateCloudReady">التحديث السحابي جاهز ومفعّل.</sys:String>
+  <sys:String x:Key="HomeUpdateAvailableTitle">يتوفر تحديث جديد</sys:String>
+  <sys:String x:Key="HomeUpdateAvailableFormat">الإصدار {0} جاهز للتثبيت.</sys:String>
+  <sys:String x:Key="HomeUpdateNowBtn">تحديث الآن</sys:String>
+  <sys:String x:Key="HomeUpdateUpToDateFormat">تطبيقك محدّث على آخر إصدار (v{0}).</sys:String>
+  <sys:String x:Key="HomeUpdateCheckingText">جاري التحقق من التحديثات...</sys:String>
+  <sys:String x:Key="HomeUpdateInstallingText">جاري تثبيت التحديث وإعادة تشغيل الخدمة...</sys:String>
+  <sys:String x:Key="HomeUpdateCloudDisabledText">التحديث السحابي غير مفعّل في هذا الوضع.</sys:String>
+  <sys:String x:Key="HomeUpdateErrorTitle">تعذر إتمام التحديث</sys:String>
+  <sys:String x:Key="HomeUpdateInProgressTitle">جاري تحديث حِصْن</sys:String>
 
   <!-- System Tray -->
   <sys:String x:Key="TrayOpen">فتح الحصن</sys:String>
@@ -328,4 +337,18 @@
   <sys:String x:Key="BtnRequestUninstallNoKey48h">طلب إلغاء التثبيت بدون مفتاح (48 ساعة)</sys:String>
   <sys:String x:Key="UninstallTier24hRemainingFormat">مؤقت الـ 24 ساعة (موثق بالمفتاح) نشط — المتبقي {0} ساعة و {1} دقيقة.</sys:String>
   <sys:String x:Key="UninstallTier48hRemainingFormat">مؤقت الـ 48 ساعة (بدون مفتاح) نشط — المتبقي {0} ساعة و {1} دقيقة.</sys:String>
+  <sys:String x:Key="AppModeAllowed">مسموح</sys:String>
+  <sys:String x:Key="AppModeBlockInternet">حجب الإنترنت</sys:String>
+  <sys:String x:Key="AppModeBlockLaunch">حجب التشغيل</sys:String>
+  <sys:String x:Key="CurfewTitle">جدول حظر التجوال الليلي</sys:String>
+  <sys:String x:Key="CurfewDescription">إيقاف الوصول غير الضروري للإنترنت تلقائياً خلال ساعات الهدوء اليومية المحددة (HH:mm).</sys:String>
+  <sys:String x:Key="CurfewStartLabel">وقت البدء (24 ساعة HH:mm)</sys:String>
+  <sys:String x:Key="CurfewEndLabel">وقت الانتهاء (24 ساعة HH:mm)</sys:String>
+  <sys:String x:Key="PolicyBackupTitle">نسخ واستعادة السياسات</sys:String>
+  <sys:String x:Key="PolicyBackupDesc">تصدير قوائم الحجب والاستثناءات وقواعد جدار التطبيقات إلى ملف JSON، أو استعادتها من نسخة احتياطية.</sys:String>
+  <sys:String x:Key="PolicyExportButton">تصدير JSON</sys:String>
+  <sys:String x:Key="PolicyImportButton">استيراد JSON</sys:String>
+  <sys:String x:Key="PolicyExportSuccess">تم تصدير النسخة الاحتياطية للسياسات بنجاح.</sys:String>
+  <sys:String x:Key="PolicyImportSuccess">تم استيراد السياسات وتطبيقها بنجاح.</sys:String>
+  <sys:String x:Key="PolicyImportInvalid">ملف النسخة الاحتياطية للسياسات غير صالح أو تالف.</sys:String>
 </ResourceDictionary>

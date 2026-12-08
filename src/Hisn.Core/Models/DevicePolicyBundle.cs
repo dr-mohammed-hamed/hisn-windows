@@ -68,7 +68,8 @@ public sealed record BrowserShieldConfig(
     bool BlockKnownVpnExtensions,
     bool BlockBraveTor,
     bool AutoHealRegistryTampering,
-    IReadOnlyList<string> CustomBlockedExtensionIds)
+    IReadOnlyList<string> CustomBlockedExtensionIds,
+    bool BlockQuicProtocol = true)
 {
     private readonly IReadOnlyList<string> _customBlockedExtensionIds =
         PolicyCollectionHelpers.NormalizeImmutable(CustomBlockedExtensionIds);
@@ -87,6 +88,7 @@ public sealed record BrowserShieldConfig(
         && BlockKnownVpnExtensions == other.BlockKnownVpnExtensions
         && BlockBraveTor == other.BlockBraveTor
         && AutoHealRegistryTampering == other.AutoHealRegistryTampering
+        && BlockQuicProtocol == other.BlockQuicProtocol
         && PolicyCollectionHelpers.SequenceEquals(CustomBlockedExtensionIds, other.CustomBlockedExtensionIds, StringComparer.OrdinalIgnoreCase);
 
     public override int GetHashCode()
@@ -98,6 +100,7 @@ public sealed record BrowserShieldConfig(
         hash.Add(BlockKnownVpnExtensions);
         hash.Add(BlockBraveTor);
         hash.Add(AutoHealRegistryTampering);
+        hash.Add(BlockQuicProtocol);
         PolicyCollectionHelpers.AddSequenceHash(ref hash, CustomBlockedExtensionIds, StringComparer.OrdinalIgnoreCase);
         return hash.ToHashCode();
     }
@@ -109,7 +112,8 @@ public sealed record BrowserShieldConfig(
         BlockKnownVpnExtensions: true,
         BlockBraveTor: true,
         AutoHealRegistryTampering: true,
-        CustomBlockedExtensionIds: ImmutableArray<string>.Empty);
+        CustomBlockedExtensionIds: ImmutableArray<string>.Empty,
+        BlockQuicProtocol: true);
 }
 
 public sealed record LocalDnsConfig(
@@ -183,7 +187,6 @@ public sealed record DevicePolicyBundle(
     bool BrowserIncognitoBlocked,
     bool SafeSearchEnforced,
     YouTubeRestrictedLevel YouTubeRestrictedLevel,
-    bool LockNewInstalls,
     CurfewConfig CurfewConfig,
     WaqfaConfig WaqfaConfig,
     TamperProtectionLevel TamperProtectionLevel,
@@ -257,7 +260,6 @@ public sealed record DevicePolicyBundle(
         && BrowserIncognitoBlocked == other.BrowserIncognitoBlocked
         && SafeSearchEnforced == other.SafeSearchEnforced
         && YouTubeRestrictedLevel == other.YouTubeRestrictedLevel
-        && LockNewInstalls == other.LockNewInstalls
         && Equals(CurfewConfig, other.CurfewConfig)
         && Equals(WaqfaConfig, other.WaqfaConfig)
         && TamperProtectionLevel == other.TamperProtectionLevel
@@ -280,7 +282,6 @@ public sealed record DevicePolicyBundle(
         hash.Add(BrowserIncognitoBlocked);
         hash.Add(SafeSearchEnforced);
         hash.Add(YouTubeRestrictedLevel);
-        hash.Add(LockNewInstalls);
         hash.Add(CurfewConfig);
         hash.Add(WaqfaConfig);
         hash.Add(TamperProtectionLevel);
@@ -303,7 +304,6 @@ public sealed record DevicePolicyBundle(
         BrowserIncognitoBlocked: true,
         SafeSearchEnforced: true,
         YouTubeRestrictedLevel: YouTubeRestrictedLevel.Strict,
-        LockNewInstalls: false,
         CurfewConfig: CurfewConfig.Default,
         WaqfaConfig: WaqfaConfig.Default,
         TamperProtectionLevel: TamperProtectionLevel.Hardened,

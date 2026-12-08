@@ -206,7 +206,7 @@ public sealed class NamedPipeIpcIntegrationTests : IAsyncLifetime, IDisposable
     {
         var strengthened = _engine.CurrentPolicy with
         {
-            LockNewInstalls = true,
+            TamperProtectionLevel = TamperProtectionLevel.StrictGuardian,
             Version = _engine.CurrentPolicy.Version + 1,
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
@@ -214,7 +214,7 @@ public sealed class NamedPipeIpcIntegrationTests : IAsyncLifetime, IDisposable
         var strengthenResults = await _client.RequestPolicyUpdateAsync(strengthened);
         Assert.Equal(2, strengthenResults.Count);
         Assert.All(strengthenResults, r => Assert.True(r.Success));
-        Assert.True(_engine.CurrentPolicy.LockNewInstalls);
+        Assert.Equal(TamperProtectionLevel.StrictGuardian, _engine.CurrentPolicy.TamperProtectionLevel);
 
         var unauthorizedWeakening = strengthened with
         {

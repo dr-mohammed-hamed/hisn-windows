@@ -34,7 +34,7 @@ public sealed class TransitionGuardAndEngineTests
 
         var strengthened = DevicePolicyBundle.Default with
         {
-            LockNewInstalls = true,
+            TamperProtectionLevel = TamperProtectionLevel.StrictGuardian,
             Version = 2
         };
 
@@ -43,7 +43,7 @@ public sealed class TransitionGuardAndEngineTests
         Assert.Single(results);
         Assert.True(results[0].Success);
         Assert.Equal(1, shield.ApplyCount);
-        Assert.True(engine.CurrentPolicy.LockNewInstalls);
+        Assert.Equal(TamperProtectionLevel.StrictGuardian, engine.CurrentPolicy.TamperProtectionLevel);
     }
 
     [Fact]

@@ -397,6 +397,103 @@ public sealed class SelfUpdateOrchestratorTests : IDisposable
         Assert.True(status.IsUpdateInProgress);
         Assert.Equal("Applying", status.Stage);
         Assert.Equal("1.0.3", status.AvailableVersion);
+        Assert.True(status.IsMandatoryUpdate);
+    }
+
+    [Fact]
+    public async Task CheckAndAutoApplyCloudUpdateAsync_NonMandatoryUpdateFound_DoesNotDownloadAndLeavesAvailableVersionPopulated()
+    {
+        using ECDsa signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        string publicKeyPem = signingKey.ExportSubjectPublicKeyInfoPem();
+
+        var manifest = new OtaManifestDto(
+            TargetVersion: "1.0.3",
+            DownloadUrl: "https://updates.example.com/hisn-1.0.3.hisnup",
+            Sha256Hash: new string('a', 64),
+            ExpectedAuthenticodeSubject: "CN=Hisn",
+            PackageSizeBytes: 1024,
+            ReleasedAtUtc: DateTimeOffset.UtcNow,
+            IsMandatorySecurityUpdate: false,
+            ReleaseNotes: "Optional release 1.0.3");
+
+        string dataRoot = Path.Combine(_tempRoot, "programdata");
+        string installRoot = Path.Combine(_tempRoot, "install");
+        Directory.CreateDirectory(installRoot);
+
+        var verifier = new SignedUpdateVerifier(publicKeyPem);
+        var otaUpdater = new FakeOtaUpdater(manifest, Path.Combine(_tempRoot, "unused.hisnup"));
+        var applierGateway = new StubUpdateApplierGateway();
+        var aclGateway = new StubSystemAclGateway();
+        var recorder = new SpyBlackBoxRecorder();
+
+        var orchestrator = new SelfUpdateOrchestrator(
+            verifier,
+            otaUpdater,
+            applierGateway,
+            aclGateway,
+            recorder,
+            watchdogPeerMonitor: null,
+            NullLogger<SelfUpdateOrchestrator>.Instance,
+            baseDataDirectory: dataRoot,
+            installDirectory: installRoot,
+            isCloudConfigured: true,
+            currentVersionOverride: "1.0.1");
+
+        await orchestrator.CheckAndAutoApplyCloudUpdateAsync();
+
+        Assert.Equal(1, otaUpdater.CheckCalls);
+        Assert.Equal(0, otaUpdater.DownloadCalls);
+        Assert.Empty(applierGateway.LaunchedAppliers);
+        Assert.Empty(recorder.TamperEvents);
+
+        var status = await orchestrator.GetStatusAsync();
+        Assert.False(status.IsUpdateInProgress);
+        Assert.Equal("Idle", status.Stage);
+        Assert.Equal("1.0.3", status.AvailableVersion);
+        Assert.Equal("Optional release 1.0.3", status.ReleaseNotes);
+        Assert.False(status.IsMandatoryUpdate);
+        Assert.Null(status.LastError);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesIfStaleAsync_WithinCooldown_ReturnsCachedStatusWithoutRequeryingUpdater()
+    {
+        using ECDsa signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        string publicKeyPem = signingKey.ExportSubjectPublicKeyInfoPem();
+
+        var manifest = new OtaManifestDto(
+            TargetVersion: "1.0.4",
+            DownloadUrl: "https://updates.example.com/hisn-1.0.4.hisnup",
+            Sha256Hash: new string('b', 64),
+            ExpectedAuthenticodeSubject: "CN=Hisn",
+            PackageSizeBytes: 2048,
+            ReleasedAtUtc: DateTimeOffset.UtcNow,
+            IsMandatorySecurityUpdate: false,
+            ReleaseNotes: "Cached release 1.0.4");
+
+        var otaUpdater = new FakeOtaUpdater(manifest, Path.Combine(_tempRoot, "unused.hisnup"));
+        var orchestrator = new SelfUpdateOrchestrator(
+            new SignedUpdateVerifier(publicKeyPem),
+            otaUpdater,
+            new StubUpdateApplierGateway(),
+            new StubSystemAclGateway(),
+            new SpyBlackBoxRecorder(),
+            watchdogPeerMonitor: null,
+            NullLogger<SelfUpdateOrchestrator>.Instance,
+            baseDataDirectory: Path.Combine(_tempRoot, "programdata"),
+            installDirectory: Path.Combine(_tempRoot, "install"),
+            isCloudConfigured: true,
+            currentVersionOverride: "1.0.1");
+
+        // First call should query the updater
+        var first = await orchestrator.CheckForUpdatesIfStaleAsync(TimeSpan.FromMinutes(15));
+        Assert.Equal("1.0.4", first.AvailableVersion);
+        Assert.Equal(1, otaUpdater.CheckCalls);
+
+        // Second call within cooldown should return cached status without calling updater again
+        var second = await orchestrator.CheckForUpdatesIfStaleAsync(TimeSpan.FromMinutes(15));
+        Assert.Equal("1.0.4", second.AvailableVersion);
+        Assert.Equal(1, otaUpdater.CheckCalls);
     }
 
     private sealed class FakeOtaUpdater : IOtaUpdater

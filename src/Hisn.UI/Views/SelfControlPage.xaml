@@ -114,6 +114,57 @@
                        IsEnabled="{Binding IsNotBusy}" />
     </ui:CardControl>
 
+    <!-- Curfew Schedule -->
+    <ui:Card Padding="16" Margin="0,0,0,10">
+      <StackPanel>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <controls:SettingRowHeaderControl Grid.Column="0"
+                                            Icon="Clock24"
+                                            Title="{DynamicResource CurfewTitle}"
+                                            Description="{DynamicResource CurfewDescription}" />
+          <ui:ToggleSwitch Grid.Column="1"
+                           VerticalAlignment="Center"
+                           IsChecked="{Binding IsCurfewEnabled, Mode=TwoWay}"
+                           IsEnabled="{Binding IsNotBusy}" />
+        </Grid>
+
+        <Grid Margin="0,12,0,0"
+              Visibility="{Binding IsCurfewEnabled, Converter={StaticResource BoolToVisibility}}">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="16" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+
+          <StackPanel Grid.Column="0">
+            <ui:TextBlock Text="{DynamicResource CurfewStartLabel}"
+                          FontTypography="Caption"
+                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                          Margin="0,0,0,4" />
+            <ui:TextBox FlowDirection="LeftToRight"
+                        Text="{Binding CurfewStartTime, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=400}"
+                        PlaceholderText="22:00"
+                        IsEnabled="{Binding IsNotBusy}" />
+          </StackPanel>
+
+          <StackPanel Grid.Column="2">
+            <ui:TextBlock Text="{DynamicResource CurfewEndLabel}"
+                          FontTypography="Caption"
+                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                          Margin="0,0,0,4" />
+            <ui:TextBox FlowDirection="LeftToRight"
+                        Text="{Binding CurfewEndTime, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=400}"
+                        PlaceholderText="06:00"
+                        IsEnabled="{Binding IsNotBusy}" />
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+    </ui:Card>
+
     <!-- 2. Websites & Platforms Blocklist (Hero Card) -->
     <ui:TextBlock Text="{DynamicResource CustomListsSectionTitle}"
                   Style="{StaticResource HisnSectionLabelStyle}" />

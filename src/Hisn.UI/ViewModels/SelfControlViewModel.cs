@@ -96,6 +96,15 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _isProcessGuardEnabled = true;
 
+    [ObservableProperty]
+    private bool _isCurfewEnabled;
+
+    [ObservableProperty]
+    private string _curfewStartTime = "22:00";
+
+    [ObservableProperty]
+    private string _curfewEndTime = "06:00";
+
     // Smart Blocklist & Allowlist Inputs
     [ObservableProperty]
     private string _newBlockedDomain = string.Empty;
@@ -259,6 +268,51 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
 
     partial void OnIsProcessGuardEnabledChanged(bool value) =>
         QueuePropertyAutoSave(p => p with { ProcessGuard = p.EffectiveProcessGuard with { Enabled = value } });
+
+    partial void OnIsCurfewEnabledChanged(bool value) =>
+        QueuePropertyAutoSave(p => p with { CurfewConfig = p.CurfewConfig with { Enabled = value } });
+
+    private static readonly string[] CurfewTimeFormats = [@"hh\:mm", @"h\:mm"];
+
+    partial void OnCurfewStartTimeChanged(string value)
+    {
+        if (TryParseCurfewTime(value, out var start))
+        {
+            InlineValidationMessage = string.Empty;
+            QueuePropertyAutoSave(p => p with { CurfewConfig = p.CurfewConfig with { StartTime = start } });
+        }
+        else if (!string.IsNullOrWhiteSpace(value))
+        {
+            InlineValidationMessage = "Invalid curfew start time. Use HH:mm (00:00 - 23:59).";
+        }
+    }
+
+    partial void OnCurfewEndTimeChanged(string value)
+    {
+        if (TryParseCurfewTime(value, out var end))
+        {
+            InlineValidationMessage = string.Empty;
+            QueuePropertyAutoSave(p => p with { CurfewConfig = p.CurfewConfig with { EndTime = end } });
+        }
+        else if (!string.IsNullOrWhiteSpace(value))
+        {
+            InlineValidationMessage = "Invalid curfew end time. Use HH:mm (00:00 - 23:59).";
+        }
+    }
+
+    private static bool TryParseCurfewTime(string? input, out TimeSpan result)
+    {
+        if (!string.IsNullOrWhiteSpace(input) &&
+            TimeSpan.TryParseExact(input.Trim(), CurfewTimeFormats, CultureInfo.InvariantCulture, out result) &&
+            result >= TimeSpan.Zero &&
+            result < TimeSpan.FromDays(1))
+        {
+            return true;
+        }
+
+        result = default;
+        return false;
+    }
 
     partial void OnNewBlockedDomainChanged(string value)
     {
@@ -1446,6 +1500,9 @@ public sealed partial class SelfControlViewModel : ObservableObject, IDisposable
             IsBlockVpnExtensions = browser.BlockKnownVpnExtensions;
             IsBlockBraveTor = browser.BlockBraveTor;
             IsProcessGuardEnabled = proc.Enabled;
+            IsCurfewEnabled = policy.CurfewConfig.Enabled;
+            CurfewStartTime = policy.CurfewConfig.StartTime.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+            CurfewEndTime = policy.CurfewConfig.EndTime.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
 
             var blockedServices = new HashSet<string>(policy.BlockedServiceIds, StringComparer.OrdinalIgnoreCase);
             foreach (var featured in FeaturedServices)

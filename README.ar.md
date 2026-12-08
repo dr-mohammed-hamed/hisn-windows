@@ -2,18 +2,18 @@
 
 # حِصْن للويندوز (Hisn for Windows)
 
-[![Status: Public Beta](https://img.shields.io/badge/Status-Public%20Beta-orange.svg)](#الحالة-الحالية-نسخة-تجريبية-public-beta)
+[![Status: v1.1.0 Stable](https://img.shields.io/badge/Status-v1.1.0%20Stable-brightgreen.svg)](#الحالة-الحالية-الإصدار-المستقر-v110)
 [![Build and Test](https://github.com/dr-mohammed-hamed/hisn-windows/actions/workflows/ci.yml/badge.svg)](https://github.com/dr-mohammed-hamed/hisn-windows/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 **حِصْن للويندوز** هو نظام مفتوح المصدر ومحصّن ضد العبث لـ **الأمان الأسري**، و**فلترة الـ DNS غير القابلة للتجاوز**، و**التدقيق الجنائي للأحداث**، و**ضبط النفس السلوكي** على نظامي Windows 10 وWindows 11. صُمّم المشروع بنفس الصرامة المعمارية والعقلية الدفاعية لـ *حِصْن للأندرويد*، وطُوّر خصيصاً ليتوافق مع معمارية الأمان في نواة Windows NT باستخدام **.NET 10 LTS** و**WPF-UI**.
 
 > [!NOTE]
-> ### الحالة الحالية: نسخة تجريبية (Public Beta)
-> **المشروع حالياً في مرحلة البيتا العامة النشطة (Public Beta):**
-> - **تم تنفيذه (المراحل 0–2):** المعمارية النظيفة، خدمة الجلسة 0 والمراقب (`Hisn.Service` & `Hisn.Watchdog`)، اتصال Named Pipe، قفل DNS المحولات، قواعد WFP لحجب Port 53/DoH/DoT، سياسات المتصفحات المؤسسية، خادم DNS المحلي، قفل الوصي (`GuardianLock`)، التوقيت الموثوق SNTP، قاعدة بيانات SQLite WAL، ونظام الاسترداد الحتمي.
-> - **قيد التطوير / خارطة الطريق (المراحل 3–5):** جدولة الحظر و«وقفة 2.0»، المزامنة السحابية والتحديثات الصامتة، ودرع الرؤية بالذكاء الاصطناعي المحلي على الجهاز.
-> - يُرجى التجربة حصراً داخل **Windows Sandbox** أو آلة افتراضية والإبلاغ عن أي ملاحظات عبر [GitHub Issues](https://github.com/dr-mohammed-hamed/hisn-windows/issues).
+> ### الحالة الحالية: الإصدار المستقر v1.1.0
+> **وصل تطبيق حِصْن للويندوز إلى الإصدار المستقر v1.1.0 (خروج من المرحلة التجريبية):**
+> - **المزايا المنفذة:** المعمارية النظيفة، خدمة الجلسة 0 والمراقب (`Hisn.Service` & `Hisn.Watchdog`)، اتصال Named Pipe، قفل DNS المحولات، قواعد WFP لحجب Port 53/DoH/DoT، تعطيل QUIC/HTTP3 في المتصفحات، البحث الآمن الشامل (Google وBing وYouTube وDuckDuckGo وBrave Search)، جدار تطبيقات Win32 وUWP/MSIX مع خيار حجب التشغيل الكامل، الكشف التلقائي لبوابات الدخول (Captive Portal)، جدولة حظر التجوال الليلي (Curfew)، قفل ضبط النفس (`.hisnkey` مع مهلة الانتظار Cooldown)، التوقيت الموثوق SNTP، النسخ الاحتياطي واستعادة السياسات بصيغة JSON، قاعدة بيانات SQLite WAL، ومُثبّت MSI قياسي عبر WiX v5 مع الاسترداد الحتمي.
+> - **التثبيت:** قم بتنزيل ملف `Hisn-v1.1.0-win-x64.msi` من [صفحة الإصدارات](https://github.com/dr-mohammed-hamed/hisn-windows/releases) وشغّله بصلاحيات المسؤول، أو ابنِ المُثبّت محلياً عبر `.\installer\Hisn.Installer\Build-Msi.ps1`.
+> - للإبلاغ عن أي ملاحظات عبر [GitHub Issues](https://github.com/dr-mohammed-hamed/hisn-windows/issues).
 
 ---
 

@@ -376,6 +376,7 @@ public sealed class AppManagementViewModelTests
         public bool ReturnNullManagedApps { get; set; }
         public bool FailPolicyUpdate { get; init; }
         public bool RequireTokenOnWeakening { get; init; }
+        public DevicePolicyBundle InitialPolicy { get; init; } = DevicePolicyBundle.Default;
         public GuardianStatusDto? GuardianStatus { get; init; }
         public UnlockTokenResultDto? UnlockResult { get; init; }
 
@@ -390,7 +391,7 @@ public sealed class AppManagementViewModelTests
                     DnsMode: DnsProtectionMode.FamilyEnforced,
                     ActiveProvider: FamilyDnsProvider.CloudflareFamily,
                     ShieldStatuses: [],
-                    ActivePolicy: DevicePolicyBundle.Default,
+                    ActivePolicy: InitialPolicy,
                     SnapshotTimeUtc: DateTimeOffset.UtcNow,
                     ServiceVersion: "1.0.0"));
 
@@ -609,5 +610,90 @@ public sealed class AppManagementViewModelTests
         Assert.False(viewModel.HasNoFilteredApps);
         Assert.False(viewModel.IsRefreshing);
         Assert.Single(viewModel.FilteredApps);
+    }
+
+    [Fact]
+    public async Task SetAppRestrictionMode_BlockLaunch_AddsProcessNameAndBlocksNetwork()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(
+                @"C:\Games\SampleGame\game.exe",
+                "Sample Game",
+                AppTrustTier.UserManaged,
+                IsAllowed: true,
+                IsRunning: false,
+                AppSignatureStatus.Unsigned,
+                PublisherName: null,
+                WarningReasonKey: null,
+                Category: AppCategory.DesktopApp)
+        ]);
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+
+        await viewModel.LoadAppsAsync();
+        var row = Assert.Single(viewModel.FilteredApps);
+        Assert.Equal(AppRestrictionMode.Allowed, row.RestrictionMode);
+
+        await viewModel.SetAppRestrictionModeAsync(row, AppRestrictionMode.BlockLaunchCompletely);
+
+        Assert.Equal(AppRestrictionMode.BlockLaunchCompletely, row.RestrictionMode);
+        Assert.False(row.IsAllowed);
+        var policy = Assert.Single(ipcClient.UpdatedPolicies);
+        var rule = Assert.Single(policy.EffectiveAppFirewall.Rules);
+        Assert.False(rule.IsAllowed);
+        Assert.Contains("game", policy.EffectiveProcessGuard.CustomBlockedProcessNames, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SetAppRestrictionMode_DowngradeFromBlockLaunchToAllowed_RequiresGuardianAuthorization()
+    {
+        var ipcClient = new FakeAppIpcClient(
+        [
+            new ManagedAppItemDto(
+                @"C:\Games\SampleGame\game.exe",
+                "Sample Game",
+                AppTrustTier.UserManaged,
+                IsAllowed: false,
+                IsRunning: false,
+                AppSignatureStatus.Unsigned,
+                PublisherName: null,
+                WarningReasonKey: null,
+                Category: AppCategory.DesktopApp)
+        ])
+        {
+            InitialPolicy = DevicePolicyBundle.Default with
+            {
+                AppFirewall = AppFirewallConfig.Default with
+                {
+                    Rules = [new AppNetworkRule(@"C:\Games\SampleGame\game.exe", "Sample Game", IsAllowed: false)]
+                },
+                ProcessGuard = ProcessGuardConfig.Default with
+                {
+                    CustomBlockedProcessNames = ["game"]
+                }
+            },
+            RequireTokenOnWeakening = true,
+            GuardianStatus = new GuardianStatusDto(
+                HasPin: true,
+                CooldownMinutes: 0,
+                HasPendingUnlock: false,
+                UnlockAtUtc: null,
+                RemainingSeconds: 0,
+                IsReadyToClaim: false,
+                ClockTamperDetected: false,
+                LockMode: SelfControlLockMode.KeyFile)
+        };
+
+        var viewModel = new AppManagementViewModel(ipcClient, new LocalizationService());
+        await viewModel.LoadAppsAsync();
+        var row = Assert.Single(viewModel.FilteredApps);
+        Assert.Equal(AppRestrictionMode.BlockLaunchCompletely, row.RestrictionMode);
+
+        await viewModel.SetAppRestrictionModeAsync(row, AppRestrictionMode.Allowed);
+
+        Assert.True(viewModel.IsGuardianPromptVisible);
+        Assert.Equal(AppRestrictionMode.BlockLaunchCompletely, row.RestrictionMode);
+        Assert.False(row.IsAllowed);
+        Assert.Single(ipcClient.UpdatedPolicies);
     }
 }

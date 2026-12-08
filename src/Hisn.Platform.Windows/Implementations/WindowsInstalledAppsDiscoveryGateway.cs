@@ -230,6 +230,9 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         CollectFromRegistryHive(Registry.CurrentUser, UninstallRegistrySubKeys, discovered, cancellationToken);
         CollectCommonBrowsers(discovered, cancellationToken);
 
+        // 5. Microsoft Store (UWP / MSIX) apps
+        CollectMsixStoreApps(discovered, cancellationToken);
+
         var parallelResults = new ConcurrentBag<DiscoveredAppInfo>();
         var parallelOptions = new ParallelOptions
         {
@@ -239,6 +242,20 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
 
         Parallel.ForEach(discovered.Values, parallelOptions, item =>
         {
+            if (item.PackageFamilyName is not null)
+            {
+                parallelResults.Add(new DiscoveredAppInfo(
+                    item.NormalizedPath,
+                    item.DisplayName,
+                    item.TrustTier,
+                    item.IsRunning,
+                    new AppSignatureInfo(AppSignatureStatus.ValidSigned, "Microsoft Store", null, null),
+                    item.WarningReasonKey,
+                    AppCategory.DesktopApp,
+                    PackageFamilyName: item.PackageFamilyName));
+                return;
+            }
+
             var signature = _signatureVerifier.VerifyExecutable(item.NormalizedPath);
             var subsystem = PeSubsystemDetector.Detect(item.NormalizedPath);
             var category = ClassifyExecutable(
@@ -738,7 +755,8 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         bool isRunning,
         string? warningReasonKey,
         bool isInstalledApp = false,
-        bool hasMainWindow = false)
+        bool hasMainWindow = false,
+        string? packageFamilyName = null)
     {
         if (discovered.TryGetValue(normalizedPath, out var existing))
         {
@@ -771,8 +789,156 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
             IsRunning = isRunning,
             WarningReasonKey = warningReasonKey,
             IsInstalledApp = isInstalledApp,
-            HasMainWindow = hasMainWindow
+            HasMainWindow = hasMainWindow,
+            PackageFamilyName = packageFamilyName
         };
+    }
+
+    private static void CollectMsixStoreApps(
+        Dictionary<string, DiscoveredEntry> discovered,
+        CancellationToken cancellationToken)
+    {
+        CollectMsixFromKey(
+            Registry.LocalMachine,
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Applications",
+            discovered,
+            cancellationToken);
+
+        string[] sidNames;
+        try
+        {
+            sidNames = Registry.Users.GetSubKeyNames();
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return;
+        }
+
+        foreach (var sidName in sidNames)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsInteractiveUserSid(sidName))
+            {
+                continue;
+            }
+
+            using var userHive = SafeOpenSubKey(Registry.Users, sidName);
+            if (userHive is null)
+            {
+                continue;
+            }
+
+            CollectMsixFromKey(
+                userHive,
+                @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
+                discovered,
+                cancellationToken);
+        }
+    }
+
+    private static void CollectMsixFromKey(
+        RegistryKey rootHive,
+        string subKeyPath,
+        Dictionary<string, DiscoveredEntry> discovered,
+        CancellationToken cancellationToken)
+    {
+        using var packagesKey = SafeOpenSubKey(rootHive, subKeyPath);
+        if (packagesKey is null)
+        {
+            return;
+        }
+
+        string[] packageFullNames;
+        try
+        {
+            packageFullNames = packagesKey.GetSubKeyNames();
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return;
+        }
+
+        foreach (var packageFullName in packageFullNames)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!TryExtractPackageFamilyName(packageFullName, out var packageFamilyName, out var shortName))
+            {
+                continue;
+            }
+
+            if (IsSystemOrRuntimePackage(shortName))
+            {
+                continue;
+            }
+
+            using var pkgKey = SafeOpenSubKey(packagesKey, packageFullName);
+            var rawDisplayName = pkgKey?.GetValue("DisplayName") as string;
+            var displayName = !string.IsNullOrWhiteSpace(rawDisplayName) &&
+                              !rawDisplayName.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase) &&
+                              !rawDisplayName.StartsWith('@')
+                ? rawDisplayName.Trim()
+                : FormatPackageDisplayName(shortName);
+
+            var normalizedPath = $"msix://{packageFamilyName.ToLowerInvariant()}";
+            AddOrMerge(
+                discovered,
+                normalizedPath,
+                displayName,
+                AppTrustTier.UserManaged,
+                isRunning: false,
+                warningReasonKey: null,
+                isInstalledApp: true,
+                hasMainWindow: false,
+                packageFamilyName: packageFamilyName);
+        }
+    }
+
+    internal static bool TryExtractPackageFamilyName(
+        string? packageFullName,
+        out string packageFamilyName,
+        out string packageName)
+    {
+        packageFamilyName = string.Empty;
+        packageName = string.Empty;
+        if (string.IsNullOrWhiteSpace(packageFullName))
+        {
+            return false;
+        }
+
+        var parts = packageFullName.Split('_', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 4)
+        {
+            return false;
+        }
+
+        packageName = parts[0];
+        var publisherId = parts[^1];
+        if (string.IsNullOrWhiteSpace(packageName) || publisherId.Length < 10)
+        {
+            return false;
+        }
+
+        packageFamilyName = $"{packageName}_{publisherId}";
+        return true;
+    }
+
+    private static bool IsSystemOrRuntimePackage(string packageName)
+    {
+        return packageName.StartsWith("Microsoft.Windows.", StringComparison.OrdinalIgnoreCase)
+            || packageName.StartsWith("Microsoft.VCLibs.", StringComparison.OrdinalIgnoreCase)
+            || packageName.StartsWith("Microsoft.UI.", StringComparison.OrdinalIgnoreCase)
+            || packageName.StartsWith("Microsoft.NET.", StringComparison.OrdinalIgnoreCase)
+            || packageName.StartsWith("Microsoft.Services.Store.", StringComparison.OrdinalIgnoreCase)
+            || packageName.StartsWith("Windows.", StringComparison.OrdinalIgnoreCase)
+            || packageName.StartsWith("Microsoft.Advertising.", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string FormatPackageDisplayName(string packageName)
+    {
+        var dotIndex = packageName.IndexOf('.', StringComparison.Ordinal);
+        return dotIndex >= 0 && dotIndex + 1 < packageName.Length
+            ? packageName[(dotIndex + 1)..]
+            : packageName;
     }
 
     private sealed class DiscoveredEntry
@@ -784,5 +950,6 @@ public sealed class WindowsInstalledAppsDiscoveryGateway : ISafeInstalledAppsDis
         public string? WarningReasonKey { get; set; }
         public bool IsInstalledApp { get; set; }
         public bool HasMainWindow { get; set; }
+        public string? PackageFamilyName { get; init; }
     }
 }

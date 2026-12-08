@@ -698,7 +698,8 @@ public sealed class NamedPipeServerHost : BackgroundService
                             PublisherName: rule.PinnedPublisher,
                             WarningReasonKey: null,
                             Category: tier == AppTrustTier.DefaultAllowedWithWarning ? AppCategory.SystemComponent : AppCategory.DesktopApp,
-                            IconCachePath: _appIconExtractor?.TryGetCachedIconPath(rule.NormalizedPath)));
+                            IconCachePath: _appIconExtractor?.TryGetCachedIconPath(rule.NormalizedPath),
+                            PackageFamilyName: rule.PackageFamilyName));
                     }
                 }
 
@@ -971,7 +972,8 @@ public sealed class NamedPipeServerHost : BackgroundService
             PublisherName: app.Signature.PublisherName,
             WarningReasonKey: app.WarningReasonKey,
             Category: app.Category,
-            IconCachePath: iconCachePath);
+            IconCachePath: iconCachePath,
+            PackageFamilyName: app.PackageFamilyName);
     }
 
     private static bool ComputeIsAllowed(

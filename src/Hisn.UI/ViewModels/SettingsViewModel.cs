@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Hisn.Core.Models;
+using Hisn.Core.Validation;
 using Hisn.Ipc.Contracts;
 using Hisn.Ipc.Dtos;
 using Hisn.UI.Services;
@@ -89,6 +90,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     // Diagnostics Export
     [ObservableProperty]
     private string _diagnosticsExportStatus = string.Empty;
+
+    // Policy Backup / Restore
+    [ObservableProperty]
+    private string _policyBackupStatus = string.Empty;
 
     // Safe Pause
     [ObservableProperty]
@@ -1196,6 +1201,214 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         CurrentLanguageName = "English";
         OnPropertyChanged(nameof(IsArabicSelected));
         OnPropertyChanged(nameof(IsEnglishSelected));
+    }
+
+    [RelayCommand]
+    private async Task ExportPolicyAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        IsBusy = true;
+        PolicyBackupStatus = string.Empty;
+        try
+        {
+            var snapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
+            if (snapshot?.ActivePolicy is null)
+            {
+                PolicyBackupStatus = _localizationService.GetString("StatusServiceOffline");
+                return;
+            }
+
+            var dialog = new SaveFileDialog
+            {
+                Title = _localizationService.GetString("PolicyExportButton"),
+                Filter = "Hisn Policy Backup (*.hisnpolicy.json)|*.hisnpolicy.json|JSON (*.json)|*.json",
+                DefaultExt = ".hisnpolicy.json",
+                FileName = $"hisn-policy-{DateTime.Now:yyyyMMdd}.hisnpolicy.json"
+            };
+
+            if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.FileName))
+            {
+                return;
+            }
+
+            var json = PolicyBackupSerializer.Serialize(snapshot.ActivePolicy);
+            await File.WriteAllTextAsync(dialog.FileName, json, cancellationToken).ConfigureAwait(true);
+            PolicyBackupStatus = _localizationService.GetString("PolicyExportSuccess");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        catch (Exception ex)
+        {
+            PolicyBackupStatus = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+            _operationLock.Release();
+        }
+    }
+
+    [RelayCommand]
+    private async Task ImportPolicyAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(true);
+        IsBusy = true;
+        PolicyBackupStatus = string.Empty;
+        try
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = _localizationService.GetString("PolicyImportButton"),
+                Filter = "Hisn Policy Backup (*.hisnpolicy.json;*.json)|*.hisnpolicy.json;*.json",
+                Multiselect = false
+            };
+
+            if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.FileName))
+            {
+                return;
+            }
+
+            var fileInfo = new FileInfo(dialog.FileName);
+            if (!fileInfo.Exists || fileInfo.Length > PolicyBackupSerializer.MaxBackupSizeBytes)
+            {
+                PolicyBackupStatus = _localizationService.GetString("PolicyImportInvalid");
+                return;
+            }
+
+            var json = await File.ReadAllTextAsync(dialog.FileName, cancellationToken).ConfigureAwait(true);
+            if (!PolicyBackupSerializer.TryDeserialize(json, out var importedPolicy, out _) || importedPolicy is null)
+            {
+                PolicyBackupStatus = _localizationService.GetString("PolicyImportInvalid");
+                return;
+            }
+
+            var snapshot = await _ipcClient.GetProtectionSnapshotAsync(cancellationToken).ConfigureAwait(true);
+            if (snapshot?.ActivePolicy is null)
+            {
+                PolicyBackupStatus = _localizationService.GetString("StatusServiceOffline");
+                return;
+            }
+
+            var nextPolicy = importedPolicy with
+            {
+                Version = snapshot.ActivePolicy.Version + 1,
+                UpdatedAtUtc = DateTimeOffset.UtcNow
+            };
+
+            var results = await _ipcClient.RequestPolicyUpdateAsync(nextPolicy, token: null, cancellationToken).ConfigureAwait(true);
+            var firstFailure = results.FirstOrDefault(static r => !r.Success);
+            if (firstFailure is null && results.Count > 0)
+            {
+                _selfControlViewModel?.InvalidateCache();
+                PolicyBackupStatus = _localizationService.GetString("PolicyImportSuccess");
+                return;
+            }
+
+            if (firstFailure is not null &&
+                string.Equals(firstFailure.ErrorCode, "TransitionTokenRequired", StringComparison.Ordinal))
+            {
+                var guardianStatus = await _ipcClient.GetGuardianStatusAsync(cancellationToken).ConfigureAwait(true);
+                if (guardianStatus is null)
+                {
+                    PolicyBackupStatus = _localizationService.GetString("StatusServiceOffline");
+                    return;
+                }
+
+                if (guardianStatus.LockMode == SelfControlLockMode.Off)
+                {
+                    var unlock = await _ipcClient.RequestUnlockTokenAsync(null, "Policy backup import from UI", cancellationToken).ConfigureAwait(true);
+                    if (unlock.Success && unlock.Token is not null)
+                    {
+                        var authResults = await _ipcClient.RequestPolicyUpdateAsync(nextPolicy, unlock.Token, cancellationToken).ConfigureAwait(true);
+                        if (authResults.All(static r => r.Success) && authResults.Count > 0)
+                        {
+                            _selfControlViewModel?.InvalidateCache();
+                            PolicyBackupStatus = _localizationService.GetString("PolicyImportSuccess");
+                            return;
+                        }
+                    }
+                }
+                else if (guardianStatus.LockMode == SelfControlLockMode.KeylessEmergencyOnly)
+                {
+                    PolicyBackupStatus = _localizationService.GetString("KeylessModeWeakeningBlockedMessage");
+                    return;
+                }
+                else if (PromptKeyFileAsync is { } promptKeyFileAsync)
+                {
+                    var message = _localizationService.GetString("KeyFileRequiredForChangeMessage");
+                    while (!cancellationToken.IsCancellationRequested)
+                    {
+                        IsBusy = false;
+                        var (confirmed, keyContent) = await promptKeyFileAsync(
+                            "GuardianAuthHeader",
+                            message,
+                            cancellationToken).ConfigureAwait(true);
+                        if (!confirmed || string.IsNullOrWhiteSpace(keyContent))
+                        {
+                            return;
+                        }
+
+                        IsBusy = true;
+                        var unlock = await _ipcClient.RequestUnlockTokenAsync(
+                            keyContent,
+                            "Authorized policy backup import from UI",
+                            cancellationToken).ConfigureAwait(true);
+
+                        if (unlock.Success && unlock.Token is not null)
+                        {
+                            var authResults = await _ipcClient.RequestPolicyUpdateAsync(nextPolicy, unlock.Token, cancellationToken).ConfigureAwait(true);
+                            if (authResults.All(static r => r.Success) && authResults.Count > 0)
+                            {
+                                _selfControlViewModel?.InvalidateCache();
+                                PolicyBackupStatus = _localizationService.GetString("PolicyImportSuccess");
+                                return;
+                            }
+
+                            PolicyBackupStatus = _localizationService.GetString("PolicySaveFailed");
+                            return;
+                        }
+
+                        message = unlock.Status == "InvalidKeyFile"
+                            ? _localizationService.GetString("KeyFileInvalidError")
+                            : unlock.ErrorMessage ?? _localizationService.GetString("PolicySaveFailed");
+                    }
+                }
+                else
+                {
+                    PolicyBackupStatus = _localizationService.GetString("KeyFileRequiredForChangeMessage");
+                    return;
+                }
+            }
+
+            PolicyBackupStatus = string.IsNullOrWhiteSpace(firstFailure?.ErrorMessage)
+                ? _localizationService.GetString("PolicySaveFailed")
+                : firstFailure.ErrorMessage;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled
+        }
+        catch (Exception ex)
+        {
+            PolicyBackupStatus = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+            _operationLock.Release();
+        }
     }
 
     private static string ResolveUiVersion()

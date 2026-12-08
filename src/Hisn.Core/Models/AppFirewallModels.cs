@@ -30,11 +30,13 @@ public sealed record AppNetworkRule(
     string DisplayName,
     bool IsAllowed,
     string? PinnedPublisher = null,
-    bool IsDefaultAllowedEntry = false)
+    bool IsDefaultAllowedEntry = false,
+    string? PackageFamilyName = null)
 {
     private readonly string _normalizedPath = (NormalizedPath ?? string.Empty).Trim();
     private readonly string _displayName = (DisplayName ?? string.Empty).Trim();
     private readonly string? _pinnedPublisher = string.IsNullOrWhiteSpace(PinnedPublisher) ? null : PinnedPublisher.Trim();
+    private readonly string? _packageFamilyName = string.IsNullOrWhiteSpace(PackageFamilyName) ? null : PackageFamilyName.Trim();
 
     public string NormalizedPath
     {
@@ -54,13 +56,20 @@ public sealed record AppNetworkRule(
         init => _pinnedPublisher = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
+    public string? PackageFamilyName
+    {
+        get => _packageFamilyName;
+        init => _packageFamilyName = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
     public bool Equals(AppNetworkRule? other) =>
         other is not null
         && StringComparer.OrdinalIgnoreCase.Equals(NormalizedPath, other.NormalizedPath)
         && StringComparer.Ordinal.Equals(DisplayName, other.DisplayName)
         && IsAllowed == other.IsAllowed
         && StringComparer.OrdinalIgnoreCase.Equals(PinnedPublisher, other.PinnedPublisher)
-        && IsDefaultAllowedEntry == other.IsDefaultAllowedEntry;
+        && IsDefaultAllowedEntry == other.IsDefaultAllowedEntry
+        && StringComparer.OrdinalIgnoreCase.Equals(PackageFamilyName, other.PackageFamilyName);
 
     public override int GetHashCode()
     {
@@ -70,6 +79,7 @@ public sealed record AppNetworkRule(
         hash.Add(IsAllowed);
         hash.Add(PinnedPublisher, StringComparer.OrdinalIgnoreCase);
         hash.Add(IsDefaultAllowedEntry);
+        hash.Add(PackageFamilyName, StringComparer.OrdinalIgnoreCase);
         return hash.ToHashCode();
     }
 }
