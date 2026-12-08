@@ -92,11 +92,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts\release | Out-Null
+          $hasSignPath = '${{ secrets.SIGNPATH_API_TOKEN != '''' }}' -eq 'True'
           if (Test-Path artifacts\Hisn-signed-msi.zip) {
             Expand-Archive -Path artifacts\Hisn-signed-msi.zip -DestinationPath artifacts\release -Force
-          } elseif ($env:GITHUB_REF -like 'refs/tags/v*') {
-            throw "Signed MSI bundle not produced for release tag '$env:GITHUB_REF'. Refusing to publish unsigned release assets."
+          } elseif ($hasSignPath -and ($env:GITHUB_REF -like 'refs/tags/v*')) {
+            throw "Signed MSI bundle not produced for release tag '$env:GITHUB_REF'. Refusing to publish unsigned release assets while SignPath is enabled."
           } else {
+            Write-Output "::warning::Publishing unsigned MSI because SIGNPATH_API_TOKEN is not configured."
             Copy-Item artifacts\installer\*.msi artifacts\release\
           }
           Get-FileHash artifacts\release\*.msi -Algorithm SHA256 |
